@@ -6,6 +6,8 @@ trimesh==5.0.0
 numpy==2.5.1
 matplotlib==3.11.1
 pillow==12.3.0
+# 拡張キットの検討（projects/cckb-click/kits_study.py）: 線を通せる道の距離と最短の道
+scipy==1.18.1
 PyYAML==6.0.3
 pytest==9.1.1
 # import 名では出てこないが、無いと trimesh の contains() が動かない（test_meta が動作で見る）

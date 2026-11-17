@@ -1,0 +1,147 @@
+"""拡張キットの検討の絵（docs/kits-study.md）。**本番の枠・基板の立体を切った断面**に、口の候補（案 A・案 B）の外形を重ねる。
+
+  kits_port_sections.png   右の縁（y = PORT_Y）と手前の縁（x = PORT_X）の断面 × 案 A／案 B
+  kits_port_plan.png       上から: 口の候補の位置と、切った所
+
+    .venv/bin/python3 projects/cckb-click/kits_figs.py
+
+**重ねた口の外形は検討の値（この冒頭の定数）。本番の寸法ではない。**出典:
+  案 A  SAMZO PR5W4036-4P-C-F（メス・本体側。LCSC C52286836）／PR5W5036-4P-C-H（オス・キット側。C52286835）の図面
+        GA02103-P001・GA02114-P001: 面 19.50 × 4.00・奥行き 3.65・オスの接点の出 1.00（使う高さで 0）・脚は下へ 1.65
+  案 B  基板の縁の半穴（JLC の castellated holes: 穴 φ0.6 以上）＋ 枠の壁に磁石 φ4 × 2（supermagnete S-04-02: 約 4.1 N）
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+from build123d import Plane  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import click_case as C  # noqa: E402
+import click_case_figs as CF  # noqa: E402
+import click_figs as F  # noqa: E402
+
+S, LAY = C.S, C.LAY
+OUT = HERE.parents[1] / "build" / "cckb-click" / "kits"
+plt.rcParams["font.family"] = ["Hiragino Sans", "Arial Unicode MS", "sans-serif"]
+
+PORT_Y = 2.0                 # 右の口の高さ（左右の縁の真ん中の段。右の縁のねじ y 22.85 と −19.05 の間）
+PORT_X = 56.0                # 手前の口（ねじ x 26.2 と 85.7 の間）
+A_FACE = (19.5, 4.0)         # 案 A の面（長さ・高さ）
+A_DEPTH = 3.65               # 案 A の本体の奥行き
+A_PIN_OUT = 1.0              # キット側のオスの接点の出（自由長）
+A_LEG_FROM_FACE = 3.2        # [読み取り] 脚の中心の、面からの奥行き（図面の側面図で本体の奥の端の近く）
+B_HOLE = 0.8                 # 案 B の半穴の径
+B_MAG = (4.0, 2.0)           # 案 B の磁石（径・厚さ）
+POGO = (1.0, 6.5, 0.7)       # 案 B のキット側のポゴピン（径・長さ・行程の半分）
+
+
+def _rect(ax, x0, z0, x1, z1, fc, ec="k", lw=0.8, alpha=0.85, ls="-", hatch=None):
+    ax.add_patch(plt.Rectangle((min(x0, x1), min(z0, z1)), abs(x1 - x0), abs(z1 - z0), fc=fc, ec=ec, lw=lw,
+                               alpha=alpha, ls=ls, hatch=hatch))
+
+
+def _base(ax, scene, cut, lim, title):
+    CF._draw(ax, scene, cut, lim, title, levels=((0.0, "基板の上面 0"), (5.0, "枠の上面 5.0"), (3.0, "枠の下面 3.0")))
+
+
+def option_a(ax, face, sign, protrude):
+    """sign: 外へ向かう向き（+1 = +x / −y を +1 にして渡す）。face: 枠の外面の座標。"""
+    f = face + sign * protrude
+    _rect(ax, f, 0.0, f - sign * A_DEPTH, A_FACE[1], "#2b6cb0")                     # 本体側のメス
+    _rect(ax, f - sign * A_LEG_FROM_FACE - 0.35, 0.0, f - sign * A_LEG_FROM_FACE + 0.35, -1.65, "#2b6cb0")
+    _rect(ax, f, 0.0, f + sign * A_DEPTH, A_FACE[1], "#e07b39", alpha=0.6)        # キット側のオス（付けた所）
+    _rect(ax, f + sign * A_DEPTH, -2.1, f + sign * (A_DEPTH + 6), 6.0, "#f4c27a", alpha=0.35, ls="--")
+    ax.text(f + sign * (A_DEPTH + 3), 3.2, "キット", ha="center", fontsize=8)
+    ax.annotate("面", (f, 2.0), (f + sign * 2.5, 5.6), fontsize=8, arrowprops=dict(arrowstyle="->", lw=0.6))
+
+
+def option_b(ax, pcb_edge, face, sign):
+    _rect(ax, pcb_edge - sign * B_HOLE / 2, -1.6, pcb_edge, 0.0, "#d4af37")           # 半穴（めっき）
+    _rect(ax, face, 2.5 - B_MAG[0] / 2, face - sign * B_MAG[1], 2.5 + B_MAG[0] / 2, "#888", hatch="//")
+    _rect(ax, face, 2.5 - B_MAG[0] / 2, face + sign * B_MAG[1], 2.5 + B_MAG[0] / 2, "#888", hatch="\\\\", alpha=0.6)
+    _rect(ax, pcb_edge, -0.8 - POGO[0] / 2, pcb_edge + sign * POGO[1], -0.8 + POGO[0] / 2, "#e07b39", alpha=0.7)
+    _rect(ax, face + sign * B_MAG[1], -2.1, face + sign * 8.5, 6.0, "#f4c27a", alpha=0.35, ls="--")
+    ax.text(face + sign * 5.5, 3.2, "キット", ha="center", fontsize=8)
+
+
+def sections(out):
+    scene = CF._scene()
+    xcut = lambda part: F.section(part, Plane.XZ.offset(PORT_Y), "X", "Z")      # noqa: E731
+    ycut = lambda part: CF.yz(part, PORT_X)                                         # noqa: E731
+    fig, axs = plt.subplots(2, 2, figsize=(17, 10))
+    lim_r = (130.0, 157.0, -3.0, 7.5)
+    lim_f = (-62.0, -35.0, -3.0, 7.5)
+    face_r = 145.875
+    pcb_r = face_r - S.PCB_INSET_X
+    face_f = -50.625
+    pcb_f = face_f + S.PCB_INSET_Y
+    _base(axs[0, 0], scene, xcut, lim_r, f"案 A（既製の磁石コネクタ）・右の縁（y = {PORT_Y}）: 青 = 本体のメス・橙 = キットのオス")
+    option_a(axs[0, 0], face_r, +1, 0.0)
+    _base(axs[0, 1], scene, xcut, lim_r, f"案 B（基板の縁の半穴 ＋ 磁石）・右の縁（y = {PORT_Y}）: 金 = 半穴・灰 = 磁石・橙 = ポゴピン")
+    option_b(axs[0, 1], pcb_r, face_r, +1)
+    _base(axs[1, 0], scene, ycut, lim_f, f"案 A・手前の縁（x = {PORT_X}）。左が手前")
+    option_a(axs[1, 0], face_f, -1, 0.0)
+    _base(axs[1, 1], scene, ycut, lim_f, f"案 B・手前の縁（x = {PORT_X}）。左が手前")
+    option_b(axs[1, 1], pcb_f, face_f, -1)
+    fig.suptitle("口の断面（本番の枠・基板・キャップ・スイッチの立体を切った物に、口の外形を重ねた。重ねた外形は図面の寸法から描いた）",
+                 fontsize=11)
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+    plt.close(fig)
+
+
+
+def blocks(out):
+    """全体のつながり（回路の役割だけ。部品の値は docs/kits-study.md）。"""
+    fig, ax = plt.subplots(figsize=(16, 8.5))
+    ax.set_xlim(0, 160)
+    ax.set_ylim(0, 85)
+    ax.axis("off")
+
+    def box(x, y, w, h, text, fc, fs=9.5):
+        ax.add_patch(plt.Rectangle((x, y), w, h, fc=fc, ec="k", lw=0.9))
+        ax.text(x + w / 2, y + h / 2, text, ha="center", va="center", fontsize=fs)
+
+    def line(pts, c="k", ls="-", lw=1.2):
+        xs, ys = zip(*pts)
+        ax.plot(xs, ys, ls, color=c, lw=lw)
+
+    ax.text(2, 81, "本体（cckb-click）", fontsize=13, weight="bold")
+    ax.text(112, 81, "キット（左・右・手前に最大 3 つ）", fontsize=13, weight="bold")
+    box(2, 50, 22, 24, "XIAO nRF52840\n（Plus か、いまの XIAO）\n\nPC へ無線で\n送るのはここだけ", "#cfe0f5")
+    box(2, 12, 22, 20, "CR1632\n（本体の電池）\n\n切り替え IC と\nINT の引き上げに使う", "#eeeeee")
+    box(36, 44, 26, 30, "切り替え IC\nTCA9545A\n\n口ごとに I2C を分ける\n（0 / 1 / 2 番）\n\nINT0〜2 を 1 本にまとめる\n（どの口が呼んだか\nレジスタで分かる）", "#ffe2b8")
+    line([(24, 66), (36, 66)]); ax.text(25, 67, "SDA・SCL", fontsize=8.5)
+    line([(24, 58), (36, 58)], "#c00000"); ax.text(25, 59, "INT（起こす）", fontsize=8.5, color="#c00000")
+    line([(24, 52), (36, 52)], "#555", "--"); ax.text(25, 53, "RESET", fontsize=8.5, color="#555")
+    box(36, 20, 26, 14, "引き上げ抵抗（本体側）\nSDA・SCL（上流）\nINT0〜2・RESET", "#eeeeee", 9)
+    for i, (y, name) in enumerate(((70, "口・左"), (56, "口・手前"), (42, "口・右"))):
+        box(72, y - 4, 12, 10, "静電気\n対策\nTPD4E05U06", "#e6f2e6", 7.5)
+        box(88, y - 4, 10, 10, name + "\n磁石＋\n接点 4", "#d9d0f0", 8)
+        line([(62, y + 1), (72, y + 1)])
+        line([(84, y + 1), (88, y + 1)])
+    box(110, 44, 22, 30, "キットのマイコン\n（無線なし）\n\nI2C の相手\n＝ 番地はどのキットも同じ\n\n種類・入力を返す\nINT を Low にして呼ぶ", "#cfe0f5")
+    box(136, 56, 22, 18, "キー（テンキー）\nセンサー（トラックボール\n・トラックパッド）", "#fff6cc", 8.5)
+    box(110, 14, 22, 20, "キットの電池\n（CR2032 など）\n\nSDA・SCL の引き上げは\nこの電池へ", "#eeeeee", 9)
+    line([(98, 57), (110, 57)])
+    line([(132, 64), (136, 64)])
+    ax.text(99, 59, "GND・SDA・SCL・INT", fontsize=8)
+    ax.text(2, 4, "本体の口には電源が出ていない（鞄の中で接点を金属がまたいでも、電池は短絡しない）。"
+            "キットの電池が切れていても、本体はその口を閉じて（RESET）ほかの口を使い続ける。", fontsize=9.5)
+    fig.savefig(out, dpi=110, bbox_inches="tight")
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    OUT.mkdir(parents=True, exist_ok=True)
+    blocks(OUT / "kits_blocks.png")
+    if "--blocks-only" not in sys.argv:
+        sections(OUT / "kits_port_sections.png")
