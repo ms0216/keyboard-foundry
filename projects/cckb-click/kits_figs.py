@@ -7,7 +7,9 @@
 
 **重ねた口の外形は検討の値（この冒頭の定数）。本番の寸法ではない。**出典:
   案 A  SAMZO PR5W4036-4P-C-F（メス・本体側。LCSC C52286836）／PR5W5036-4P-C-H（オス・キット側。C52286835）の図面
-        GA02103-P001・GA02114-P001: 面 19.50 × 4.00・奥行き 3.65・オスの接点の出 1.00（使う高さで 0）・脚は下へ 1.65
+        GA02103-P001・GA02114-P001: 面 19.50 × 4.00・本体の奥行き 4.00・脚（φ0.70）は本体の奥から 1.65 出て 90° 下へ曲がり、
+        面から 5.65 の所で基板に入る（接点の軸から脚の先まで 3.65）・オスの接点の出 1.00（使う高さで 0）
+        （最初の版は奥行きを 3.65・脚を面から 3.2 と読み違えていた。独立の見直し 2026-11-18 で直した）
   案 B  基板の縁の半穴（JLC の castellated holes: 穴 φ0.6 以上）＋ 枠の壁に磁石 φ4 × 2（supermagnete S-04-02: 約 4.1 N）
 """
 
@@ -32,12 +34,13 @@ S, LAY = C.S, C.LAY
 OUT = HERE.parents[1] / "build" / "cckb-click" / "kits"
 plt.rcParams["font.family"] = ["Hiragino Sans", "Arial Unicode MS", "sans-serif"]
 
-PORT_Y = 2.0                 # 右の口の高さ（左右の縁の真ん中の段。右の縁のねじ y 22.85 と −19.05 の間）
-PORT_X = 56.0                # 手前の口（ねじ x 26.2 と 85.7 の間）
+PORT_Y = 8.95                # 右の口の脚 1 本を通る高さ（口の中心 7.7 ＋ 1.25。脚が銅に当たらない範囲 7.2〜11.1 の中: kits_study.py）
+PORT_X = 57.25               # 手前の口の脚 1 本を通る所（中心 56.0 ＋ 1.25。ROW4 を口の所で引き直す前提: kits-study §4）
+A_OUT = 1.0                  # 面を枠の外面から出す量
 A_FACE = (19.5, 4.0)         # 案 A の面（長さ・高さ）
-A_DEPTH = 3.65               # 案 A の本体の奥行き
-A_PIN_OUT = 1.0              # キット側のオスの接点の出（自由長）
-A_LEG_FROM_FACE = 3.2        # [読み取り] 脚の中心の、面からの奥行き（図面の側面図で本体の奥の端の近く）
+A_DEPTH = 4.0                # 案 A の本体の奥行き
+A_LEG_FROM_FACE = 5.65       # 脚が基板に入る所の、面からの奥行き
+A_LEG_D = 0.7                # 脚の径
 B_HOLE = 0.8                 # 案 B の半穴の径
 B_MAG = (4.0, 2.0)           # 案 B の磁石（径・厚さ）
 POGO = (1.0, 6.5, 0.7)       # 案 B のキット側のポゴピン（径・長さ・行程の半分）
@@ -53,14 +56,20 @@ def _base(ax, scene, cut, lim, title):
 
 
 def option_a(ax, face, sign, protrude):
-    """sign: 外へ向かう向き（+1 = +x / −y を +1 にして渡す）。face: 枠の外面の座標。"""
+    """sign: 外へ向かう向き（+1 = +x、手前の縁は −1）。face: 枠の外面の座標。"""
     f = face + sign * protrude
-    _rect(ax, f, 0.0, f - sign * A_DEPTH, A_FACE[1], "#2b6cb0")                     # 本体側のメス
-    _rect(ax, f - sign * A_LEG_FROM_FACE - 0.35, 0.0, f - sign * A_LEG_FROM_FACE + 0.35, -1.65, "#2b6cb0")
+    back = f - sign * A_DEPTH
+    leg = f - sign * A_LEG_FROM_FACE
+    _rect(ax, f, 0.0, back, A_FACE[1], "#2b6cb0")                                  # 本体側のメス
+    _rect(ax, back, A_FACE[1] / 2 - A_LEG_D / 2, leg - sign * A_LEG_D / 2, A_FACE[1] / 2 + A_LEG_D / 2, "#2b6cb0")
+    _rect(ax, leg - A_LEG_D / 2, A_FACE[1] / 2 + A_LEG_D / 2, leg + A_LEG_D / 2, -1.65, "#2b6cb0")   # 脚（下へ・基板を抜ける）
     _rect(ax, f, 0.0, f + sign * A_DEPTH, A_FACE[1], "#e07b39", alpha=0.6)        # キット側のオス（付けた所）
     _rect(ax, f + sign * A_DEPTH, -2.1, f + sign * (A_DEPTH + 6), 6.0, "#f4c27a", alpha=0.35, ls="--")
     ax.text(f + sign * (A_DEPTH + 3), 3.2, "キット", ha="center", fontsize=8)
-    ax.annotate("面", (f, 2.0), (f + sign * 2.5, 5.6), fontsize=8, arrowprops=dict(arrowstyle="->", lw=0.6))
+    ax.annotate(f"面（枠の外面から {protrude} 出す）", (f, 2.0), (f + sign * 2.0, 6.6), fontsize=8,
+                arrowprops=dict(arrowstyle="->", lw=0.6))
+    ax.annotate(f"脚（面から {A_LEG_FROM_FACE}）", (leg, -1.0), (leg - sign * 5.0, -2.7), fontsize=8,
+                arrowprops=dict(arrowstyle="->", lw=0.6))
 
 
 def option_b(ax, pcb_edge, face, sign):
@@ -77,18 +86,18 @@ def sections(out):
     xcut = lambda part: F.section(part, Plane.XZ.offset(PORT_Y), "X", "Z")      # noqa: E731
     ycut = lambda part: CF.yz(part, PORT_X)                                         # noqa: E731
     fig, axs = plt.subplots(2, 2, figsize=(17, 10))
-    lim_r = (130.0, 157.0, -3.0, 7.5)
-    lim_f = (-62.0, -35.0, -3.0, 7.5)
+    lim_r = (128.0, 158.0, -3.2, 7.5)
+    lim_f = (-63.0, -33.0, -3.2, 7.5)
     face_r = 145.875
     pcb_r = face_r - S.PCB_INSET_X
     face_f = -50.625
     pcb_f = face_f + S.PCB_INSET_Y
     _base(axs[0, 0], scene, xcut, lim_r, f"案 A（既製の磁石コネクタ）・右の縁（y = {PORT_Y}）: 青 = 本体のメス・橙 = キットのオス")
-    option_a(axs[0, 0], face_r, +1, 0.0)
+    option_a(axs[0, 0], face_r, +1, A_OUT)
     _base(axs[0, 1], scene, xcut, lim_r, f"案 B（基板の縁の半穴 ＋ 磁石）・右の縁（y = {PORT_Y}）: 金 = 半穴・灰 = 磁石・橙 = ポゴピン")
     option_b(axs[0, 1], pcb_r, face_r, +1)
     _base(axs[1, 0], scene, ycut, lim_f, f"案 A・手前の縁（x = {PORT_X}）。左が手前")
-    option_a(axs[1, 0], face_f, -1, 0.0)
+    option_a(axs[1, 0], face_f, -1, A_OUT)
     _base(axs[1, 1], scene, ycut, lim_f, f"案 B・手前の縁（x = {PORT_X}）。左が手前")
     option_b(axs[1, 1], pcb_f, face_f, -1)
     fig.suptitle("口の断面（本番の枠・基板・キャップ・スイッチの立体を切った物に、口の外形を重ねた。重ねた外形は図面の寸法から描いた）",
@@ -116,13 +125,16 @@ def blocks(out):
 
     ax.text(2, 81, "本体（cckb-click）", fontsize=13, weight="bold")
     ax.text(112, 81, "キット（左・右・手前に最大 3 つ）", fontsize=13, weight="bold")
-    box(2, 50, 22, 24, "XIAO nRF52840\n（Plus か、いまの XIAO）\n\nPC へ無線で\n送るのはここだけ", "#cfe0f5")
+    box(2, 50, 22, 24, "XIAO nRF52840 Plus\n\nPC へ無線で\n送るのはここだけ", "#cfe0f5")
     box(2, 12, 22, 20, "CR1632\n（本体の電池）\n\n切り替え IC と\nINT の引き上げに使う", "#eeeeee")
-    box(36, 44, 26, 30, "切り替え IC\nTCA9545A\n\n口ごとに I2C を分ける\n（0 / 1 / 2 番）\n\nINT0〜2 を 1 本にまとめる\n（どの口が呼んだか\nレジスタで分かる）", "#ffe2b8")
+    box(36, 44, 26, 30, "切り替え IC\nTCA9546A\n\n口ごとに I2C を分ける\n（0 / 1 / 2 番）\n\n普段は全部閉じ、\n読むときだけ\nその口を開く", "#ffe2b8")
     line([(24, 66), (36, 66)]); ax.text(25, 67, "SDA・SCL", fontsize=8.5)
-    line([(24, 58), (36, 58)], "#c00000"); ax.text(25, 59, "INT（起こす）", fontsize=8.5, color="#c00000")
+    line([(24, 56), (30, 56), (30, 37), (68, 37), (68, 71), (72, 71)], "#c00000")
+    line([(68, 57), (72, 57)], "#c00000")
+    line([(68, 43), (72, 43)], "#c00000")
+    ax.text(31, 38, "INT ×3（口ごとに XIAO へ直に・起こす）", fontsize=8.5, color="#c00000")
     line([(24, 52), (36, 52)], "#555", "--"); ax.text(25, 53, "RESET", fontsize=8.5, color="#555")
-    box(36, 20, 26, 14, "引き上げ抵抗（本体側）\nSDA・SCL（上流）\nINT0〜2・RESET", "#eeeeee", 9)
+    box(36, 14, 26, 14, "引き上げ抵抗（本体側）\nSDA・SCL（上流）・RESET\nINT ×3 は 1 MΩ", "#eeeeee", 9)
     for i, (y, name) in enumerate(((70, "口・左"), (56, "口・手前"), (42, "口・右"))):
         box(72, y - 4, 12, 10, "静電気\n対策\nTPD4E05U06", "#e6f2e6", 7.5)
         box(88, y - 4, 10, 10, name + "\n磁石＋\n接点 4", "#d9d0f0", 8)

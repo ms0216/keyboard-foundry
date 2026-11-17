@@ -31,11 +31,22 @@ def polys(ps):
     return out
 
 
+def rule(res, z, name):
+    if not z.GetIsRuleArea():
+        return
+    key = "keepout" if z.GetDoNotAllowTracks() else "via_keepout" if z.GetDoNotAllowVias() else None
+    if key:
+        for k, l in LAYERS.items():
+            if z.IsOnLayer(l):
+                res[key][k].append({"poly": polys(z.Outline()), "ref": name})
+
+
 def main(src, dst):
     board = pcbnew.LoadBoard(src)
     res = {k: [] for k in LAYERS}
     res["holes"] = []
-    res["keepout"] = {k: [] for k in LAYERS}
+    res["keepout"] = {k: [] for k in LAYERS}       # 線もビアも禁止
+    res["via_keepout"] = {k: [] for k in LAYERS}   # ビアだけ禁止（SW_BODY_KEEPOUT・TP_VIA_KEEPOUT。見直し 3）
     res["pads"] = []
     for t in board.GetTracks():
         if t.GetClass() == "PCB_VIA":
@@ -60,15 +71,9 @@ def main(src, dst):
             res["pads"].append({"ref": f"{fp.GetReference()}.{p.GetNumber()}", "at": cad(p.GetPosition()),
                                 "net": p.GetNetname()})
         for z in fp.Zones():
-            if z.GetIsRuleArea() and z.GetDoNotAllowTracks():
-                for k, l in LAYERS.items():
-                    if z.IsOnLayer(l):
-                        res["keepout"][k].append({"poly": polys(z.Outline()), "ref": fp.GetReference()})
+            rule(res, z, fp.GetReference())
     for z in board.Zones():
-        if z.GetIsRuleArea() and z.GetDoNotAllowTracks():
-            for k, l in LAYERS.items():
-                if z.IsOnLayer(l):
-                    res["keepout"][k].append({"poly": polys(z.Outline()), "ref": z.GetZoneName()})
+        rule(res, z, z.GetZoneName())
     bb = board.GetBoardEdgesBoundingBox()
     res["edge"] = [cad(pcbnew.VECTOR2I(bb.GetLeft(), bb.GetBottom())), cad(pcbnew.VECTOR2I(bb.GetRight(), bb.GetTop()))]
     with open(dst, "w") as f:

@@ -76,7 +76,34 @@ def raster(g, items, holes=None):
     return np.array(im, dtype=bool)
 
 
-def free_maps(d):
+def plus_pads(d):
+    """XIAO の足跡を Plus 用に作り直したとき（kits-study §5）の表の銅: 今の SMD のランド（2.8 × 1.7）を幅 PLUS_PAD_W に細め、
+    Plus の増えたピンのうち使う物（PLUS_USED）に同じ形のランドを足す。スルーホールのビア（パッドの中のビア）はそのまま。"""
+    out = []
+    pads = {p["ref"]: p["at"] for p in d["pads"]}
+    for it in d["F"]:
+        if it.get("ref", "").startswith("U_MCU.") and "poly" in it:
+            xs = [p[0] for poly in it["poly"] for p in poly]
+            ys = [p[1] for poly in it["poly"] for p in poly]
+            if max(xs) - min(xs) > 1.0:          # SMD のランド（ピンの並びの向きに 1.7）。0.8 の丸はパッドの中のビア
+                cx = (max(xs) + min(xs)) / 2
+                it = dict(it, poly=[[[cx - PLUS_PAD_W / 2, min(ys)], [cx + PLUS_PAD_W / 2, min(ys)],
+                                     [cx + PLUS_PAD_W / 2, max(ys)], [cx - PLUS_PAD_W / 2, max(ys)]]])
+        out.append(it)
+    added = {}
+    for name, (row, dx) in PLUS_EXTRA.items():
+        if name not in PLUS_USED:
+            continue
+        x = (pads["U_MCU.D0"][0] + pads["U_MCU.D6"][0]) / 2 - dx
+        cand = [it for it in d["F"] if it.get("ref") == ("U_MCU.D0" if row == "front" else "U_MCU.D7") and "poly" in it]
+        ys = max(([p[1] for poly in it["poly"] for p in poly] for it in cand), key=lambda v: max(v) - min(v))   # SMD のランド（ビアの丸でなく）
+        out.append({"poly": [[[x - PLUS_PAD_W / 2, min(ys)], [x + PLUS_PAD_W / 2, min(ys)],
+                              [x + PLUS_PAD_W / 2, max(ys)], [x - PLUS_PAD_W / 2, max(ys)]]], "ref": f"U_MCU.{name}"})
+        added[name] = (x, min(ys), max(ys))
+    return out, added
+
+
+def free_maps(d, plus=False):
     g = Grid(d)
     holes = g.canvas()
     dh = ImageDraw.Draw(holes)
@@ -84,20 +111,25 @@ def free_maps(d):
         c, r = g.px(h["at"]), h["d"] / 2 / G
         dh.ellipse([c[0] - r, c[1] - r, c[0] + r, c[1] + r], fill=1)
     holes = np.array(holes, dtype=bool)
-    d_hole = ndimage.distance_transform_edt(~holes) * G
+    m = {"d_hole": ndimage.distance_transform_edt(~holes) * G}
     edge = np.ones((g.ny, g.nx), bool)
     edge[1:-1, 1:-1] = False
-    d_edge = ndimage.distance_transform_edt(~edge) * G
-    track, dist = {}, {}
+    m["d_edge"] = ndimage.distance_transform_edt(~edge) * G
+    layers = dict(F=d["F"], B=d["B"])
+    m["plus"] = {}
+    if plus:
+        layers["F"], m["plus"] = plus_pads(d)
+    track = {}
     for k in ("F", "B"):
-        cu = raster(g, d[k])
-        dist[k] = ndimage.distance_transform_edt(~cu) * G
-        ko = raster(g, d["keepout"][k])
-        track[k] = ((dist[k] >= TRACK_HALF + CLEAR) & (d_hole >= HOLE_CLEAR + TRACK_HALF)
-                    & (d_edge >= EDGE_CLEAR + TRACK_HALF) & ~ko)
-    via = ((dist["F"] >= VIA_R + CLEAR) & (dist["B"] >= VIA_R + CLEAR) & (d_hole >= HOLE_CLEAR + VIA_R)
-           & (d_edge >= EDGE_CLEAR + VIA_R) & track["F"] & track["B"])
-    return g, track, via
+        cu = raster(g, layers[k])
+        m["dist" + k] = ndimage.distance_transform_edt(~cu) * G
+        m["ko" + k] = raster(g, d["keepout"][k])
+        m["vko" + k] = raster(g, d["via_keepout"][k])
+        track[k] = ((m["dist" + k] >= TRACK_HALF + CLEAR) & (m["d_hole"] >= HOLE_CLEAR + TRACK_HALF)
+                    & (m["d_edge"] >= EDGE_CLEAR + TRACK_HALF) & ~m["ko" + k])
+    via = ((m["distF"] >= VIA_R + CLEAR) & (m["distB"] >= VIA_R + CLEAR) & (m["d_hole"] >= HOLE_CLEAR + VIA_R)
+           & (m["d_edge"] >= EDGE_CLEAR + VIA_R) & track["F"] & track["B"] & ~m["vkoF"] & ~m["vkoB"])
+    return g, track, via, m
 
 
 def route(g, track, via, starts, goal_box):
@@ -187,62 +219,191 @@ def draw_free(g, track, via, out, marks=()):
     plt.close(fig)
 
 
-if __name__ == "__main__":
-    OUT.mkdir(parents=True, exist_ok=True)
-    d = json.loads((OUT / "copper.json").read_text())
-    g, track, via = free_maps(d)
-    draw_free(g, track, via, OUT / "free_space.png")
-    print("free cells F/B/via:", track["F"].mean().round(3), track["B"].mean().round(3), via.mean().round(3))
+# 検討の置き方（**決めた値ではない**。docs/kits-study.md §5・§8）
+PLUS_PAD_W = 0.8             # Plus 用に細めたランドの幅（増えた半穴 0.9 の縁がピンから 0.82 → 隣のランドの縁 0.4 と 0.42 離れる）
+# Plus の増えたピン: (列, Seeed の足跡の x)。板の x = ピンの並びの中心 − 足跡の x（今の D0〜D6・D7〜D10 で確かめた向き）。
+# 出典: Seeed_Studio_XIAO_nRF52840_Plus.zip の足跡 MOUDLE23P-XIAO-HALF-HOLE のパッド 15〜23
+PLUS_EXTRA = {"D11": ("front", 6.35), "D12": ("front", 3.81), "D13": ("front", 1.27), "D14": ("front", -1.27),
+              "D15": ("front", -3.81), "D16": ("front", -6.35), "D17": ("back", -6.35), "D18": ("back", -3.81),
+              "D19": ("back", -1.27)}
+# 使うピン（D14・D15 = NFC・D16 = 電池の電圧の線は使わない）。手前の列は今の D2〜D6 の「ランドの中のビア」で混んでいて、
+# 増えたピンを 3 本とも裏へ落とすと 1 本引けなかった（2026-11-18 の試し）→ 手前の列からは速い I/O の 2 本（SDA・SCL）だけ、
+# INT は奥の列の D17〜D19（表のまま上へ出られる）、RESET は今の空きの D9（奥の列）
+PIN_USE = {"SDA": "D11", "SCL": "D12", "INT_左": "D17", "INT_手前": "D18", "INT_右": "D19", "RESET": "D9"}
+PLUS_USED = {v for v in PIN_USE.values() if v in PLUS_EXTRA}
+TCA_AT = (14.9, -14.7)       # 切り替え IC（TCA9546A・TSSOP-16）。7 × 5.5 の空き（表）から 1 つ
+TCA_PITCH, TCA_ROW, TCA_PAD = 0.65, 2.86, (1.45, 0.45)   # TSSOP-16 のランド（ピッチ・列の中心・大きさ）
+TCA_PINS = {"RESET": 3, "SD0": 4, "SC0": 5, "SD1": 6, "SC1": 7, "SD2": 9, "SC2": 10, "SCL": 14, "SDA": 15}   # TI SCPS205B §5
+# 案 A（SAMZO PR5W・図面 GA02103-P001）: 面を枠の外面から A_OUT 出し、脚は面から A_LEG の所で基板に入る（4 本・ピッチ 2.5・ランド φ1.30）
+A_OUT, A_LEG, A_PITCH, A_LAND, A_DRILL = 1.0, 5.65, 2.5, 1.30, 0.85
+A_HALF = 19.5 / 2            # 面の長さの半分（ねじの柱と重ならないように）
+SCREW_KEEP = 2.0             # ねじの柱の半幅（spec.SCREW_BOSS_HALF）
+FRAME = (145.875, 50.625)    # 枠の外面（x・y の絶対値）
+HOLE_TO_HOLE = 0.45          # 板の min_hole_to_hole
 
 
-# 検討の置き方（**決めた値ではない**。docs/kits-study.md §6）。切り替え IC は板の真ん中寄りの空き（TSSOP-16 が入る所を探した）、
-# 口は左右の縁の真ん中・手前の縁の右寄り（ねじの間）。XIAO の上がりは D9（いまの空き）と D1（同）
-TCA_AT = (16.9, 6.3)
-PORTS = {"左": (-145.6, -12.0, -144.4, 18.0), "右": (144.4, -15.0, 145.6, 18.0), "手前": (30.0, -50.3, 80.0, -49.1)}
-
-
-def box_cells(g, track, layers, box):
-    x0, y0, x1, y1 = box
-    i0, j0 = g.ij((x0, y1))
-    i1, j1 = g.ij((x1, y0))
-    out = []
-    for L, k in layers:
-        sub = np.argwhere(track[k][i0:i1 + 1, j0:j1 + 1])
-        out += [(L, i0 + a, j0 + b) for a, b in sub]
+def tca_pads():
+    out = {}
+    cx, cy = TCA_AT
+    for n in range(1, 17):
+        if n <= 8:
+            x, y = cx - TCA_ROW, cy + (3.5 - (n - 1)) * TCA_PITCH
+        else:
+            x, y = cx + TCA_ROW, cy + (-3.5 + (n - 9)) * TCA_PITCH
+        out[n] = (x - TCA_PAD[0] / 2, y - TCA_PAD[1] / 2, x + TCA_PAD[0] / 2, y + TCA_PAD[1] / 2)
     return out
 
 
-def trial(d):
-    g, track, via = free_maps(d)
-    pads = {p["ref"]: p["at"] for p in d["pads"]}
-    tca = (TCA_AT[0] - 2.5, TCA_AT[1] - 3.2, TCA_AT[0] + 2.5, TCA_AT[1] + 3.2)
-    nets = [("SCL（D9 → 切り替え）", ("pad", "U_MCU.D9"), tca), ("SDA（D1 → 切り替え）", ("pad", "U_MCU.D1"), tca)]
-    for name, box in PORTS.items():
-        nets += [(f"SDA_{name}", ("box", tca), box), (f"SCL_{name}", ("box", tca), box)]
-    nets += [(f"INT_{name}", ("box", (-140.0, -30.0, -120.0, -24.0)), box) for name, box in PORTS.items()]
-    res = []
-    for name, (kind, s), goal in nets:
-        if kind == "pad":
-            i, j = g.ij(pads[s])
-            starts = [(L, i + di, j + dj) for L in (0, 1) for di in range(-4, 5) for dj in range(-4, 5)]
+def legs(edge, c):
+    """口の 4 本の脚の中心（GND・SDA・SCL・INT の順）。edge: 左・右・手前。c: 縁に沿った中心。"""
+    offs = [(-1.5 + k) * A_PITCH for k in range(4)]
+    if edge == "右":
+        x = FRAME[0] + A_OUT - A_LEG
+        return [(x, c + o) for o in offs]
+    if edge == "左":
+        x = -FRAME[0] - A_OUT + A_LEG
+        return [(x, c + o) for o in offs]
+    y = -FRAME[1] - A_OUT + A_LEG
+    return [(c + o, y) for o in offs]
+
+
+def leg_free(g, m, p):
+    i, j = g.ij(p)
+    if not (0 <= i < g.ny and 0 <= j < g.nx):
+        return False
+    need = A_LAND / 2 + CLEAR
+    return (m["distF"][i, j] >= need and m["distB"][i, j] >= need and m["d_hole"][i, j] >= A_DRILL / 2 + HOLE_TO_HOLE
+            and not (m["koF"][i, j] or m["koB"][i, j] or m["vkoF"][i, j] or m["vkoB"][i, j]))
+
+
+def leg_scan(g, m, screws):
+    """縁に沿って口の中心を 0.05 ずつ動かし、4 本の脚が銅・穴・禁止域に当たらず、面がねじの柱に掛からない範囲。"""
+    out = {}
+    for edge, lo, hi in (("左", -45.0, 45.0), ("右", -45.0, 45.0), ("手前", -140.0, 140.0)):
+        ok = []
+        for c in np.arange(lo, hi, 0.05):
+            if edge == "手前":
+                clash = any(abs(c - sx) < A_HALF + SCREW_KEEP for sx, sy in screws if sy < -40)
+            else:
+                side = 1 if edge == "右" else -1
+                clash = any(abs(c - sy) < A_HALF + SCREW_KEEP for sx, sy in screws if sx * side > 140)
+            if not clash and all(leg_free(g, m, p) for p in legs(edge, c)):
+                ok.append(round(float(c), 2))
+        out[edge] = ok
+    return out
+
+
+def spans(vals, step=0.05):
+    out = []
+    for v in vals:
+        if out and v - out[-1][1] <= step + 1e-6:
+            out[-1][1] = v
         else:
-            starts = box_cells(g, track, ((0, "F"), (1, "B")), s)
-        r = route(g, track, via, starts, ((0, 1), *goal))
+            out.append([v, v])
+    return out
+
+
+def _rect_cells(g, r):
+    x0, y0, x1, y1 = r
+    i0, j0 = g.ij((x0, y1))
+    i1, j1 = g.ij((x1, y0))
+    return i0, i1, j0, j1
+
+
+def _circle(g, c, r):
+    yy, xx = np.ogrid[:g.ny, :g.nx]
+    ci, cj = g.ij(c)
+    return (yy - ci) ** 2 + (xx - cj) ** 2 <= (r / G) ** 2
+
+
+def trial(d, ports):
+    """Plus のピン → TCA9546A → 3 つの口、と口の INT → Plus のピン（kits-study §5 の案 P）を 1 本ずつ引く。"""
+    g, track, via, m = free_maps(d, plus=True)
+    tp = tca_pads()
+    pin_box = {name: (x - PLUS_PAD_W / 2, y0, x + PLUS_PAD_W / 2, y1) for name, (x, y0, y1) in m["plus"].items()}
+    for name in set(PIN_USE.values()) - set(pin_box):     # 今からあるピン（細めたランド）
+        it = max((it for it in d["F"] if it.get("ref") == f"U_MCU.{name}" and "poly" in it),
+                 key=lambda it: np.ptp([p[1] for poly in it["poly"] for p in poly]))
+        xs = [p[0] for poly in it["poly"] for p in poly]
+        ys = [p[1] for poly in it["poly"] for p in poly]
+        cx = (max(xs) + min(xs)) / 2
+        pin_box[name] = (cx - PLUS_PAD_W / 2, min(ys), cx + PLUS_PAD_W / 2, max(ys))
+    tca_all = np.zeros((g.ny, g.nx), bool)
+    for r in tp.values():
+        i0, i1, j0, j1 = _rect_cells(g, r)
+        tca_all[i0:i1 + 1, j0:j1 + 1] = True
+    leg_pts = {(e, k): p for e, c in ports.items() for k, p in enumerate(legs(e, c))}
+    legs_all = np.zeros((g.ny, g.nx), bool)
+    for p in leg_pts.values():
+        legs_all |= _circle(g, p, A_LAND / 2)
+    obst = ndimage.distance_transform_edt(~(tca_all | legs_all)) * G < TRACK_HALF + CLEAR
+    track["F"] &= ~obst
+    track["B"] &= ~(ndimage.distance_transform_edt(~legs_all) * G < TRACK_HALF + CLEAR)
+    via &= ndimage.distance_transform_edt(~(tca_all | legs_all)) * G >= VIA_R + CLEAR
+    ch = {"左": 0, "手前": 1, "右": 2}
+    nets = [(f"INT_{e}", ("pin", PIN_USE[f"INT_{e}"]), ("leg", (e, 3))) for e in ports]
+    nets += [("SDA", ("pin", PIN_USE["SDA"]), ("tca", TCA_PINS["SDA"])),
+            ("SCL", ("pin", PIN_USE["SCL"]), ("tca", TCA_PINS["SCL"])),
+            ("RESET", ("pin", PIN_USE["RESET"]), ("tca", TCA_PINS["RESET"]))]
+    # 順: 口の INT（XIAO の角から口まで直に行く・遠回りできない）→ XIAO と切り替え IC の間 → 切り替え IC と口の間
+    for e in ports:
+        nets += [(f"SDA_{e}", ("tca", TCA_PINS[f"SD{ch[e]}"]), ("leg", (e, 1))),
+                 (f"SCL_{e}", ("tca", TCA_PINS[f"SC{ch[e]}"]), ("leg", (e, 2)))]
+    res = []
+    for name, a, b in nets:
+        tr = {k: v.copy() for k, v in track.items()}
+        vi = via.copy()
+
+        def term(t):
+            kind, v = t
+            if kind == "pin":
+                # 自分のランドの上は線を置いてよい・ランドの向き（y）にだけ 0.35 はみ出してよい（隣のランドとの間 0.47 は通れない）。
+                # ランドの中心線にはビアを打ってよい（今の D2〜D6 と同じ「ランドの中のビア」。裏の銅・禁止域は見る）
+                x0, y0, x1, y1 = pin_box[v]
+                i0, i1, j0, j1 = _rect_cells(g, (x0, y0 - 0.35, x1, y1 + 0.35))
+                tr["F"][i0:i1 + 1, j0:j1 + 1] = True
+                jc = (j0 + j1) // 2
+                ok = (m["distB"][i0:i1 + 1, jc] >= VIA_R + CLEAR) & ~m["vkoB"][i0:i1 + 1, jc] & ~m["koB"][i0:i1 + 1, jc]
+                vi[i0:i1 + 1, jc] |= ok
+                tr["B"][i0:i1 + 1, jc] |= ok
+                return [(0, i, j) for i in range(i0, i1 + 1) for j in range(j0, j1 + 1)]
+            if kind == "tca":
+                x0, y0, x1, y1 = tp[v]
+                i0, i1, j0, j1 = _rect_cells(g, (x0 - 0.6, y0, x1 + 0.6, y1))
+                tr["F"][i0:i1 + 1, j0:j1 + 1] = True
+                return [(0, i, j) for i in range(i0, i1 + 1) for j in range(j0, j1 + 1)]
+            mask = _circle(g, leg_pts[v], A_LAND / 2 + TRACK_HALF + CLEAR)
+            cells = []
+            for L, k in ((0, "F"), (1, "B")):
+                tr[k] |= mask & (m["dist" + k] >= TRACK_HALF + CLEAR)
+                cells += [(L, i, j) for i, j in np.argwhere(_circle(g, leg_pts[v], A_LAND / 2))]
+            return cells
+        starts = term(a)
+        goals = term(b)
+        r = route_to(g, tr, vi, starts, goals)
         if r is None:
             res.append((name, None, None, []))
-            print(name, "引けない")
+            print(f"{name}: 引けない")
             continue
         path, cost = r
         vias = block(g, track, via, path)
-        length = cost - VIA_COST * len(vias)
-        res.append((name, path, length, vias))
-        print(f"{name}: 長さ {length:.0f} mm・ビア {len(vias)}")
-    return g, res
+        res.append((name, path, cost - VIA_COST * len(vias), vias))
+        print(f"{name}: 長さ {cost - VIA_COST * len(vias):.0f} mm・ビア {len(vias)}")
+    return g, res, tp, leg_pts
 
 
-def draw_trial(g, res, out):
+def route_to(g, track, via, starts, goals):
+    """route() と同じ図で、終点を升の集まりで渡す。"""
+    gi, gj = zip(*[(i, j) for _, i, j in goals])
+    box = (min(gj), max(gj), min(gi), max(gi))
+    x0, y1 = g.xy(box[2], box[0])
+    x1, y0 = g.xy(box[3], box[1])
+    return route(g, track, via, starts, ((0, 1), x0, y0, x1, y1))
+
+
+def draw_trial(g, res, tp, leg_pts, scan, out):
     img = plt.imread(ROOT / "build" / "cckb-click" / "pcb_F.png")
-    fig, ax = plt.subplots(figsize=(18, 7))
+    fig, ax = plt.subplots(figsize=(18, 7.6))
     ax.imshow(img, extent=[g.x0, g.x1, g.y0, g.y1], alpha=0.45)
     cols = {"左": "#1f77b4", "右": "#d62728", "手前": "#2ca02c"}
     for name, path, length, vias in res:
@@ -255,17 +416,57 @@ def draw_trial(g, res, out):
             ax.plot(xs, ys, ls, color=c, lw=1.4)
         for i, j in vias:
             ax.plot(*g.xy(i, j), "o", mfc="none", mec="k", ms=5)
-    x, y = TCA_AT
-    ax.add_patch(plt.Rectangle((x - 2.5, y - 3.2), 5, 6.4, fc="orange", ec="k", alpha=0.8))
-    ax.text(x + 3, y + 3, "切り替え IC（仮の位置）", fontsize=10)
-    for name, (x0, y0, x1, y1) in PORTS.items():
-        ax.add_patch(plt.Rectangle((x0, y0), x1 - x0, y1 - y0, fc=cols[name], ec="k", alpha=0.6))
-        ax.text((x0 + x1) / 2, (y0 + y1) / 2, f"口・{name}", fontsize=11, ha="center", va="center",
-                bbox=dict(fc="w", alpha=0.8))
-    ax.set_title("試しに引いた線（実線 = 表・破線 = 裏・○ = ビア）。配線済みの板の銅・穴・禁止域を避けて最短で。**DRC の代わりではない**")
-    ax.set_xlim(g.x0 - 2, g.x1 + 2)
-    ax.set_ylim(g.y0 - 2, g.y1 + 2)
+    for r in tp.values():
+        ax.add_patch(plt.Rectangle((r[0], r[1]), r[2] - r[0], r[3] - r[1], fc="orange", ec="k", lw=0.4))
+    ax.text(TCA_AT[0] + 4, TCA_AT[1] + 3, "切り替え IC TCA9546A（仮の位置）", fontsize=10)
+    for (e, k), p in leg_pts.items():
+        ax.add_patch(plt.Circle(p, A_LAND / 2, fc=cols[e], ec="k", lw=0.5))
+    for e, sp in scan.items():
+        for a, b in spans(sp):
+            if e == "手前":
+                ax.plot([a, b], [g.y0 - 1.2] * 2, color=cols[e], lw=5, solid_capstyle="butt")
+            else:
+                x = g.x1 + 1.2 if e == "右" else g.x0 - 1.2
+                ax.plot([x, x], [a, b], color=cols[e], lw=5, solid_capstyle="butt")
+    ax.set_title("試しに引いた線（実線 = 表・破線 = 裏・○ = ビア）。丸 = 口の脚・縁の太線 = 脚が銅に当たらない口の中心の範囲。"
+                 "**DRC の代わりではない**", fontsize=10.5)
+    ax.set_xlim(g.x0 - 3, g.x1 + 3)
+    ax.set_ylim(g.y0 - 3, g.y1 + 3)
     ax.set_aspect("equal")
     fig.tight_layout()
     fig.savefig(out, dpi=110)
     plt.close(fig)
+
+
+def pick(sp, prefer):
+    """範囲の中で prefer にいちばん近い所（範囲の端から 0.5 内へ）。"""
+    best = None
+    for a, b in spans(sp):
+        if b - a < 1.0:
+            continue
+        c = min(max(prefer, a + 0.5), b - 0.5)
+        if best is None or abs(c - prefer) < abs(best - prefer):
+            best = c
+    return best
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(HERE))
+    import spec as S  # noqa: E402
+    OUT.mkdir(parents=True, exist_ok=True)
+    d = json.loads((OUT / "copper.json").read_text())
+    g, track, via, m = free_maps(d)
+    draw_free(g, track, via, OUT / "free_space.png")
+    scan = leg_scan(g, m, S.SCREWS_PERIMETER + S.SCREWS_SPARE + S.SCREWS_COVER)
+    for e, sp in scan.items():
+        print(f"口・{e}: 脚が当たらない中心の範囲", [(a, b) for a, b in spans(sp)])
+    ports = {e: pick(sp, {"左": 2.0, "右": 2.0, "手前": 56.0}[e]) for e, sp in scan.items()}
+    print("選んだ中心:", ports)
+    ports = {e: c for e, c in ports.items() if c is not None}
+    g, res, tp, leg_pts = trial(d, ports)
+    draw_trial(g, res, tp, leg_pts, scan, OUT / "trial_routes.png")
+    # 手前の口: ROW4 の表の線（手前を端から端まで走る）を避けて引き直す前提なら、脚が入る範囲（見直し 1）
+    d2 = dict(d, F=[it for it in d["F"] if not ("seg" in it and it["net"] == "ROW4")])
+    g2, _, _, m2 = free_maps(d2)
+    front = leg_scan(g2, m2, S.SCREWS_PERIMETER + S.SCREWS_SPARE + S.SCREWS_COVER)["手前"]
+    print("口・手前（ROW4 の線を除いて見る）:", [(a, b) for a, b in spans(front)])
