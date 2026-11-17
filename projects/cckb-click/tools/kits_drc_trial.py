@@ -253,6 +253,8 @@ def main(trial=None, work=None):
     for p in list(mcu.Pads()):
         if p.GetNumber().endswith("_裏"):
             mcu.Remove(p)
+        elif p.GetNetname().startswith("PLUS_"):      # 裏の銅のために付けた仮の網を外す（D1・D9・5V…は元どおり網なし）
+            p.SetNetCode(0)
     clean = work / "clean.kicad_pcb"
     board.Save(str(clean))
     shutil.copy(str(SRC) + ".kicad_pro", work / "clean.kicad_pro")

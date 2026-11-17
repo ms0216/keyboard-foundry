@@ -53,11 +53,12 @@ PLUS_EXTRA = {"D11": ("front", 6.35), "D12": ("front", 3.81), "D13": ("front", 1
               "D19": ("back", -1.27)}
 # 使うピン。手前の列は今の D2〜D6 の「ランドの中のビア」で裏が混むので、速い I/O の 2 本（SDA・SCL）だけ。INT と RESET は奥の列と D9。
 # 口は左・右・手前の 3 つ。置き場所の決まり（柱・コートヤード）を守る TCA の置き場所 × 引く順（乱数）× 左の INT のピンを試し、
-# 全部の線に道があり DRC 違反 0・未配線 0 になった組（2026-11-18。140 通りの乱数の順のうち 2 つ。余裕は少ない）
-PIN_USE = {"SDA": "D11", "SCL": "D12", "RESET": "D17", "INT_手前": "D18", "INT_右": "D19", "INT_左": "D9"}
+# 全部の線に道がある組（余裕は少ない: 140 通りの乱数の順のうち 1 つ）
+PIN_USE = {"SDA": "D11", "SCL": "D12", "RESET": "D17", "INT_手前": "D18", "INT_右": "D19", "INT_左": "D13"}
 PORTS_USE = ("左", "右", "手前")
-# 1 本ずつ引くので順で結果が変わる
-NET_ORDER = ["SCL_手前", "INT_手前", "SDA_右", "SDA", "SCL", "SDA_左", "INT_右", "INT_左", "SCL_右", "SCL_左", "RESET", "SDA_手前"]
+# 1 本ずつ引くので順で結果が変わる。`kits_study.py --search 140`（乱数の種 7）で道があった 1 つ（左の脚の並びを直した後・2026-11-18）。
+# 左の INT は D13（D9 は今のファームで SPI の MISO・内蔵の引き下げ付き: 見直し 6 回目 重要 1）
+NET_ORDER = ["INT_手前", "SDA", "SDA_手前", "SCL_左", "SCL", "SDA_右", "SCL_手前", "SCL_右", "INT_右", "SDA_左", "INT_左", "RESET"]
 
 # --- 切り替え IC（TCA9546A・TSSOP-16。KiCad の Package_SO:TSSOP-16_4.4x5mm_P0.65mm）----------
 TCA_AT = (-36.92, -40.77)    # 手前の段の 2.25u のキーの中（tca_candidates の 130 か所から。探索で選んだ。見直し 4 回目 致命 1 のあと）
@@ -266,7 +267,9 @@ def legs(edge, c, variant=None):
     if edge == "右":
         return [(FRAME[0] - inset, c + o) for o in offs]
     if edge == "左":
-        return [(-FRAME[0] + inset, c + o) for o in offs]
+        # キットは付け替えても平面の中で回るだけ（裏返らない）。右の口を 180° 回すと左の口 → 左は並びが逆（GND が +y の端）。
+        # 手前は右を −90° 回した物 → +x の向きに同じ並び（見直し 6 回目 致命 1: 左だけ鏡写しで、同じキットが付かなかった）
+        return [(-FRAME[0] + inset, c - o) for o in offs]
     return [(c + o, -FRAME[1] + inset) for o in offs]
 
 
@@ -728,11 +731,43 @@ def facts_of(pcb, T, paths):
     return f
 
 
+def search_orders(d, ports, n=140, seed=7, int_left=("D9", "D1", "D13")):
+    """引く順を乱数で変えて道を探す（1 本ずつ引くので順で結果が変わる）。全部の線に道があった (順, 左の INT のピン) の一覧。
+    結果を NET_ORDER・PIN_USE に写して使う（見直し 6 回目 軽微 3: 探し方をコードに残す）。"""
+    import contextlib
+    import io
+    import random
+    global NET_ORDER
+    rnd = random.Random(seed)
+    names = [x[0] for x in nets(ports)]
+    found = []
+    for it in range(n):
+        if "左" in ports:
+            PIN_USE["INT_左"] = int_left[it % len(int_left)]
+        NET_ORDER = rnd.sample(names, len(names))
+        with contextlib.redirect_stdout(io.StringIO()):
+            _, res, _, _, _ = trial(d, ports)
+        bad = [r["net"] for r in res if not r["ok"]]
+        print(it, PIN_USE.get("INT_左"), NET_ORDER[:3], "→", bad or "全部", flush=True)
+        if not bad:
+            found.append((list(NET_ORDER), PIN_USE.get("INT_左")))
+    return found
+
+
 def without_gnd_vias(d):
     """GND のビア（縫いのビア。動かせる）を除いた板。"""
     return dict(d, F=[it for it in d["F"] if not ("via" in it and it["net"] == "GND")],
                 B=[it for it in d["B"] if not ("via" in it and it["net"] == "GND")])
 
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--search":
+    d = json.loads((OUT / "copper.json").read_text())
+    sc = leg_scan(base_maps(without_gnd_vias(d)))
+    ports = {e: pick(sc[e], {"左": 9.0, "右": 9.0, "手前": 56.0}[e]) for e in PORTS_USE}
+    found = search_orders(d, ports, n=int(sys.argv[2]) if len(sys.argv) > 2 else 140)
+    (OUT / "search.json").write_text(json.dumps(found, ensure_ascii=False))
+    print("道があった:", len(found))
+    raise SystemExit(0)
 
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--stitch":
     stitch(OUT / "trial.json")
