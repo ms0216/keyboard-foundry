@@ -56,9 +56,10 @@ def simplify(pts):
     return out
 
 
-def main():
-    t = json.loads((KITS / "trial.json").read_text())
-    work = KITS / "drc"
+def main(trial=None, work=None):
+    """trial: 試しの線の JSON（既定 build/cckb-click/kits/trial.json）。work: 板の複製と結果を置く所（既定 …/kits/drc）。"""
+    t = json.loads(Path(trial or KITS / "trial.json").read_text())
+    work = Path(work or KITS / "drc")
     work.mkdir(parents=True, exist_ok=True)
     dst = work / "trial.kicad_pcb"
     shutil.copy(str(SRC) + ".kicad_pcb", dst)
@@ -141,6 +142,7 @@ def main():
     fp.SetReference("U_TCA")
     board.Add(fp)
     fp.SetPosition(P(*t["tca_at"]))
+    fp.SetOrientationDegrees(t.get("tca_rot", 0))     # kits_study.tca_pads と同じ向き
     added_refs.add("U_TCA")
     tca_net = {15: "SDA", 14: "SCL", 3: "RESET", 4: "SDA_左", 5: "SCL_左", 6: "SDA_手前", 7: "SCL_手前",
                9: "SDA_右", 10: "SCL_右"}
@@ -273,4 +275,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(*sys.argv[1:3])

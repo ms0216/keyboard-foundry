@@ -48,6 +48,7 @@ def main(src, dst):
     res["keepout"] = {k: [] for k in LAYERS}       # 線もビアも禁止
     res["via_keepout"] = {k: [] for k in LAYERS}   # ビアだけ禁止（SW_BODY_KEEPOUT・TP_VIA_KEEPOUT。見直し 3）
     res["pads"] = []
+    res["courtyards"] = []   # 表のコートヤードの外接の矩形（DRC の courtyards_overlap を、切り替え IC の置き場所で避ける: 見直し 4 回目のあと）
     for t in board.GetTracks():
         if t.GetClass() == "PCB_VIA":
             for k in LAYERS:
@@ -59,6 +60,11 @@ def main(src, dst):
                     res[k].append({"seg": [cad(t.GetStart()), cad(t.GetEnd())], "w": pcbnew.ToMM(t.GetWidth()),
                                    "net": t.GetNetname()})
     for fp in board.GetFootprints():
+        cy = fp.GetCourtyard(pcbnew.F_CrtYd)
+        if cy.OutlineCount():
+            bb = cy.BBox()
+            a, b = cad(pcbnew.VECTOR2I(bb.GetLeft(), bb.GetBottom())), cad(pcbnew.VECTOR2I(bb.GetRight(), bb.GetTop()))
+            res["courtyards"].append({"ref": fp.GetReference(), "box": [a[0], a[1], b[0], b[1]]})
         for p in fp.Pads():
             for k, l in LAYERS.items():
                 if p.IsOnLayer(l):

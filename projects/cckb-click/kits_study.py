@@ -52,12 +52,17 @@ PLUS_EXTRA = {"D11": ("front", 6.35), "D12": ("front", 3.81), "D13": ("front", 1
               "D15": ("front", -3.81), "D16": ("front", -6.35), "D17": ("back", -6.35), "D18": ("back", -3.81),
               "D19": ("back", -1.27)}
 # 使うピン。手前の列は今の D2〜D6 の「ランドの中のビア」で裏が混むので、速い I/O の 2 本（SDA・SCL）だけ。INT と RESET は奥の列。
-# 切り替え IC の置き場所 5 つ × 引く順 4 つ × 左の INT のピン 3 つ（60 通り）を試し、3 つの口の全部の線に道があったのはこれ 1 通り
-# （2026-11-18・見直し 3 回目のあと）。RESET を D9 にして SDA・SCL を D11・D12 にすると、XIAO の角から 3 本目が出られなかった
-PIN_USE = {"SDA": "D11", "SCL": "D12", "RESET": "D17", "INT_手前": "D18", "INT_右": "D19", "INT_左": "D9"}
+# 口は右と手前の 2 つ（PORTS_USE）。左も入れた 3 つは、置き場所の決まり（柱・コートヤード）を守る TCA の置き場所 6 か所 × 引く順 × 左の INT の
+# ピンを 300 通り以上試して、全部の線に道がある組が見つからなかった（いちばん良くて 1 本残る。kits-study §8）
+PIN_USE = {"SDA": "D11", "SCL": "D12", "RESET": "D17", "INT_手前": "D18", "INT_右": "D19"}
+PORTS_USE = ("右", "手前")
+# 1 本ずつ引くので順で結果が変わる。乱数で順を変えて試し、DRC で違反 0 になった順（2026-11-18）
+NET_ORDER = ["INT_手前", "RESET", "SDA_右", "SDA", "INT_右", "SCL_手前", "SCL_右", "SCL", "SDA_手前"]
 
 # --- 切り替え IC（TCA9546A・TSSOP-16。KiCad の Package_SO:TSSOP-16_4.4x5mm_P0.65mm）----------
-TCA_AT = (34.0, -14.7)       # 7 × 5.5 の空き（表）から 1 つ。上の 60 通りの試しで選んだ（仮の位置）
+TCA_AT = (-36.92, -40.77)    # 手前の段の 2.25u のキーの中（tca_candidates の 130 か所から。探索で選んだ。見直し 4 回目 致命 1 のあと）
+TCA_ROT = 90                 # 90° 回す: 幅の広いキーの真ん中のランドと空きランドの間に、595 と同じように置く（ランドどうしを
+                             # 結ぶ線は本体の下＝ピンの列の間をくぐる）。回さないと、どのキーの穴の中でもスイッチのコートヤードと重なった
 TCA_PITCH, TCA_ROW, TCA_PAD = 0.65, 2.8625, (1.475, 0.4)
 TCA_PINS = {"RESET": 3, "SD0": 4, "SC0": 5, "SD1": 6, "SC1": 7, "SD2": 9, "SC2": 10, "SCL": 14, "SDA": 15}   # TI SCPS205B §5
 CH = {"左": 0, "手前": 1, "右": 2}
@@ -189,15 +194,67 @@ def plus_bottom(d):
     return out
 
 
+TCA_COURTYARD = (3.85, 2.75)   # KiCad の TSSOP-16_4.4x5mm_P0.65mm のコートヤード（半幅・半高）
+
+
+def tca_candidates(d, step=0.5):
+    """切り替え IC（90° 回す）を置ける中心: tests/test_cckb_click_pcb.py の placement_problems と同じ条件（コートヤードがキーの穴の中・
+    柱・押さえの足・ねじの穴から 0.2 以上）＋ ほかの足跡のコートヤードと重ならない（DRC）＋ ピンのランドの 2 列のまわり 0.25 に
+    表の銅が無い（列の間＝本体の下は、ランドどうしを結ぶ線がくぐってよい: 595 と同じ）。GND のビアは動かせるので見ない。
+    見直し 4 回目 致命 1: 最初は表の銅の空きだけで選び、枠の柱に 0.65 重なっていた。"""
+    import click_layout as LY
+    from foundry.project import load
+    lay = LY.Layout(load("cckb-click"))
+    s = lay.s
+    posts = lay.post_rects()
+    feet = [(c, s.HOLDDOWN_D / 2) for _, c, kind in lay.screws() if kind == "holddown"]
+    holes = [(c, s.SCREW_HOLE_D / 2 + 0.2) for _, c, kind in lay.screws()]
+    m = base_maps(without_gnd_vias(d))
+    g = m["g"]
+    dF = edt(m["cuF"])
+    cx, cy = TCA_COURTYARD if TCA_ROT == 0 else TCA_COURTYARD[::-1]
+    lo, hi, half = TCA_ROW - TCA_PAD[0] / 2, TCA_ROW + TCA_PAD[0] / 2, 3.5 * TCA_PITCH + TCA_PAD[1] / 2
+
+    def near(x0, y0, x1, y1):
+        i0, j0 = g.ij((x0, y1))
+        i1, j1 = g.ij((x1, y0))
+        return dF[i0:i1 + 1, j0:j1 + 1].min()
+    out = []
+    for k in lay.keys:
+        h = lay.hole(k)
+        for x in np.arange(h[0] + cx, h[2] - cx + 1e-9, step):
+            for y in np.arange(h[1] + cy, h[3] - cy + 1e-9, step):
+                box = (x - cx, y - cy, x + cx, y + cy)
+                if any(LY.rect_gap(box, p) < 0.2 for p in posts):
+                    continue
+                if any(LY.circle_rect_gap(c, r, box) < 0.2 for c, r in feet + holes):
+                    continue
+                if any(LY.rect_gap(box, tuple(c["box"])) < 0.0 for c in d["courtyards"]):   # DRC の courtyards_overlap
+                    continue
+                if TCA_ROT == 0:
+                    cols = [(x - hi, y - half, x - lo, y + half), (x + lo, y - half, x + hi, y + half)]
+                else:
+                    cols = [(x - half, y - hi, x + half, y - lo), (x - half, y + lo, x + half, y + hi)]
+                if min(near(*c) for c in cols) < CLEAR + 0.05:
+                    continue
+                out.append((round(float(x), 2), round(float(y), 2), k.i))
+    return out
+
+
 def tca_pads():
+    """TSSOP-16 のランド {番号: 外接の矩形}。TCA_ROT = 0: 1〜8 番が左の列（1 番が上）。90: KiCad で反時計回りに 90°
+    （板の上から見て反時計回り。1 番は左下の角へ）。kits_drc_trial.py が足跡を同じ角度に回す。"""
     out = {}
     cx, cy = TCA_AT
+    w, h = TCA_PAD if TCA_ROT == 0 else TCA_PAD[::-1]
     for n in range(1, 17):
         if n <= 8:
-            x, y = cx - TCA_ROW, cy + (3.5 - (n - 1)) * TCA_PITCH
+            x, y = -TCA_ROW, (3.5 - (n - 1)) * TCA_PITCH
         else:
-            x, y = cx + TCA_ROW, cy + (-3.5 + (n - 9)) * TCA_PITCH
-        out[n] = (x - TCA_PAD[0] / 2, y - TCA_PAD[1] / 2, x + TCA_PAD[0] / 2, y + TCA_PAD[1] / 2)
+            x, y = TCA_ROW, (-3.5 + (n - 9)) * TCA_PITCH
+        if TCA_ROT == 90:
+            x, y = -y, x
+        out[n] = (cx + x - w / 2, cy + y - h / 2, cx + x + w / 2, cy + y + h / 2)
     return out
 
 
@@ -346,7 +403,7 @@ def route(g, free, via_ok, starts, goals):
 def nets(ports):
     """(名前, 端子 a, 端子 b)。端子は ("pin", ピン) / ("tca", 番号) / ("leg", (口, 何本目))。
     順: XIAO と切り替え IC の間（SCL・SDA・RESET）→ 口の INT（XIAO の角から口まで直に）→ 切り替え IC と口の間。
-    1 本ずつ引くので順で結果が変わる。60 通りの試しで 3 つの口の全部に道があった順（PIN_USE の注）。"""
+    1 本ずつ引くので順で結果が変わる（NET_ORDER の順に並べ替える）。"""
     out = [("SCL", ("pin", PIN_USE["SCL"]), ("tca", TCA_PINS["SCL"])),
            ("SDA", ("pin", PIN_USE["SDA"]), ("tca", TCA_PINS["SDA"])),
            ("RESET", ("pin", PIN_USE["RESET"]), ("tca", TCA_PINS["RESET"]))]
@@ -354,9 +411,15 @@ def nets(ports):
     for e in ports:
         out += [(f"SDA_{e}", ("tca", TCA_PINS[f"SD{CH[e]}"]), ("leg", (e, 1))),
                 (f"SCL_{e}", ("tca", TCA_PINS[f"SC{CH[e]}"]), ("leg", (e, 2)))]
-    return out
+    by = {n[0]: n for n in out}
+    return [by[n] for n in NET_ORDER if n in by] + [n for n in out if n[0] not in NET_ORDER]
 
 
+# XIAO の GND ピンから上へ、新しい線を通さない帯（表）。奥の列から出る線が GND ピンの上に柵を作って、XIAO の GND が
+# 電池の GND から切れた（見直し 4 回目 重要 1）。GND のベタがここを通って外へ出る
+GND_LANE = (-139.6, -30.1, -137.6, -23.0)
+# 新しい線に囲まれて浮く GND のビア（XIAO の左脇の小さなベタの島。DRC の via_dangling と未配線で分かった）→ 消す物に入れる
+ISOLATED_GND_VIAS = [(-142.5, -28.1), (-142.625, -30.625)]
 MOVE_VIA_R = A_LAND / 2 + CLEAR + VIA_R + 0.05   # 脚の中心からこの内の GND のビア（縫いのビア）は動かす物として外す（1.2）
 
 
@@ -381,6 +444,14 @@ def trial(d, ports):
     端子（その線の両端）は、その線を探すときだけ障害物から外す。引いた線は銅として残す。"""
     lp = {(e, k): p for e, c in ports.items() for k, p in enumerate(legs(e, c))}
     d, moved = drop_gnd_vias(d, lp.values())
+    # 切り替え IC のコートヤード（＋0.5）の中の GND のビアも動かす（置き場所の候補は GND のビアを見ずに選んでいる。
+    # 残すと IC のランドの真下に来た: DRC で分かった）
+    hx, hy = TCA_COURTYARD if TCA_ROT == 0 else TCA_COURTYARD[::-1]
+    under = lambda v: abs(v[0] - TCA_AT[0]) <= hx + 0.5 and abs(v[1] - TCA_AT[1]) <= hy + 0.5     # noqa: E731
+    gone = sorted({tuple(it["via"]) for it in d["F"] if "via" in it and it["net"] == "GND" and under(it["via"])})
+    d = dict(d, F=[it for it in d["F"] if not ("via" in it and tuple(it["via"]) in gone)],
+             B=[it for it in d["B"] if not ("via" in it and tuple(it["via"]) in gone)])
+    moved = sorted(set(moved) | set(gone) | {v for v in ISOLATED_GND_VIAS})
     m = base_maps(d)
     m["moved_vias"] = moved
     g = m["g"]
@@ -408,7 +479,8 @@ def trial(d, ports):
         terms[("leg", key)] = {"F": c, "B": c}
         oc = raster(g, [{"circle": p, "d": A_LAND}])
         obst[("leg", key)] = {"F": oc, "B": oc}
-    routed = {"F": np.zeros((g.ny, g.nx), bool), "B": np.zeros((g.ny, g.nx), bool)}
+    routed = {"F": raster(g, [rect(*GND_LANE)]) if GND_LANE else np.zeros((g.ny, g.nx), bool),
+              "B": np.zeros((g.ny, g.nx), bool)}
     routed_vias = []
     res = []
     for name, a, b in nets(ports):
@@ -540,13 +612,13 @@ if __name__ == "__main__":
             for e, sp in sc.items():
                 print(f"  {name}・口・{e}:", [(a, b) for a, b in spans(sp)])
     scan = scans[(VARIANT, "GND のビアを動かせば")]
-    ports = {e: pick(scan[e], {"左": 9.0, "右": 9.0, "手前": 56.0}[e]) for e in ("左", "右", "手前")}
+    ports = {e: pick(scan[e], {"左": 9.0, "右": 9.0, "手前": 56.0}[e]) for e in PORTS_USE}
     print("試す口の中心:", ports)
     ports = {e: c for e, c in ports.items() if c is not None}
     m, res, xp, tp, lp = trial(d, ports)
     print("動かす GND のビア:", m["moved_vias"])
     (OUT / "trial.json").write_text(json.dumps({
-        "variant": VARIANT, "ports": ports, "pins": PIN_USE, "xiao_pads": xp, "tca_at": TCA_AT,
+        "variant": VARIANT, "ports": ports, "pins": PIN_USE, "xiao_pads": xp, "tca_at": TCA_AT, "tca_rot": TCA_ROT,
         "legs": {f"{e}{k}": p for (e, k), p in lp.items()}, "routes": res, "moved_vias": m["moved_vias"],
         "plus_bottom": plus_bottom(d), "leg_drill": A_DRILL, "leg_land": A_LAND}, ensure_ascii=False))
     draw_trial(m["g"], res, tp, lp, scan, OUT / "trial_routes.png", note="判定は DRC（kits_drc_trial.py）")

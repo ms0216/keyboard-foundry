@@ -151,7 +151,7 @@ def blocks(out):
     ax.text(31, 38, "INT ×3（口ごとに XIAO へ直に・起こす）", fontsize=8.5, color="#c00000")
     line([(24, 52), (36, 52)], "#555", "--"); ax.text(25, 53, "RESET", fontsize=8.5, color="#555")
     box(36, 14, 26, 14, "引き上げ抵抗（本体側）\nSDA・SCL（上流）・RESET\nINT ×3 は 1 MΩ", "#eeeeee", 9)
-    for i, (y, name) in enumerate(((70, "口・左\n（今は置けない）"), (56, "口・手前"), (42, "口・右"))):
+    for i, (y, name) in enumerate(((70, "口・左\n（線は未確認）"), (56, "口・手前"), (42, "口・右"))):
         box(72, y - 4, 12, 10, "静電気\n対策\nTPD4E05U06", "#e6f2e6", 7.5)
         box(88, y - 4, 10, 10, name + "\n磁石＋\n接点 4", "#d9d0f0", 8)
         line([(62, y + 1), (72, y + 1)])
