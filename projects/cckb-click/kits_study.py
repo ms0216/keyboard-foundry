@@ -52,12 +52,12 @@ PLUS_EXTRA = {"D11": ("front", 6.35), "D12": ("front", 3.81), "D13": ("front", 1
               "D15": ("front", -3.81), "D16": ("front", -6.35), "D17": ("back", -6.35), "D18": ("back", -3.81),
               "D19": ("back", -1.27)}
 # 使うピン。手前の列は今の D2〜D6 の「ランドの中のビア」で裏が混むので、速い I/O の 2 本（SDA・SCL）だけ。INT と RESET は奥の列。
-# 口は右と手前の 2 つ（左は、行の裏の線が脚の列を塞ぐ）。4 通りの割り当てを試して、全部の線に道の候補があり DRC も通ったのがこれ
-# （RESET を D9 にすると、XIAO の角から 3 本目が出られなかった）
-PIN_USE = {"SDA": "D11", "SCL": "D12", "RESET": "D17", "INT_手前": "D18", "INT_右": "D19"}
+# 切り替え IC の置き場所 5 つ × 引く順 4 つ × 左の INT のピン 3 つ（60 通り）を試し、3 つの口の全部の線に道があったのはこれ 1 通り
+# （2026-11-18・見直し 3 回目のあと）。RESET を D9 にして SDA・SCL を D11・D12 にすると、XIAO の角から 3 本目が出られなかった
+PIN_USE = {"SDA": "D11", "SCL": "D12", "RESET": "D17", "INT_手前": "D18", "INT_右": "D19", "INT_左": "D9"}
 
 # --- 切り替え IC（TCA9546A・TSSOP-16。KiCad の Package_SO:TSSOP-16_4.4x5mm_P0.65mm）----------
-TCA_AT = (14.9, -14.7)       # 7 × 5.5 の空き（表）から 1 つ。仮の位置
+TCA_AT = (34.0, -14.7)       # 7 × 5.5 の空き（表）から 1 つ。上の 60 通りの試しで選んだ（仮の位置）
 TCA_PITCH, TCA_ROW, TCA_PAD = 0.65, 2.8625, (1.475, 0.4)
 TCA_PINS = {"RESET": 3, "SD0": 4, "SC0": 5, "SD1": 6, "SC1": 7, "SD2": 9, "SC2": 10, "SCL": 14, "SDA": 15}   # TI SCPS205B §5
 CH = {"左": 0, "手前": 1, "右": 2}
@@ -66,12 +66,15 @@ CH = {"左": 0, "手前": 1, "右": 2}
 A_DEPTH, A_HALF, A_PITCH, A_LAND, A_DRILL, A_LEG_D = 4.0, 19.5 / 2, 2.5, 1.30, 0.85, 0.7
 A_LEG_BEHIND = 1.65          # 脚が本体の奥から出る長さ（図面のまま）
 # 置き方 2 つ: 面を枠の外面から出す量と、面から脚の中心まで
-VARIANTS = {"そのまま": dict(out=2.6, leg=A_DEPTH + A_LEG_BEHIND),
-            "曲げ直し": dict(out=1.3, leg=A_DEPTH + A_LEG_D / 2)}   # 脚を本体の奥のすぐ後ろで下へ曲げ直す（手で。試せていない）
+BEND_R = 0.35                # 曲げ直すときの内側の半径（[暫定] 図面の工場の曲げも 0.3〜0.5 ある。現物で測る: 見直し 3 回目 重要 1）
+VARIANTS = {"そのまま": dict(out=2.8, leg=A_DEPTH + A_LEG_BEHIND),
+            "曲げ直し": dict(out=1.8, leg=A_DEPTH + BEND_R + A_LEG_D / 2)}   # 脚を本体の奥のすぐ後ろで下へ曲げ直す（手で。試せていない）
 VARIANT = "そのまま"
 FRAME = (145.875, 50.625)    # 枠の外面（x・y の絶対値）= spec の外形
 CAP_EDGE = 3.689             # 枠の外面からキャップの端まで（左・右・手前とも。click_case.cap_pose の全姿勢の外接箱で測った）
-CAP_GAP = 0.2                # コネクタ（脚・曲がり・本体）とキャップの端の隙
+CAP_LOW = 1.62               # 縁を押し切ったキャップの下面のいちばん低い所（同じく全姿勢で測った）
+CAP_GAP = 0.4                # コネクタ（脚・曲がり・本体）とキャップの端の隙（隙 0.2 ＋ 脚の位置の公差 ±0.15 ＋ 枠と基板の位置合わせ: 見直し 3 回目 軽微 8）
+CORNER = 2.0                 # 枠の角の丸み（spec.CORNER_R）。面がここに掛からない
 SCREW_KEEP = 2.0             # ねじの柱の半幅（spec.SCREW_BOSS_HALF）
 
 
@@ -139,12 +142,51 @@ def xiao_pads(d):
                 cx = (max(xs) + min(xs)) / 2
                 smd[ref[6:]] = (cx - PLUS_PAD_W / 2, min(ys), cx + PLUS_PAD_W / 2, max(ys))
     cx = (smd["D0"][0] + smd["D6"][2]) / 2
+    _, _, front, back = xiao_geom(d)
     for name, (row, dx) in PLUS_EXTRA.items():
         if name in PIN_USE.values():
             ref = smd["D0" if row == "front" else "D7"]
             x = cx - dx
-            smd[name] = (x - PLUS_PAD_W / 2, ref[1], x + PLUS_PAD_W / 2, ref[3])
+            # 足すランドはモジュールの縁から PAD_INSIDE だけ内へ（裏の輪から離す）。外側の端は今のランドと同じ
+            y0, y1 = (ref[1], front + PAD_INSIDE) if row == "front" else (back - PAD_INSIDE, ref[3])
+            smd[name] = (x - PLUS_PAD_W / 2, y0, x + PLUS_PAD_W / 2, y1)
     return smd
+
+
+PLUS_RING = (7.62, 1.4)       # Plus の裏の、ピン 1〜14 の貫通の輪（モジュールの中心から縁の向きに ±7.62・φ1.4。Seeed の KiCad）
+PLUS_CAST = (8.89, 0.9, 1.26) # Plus の縁の半穴の裏のランド（中心から ±8.89・幅 0.9・内へ 1.26）
+PAD_INSIDE = 0.2             # 足すランドがモジュールの縁から内へ入る量（裏の輪から離す: 見直し 3 回目 致命 1）
+
+
+def xiao_geom(d):
+    """XIAO のピンの x（D0〜D10）と、モジュールの中心の y・手前と奥の縁の y。"""
+    pin = {}
+    for it in d["F"]:
+        ref = it.get("ref", "")
+        if ref.startswith("U_MCU.") and "poly" in it:          # 14 本（D0〜D10・3V3・GND・5V）
+            xs = [p[0] for poly in it["poly"] for p in poly]
+            ys = [p[1] for poly in it["poly"] for p in poly]
+            if max(xs) - min(xs) > 1.0:
+                pin[ref[6:]] = ((max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2)
+    cy = (pin["D0"][1] + pin["D7"][1]) / 2
+    return pin, cy, cy - PLUS_CAST[0], cy + PLUS_CAST[0]
+
+
+def plus_bottom(d):
+    """Plus の裏に出ている銅（はんだが触れうる）: ピン 1〜14 の輪と、増えた 9 本の半穴の裏のランド。[(名前, 図形)]。"""
+    pin, cy, front, back = xiao_geom(d)
+    cx = (pin["D0"][0] + pin["D6"][0]) / 2
+    out = []
+    for name, (x, y) in pin.items():
+        ry = cy - PLUS_RING[0] if y < cy else cy + PLUS_RING[0]
+        out.append((name, {"circle": (x, ry), "d": PLUS_RING[1]}))
+    for name, (row, dx) in PLUS_EXTRA.items():
+        x = cx - dx
+        if row == "front":
+            out.append((name, rect(x - PLUS_CAST[1] / 2, front, x + PLUS_CAST[1] / 2, front + PLUS_CAST[2])))
+        else:
+            out.append((name, rect(x - PLUS_CAST[1] / 2, back - PLUS_CAST[2], x + PLUS_CAST[1] / 2, back)))
+    return out
 
 
 def tca_pads():
@@ -220,10 +262,12 @@ def leg_scan(m, variant=None, screws=None):
         ok = []
         for c in np.arange(lo, hi, 0.05):
             if edge == "手前":
-                clash = any(abs(c - sx) < A_HALF + SCREW_KEEP for sx, sy in screws if sy < -40)
+                clash = any(abs(c - sx) < A_HALF + SCREW_KEEP for sx, sy in screws if sy < -40) \
+                    or abs(c) + A_HALF > FRAME[0] - CORNER
             else:
                 side = 1 if edge == "右" else -1
-                clash = any(abs(c - sy) < A_HALF + SCREW_KEEP for sx, sy in screws if sx * side > 140)
+                clash = any(abs(c - sy) < A_HALF + SCREW_KEEP for sx, sy in screws if sx * side > 140) \
+                    or abs(c) + A_HALF > FRAME[1] - CORNER        # 面が枠の角に掛からない（見直し 3 回目 軽微 2）
             if not clash and all(leg_free(m, p) for p in legs(edge, c, variant)):
                 ok.append(round(float(c), 2))
         out[edge] = ok
@@ -301,25 +345,47 @@ def route(g, free, via_ok, starts, goals):
 
 def nets(ports):
     """(名前, 端子 a, 端子 b)。端子は ("pin", ピン) / ("tca", 番号) / ("leg", (口, 何本目))。
-    順: 口の INT（XIAO の角から口まで直に行く）→ XIAO と切り替え IC の間（RESET を先に）→ 切り替え IC と口の間。"""
-    out = [(f"INT_{e}", ("pin", PIN_USE[f"INT_{e}"]), ("leg", (e, 3))) for e in ports]
-    out += [("RESET", ("pin", PIN_USE["RESET"]), ("tca", TCA_PINS["RESET"])),     # 奥の列の D9 は SDA・SCL の後だと囲まれた
-            ("SDA", ("pin", PIN_USE["SDA"]), ("tca", TCA_PINS["SDA"])),
-            ("SCL", ("pin", PIN_USE["SCL"]), ("tca", TCA_PINS["SCL"]))]
+    順: XIAO と切り替え IC の間（SCL・SDA・RESET）→ 口の INT（XIAO の角から口まで直に）→ 切り替え IC と口の間。
+    1 本ずつ引くので順で結果が変わる。60 通りの試しで 3 つの口の全部に道があった順（PIN_USE の注）。"""
+    out = [("SCL", ("pin", PIN_USE["SCL"]), ("tca", TCA_PINS["SCL"])),
+           ("SDA", ("pin", PIN_USE["SDA"]), ("tca", TCA_PINS["SDA"])),
+           ("RESET", ("pin", PIN_USE["RESET"]), ("tca", TCA_PINS["RESET"]))]
+    out += [(f"INT_{e}", ("pin", PIN_USE[f"INT_{e}"]), ("leg", (e, 3))) for e in ports]
     for e in ports:
         out += [(f"SDA_{e}", ("tca", TCA_PINS[f"SD{CH[e]}"]), ("leg", (e, 1))),
                 (f"SCL_{e}", ("tca", TCA_PINS[f"SC{CH[e]}"]), ("leg", (e, 2)))]
     return out
 
 
+MOVE_VIA_R = A_LAND / 2 + CLEAR + VIA_R + 0.05   # 脚の中心からこの内の GND のビア（縫いのビア）は動かす物として外す（1.2）
+
+
+def drop_gnd_vias(d, leg_pts):
+    """脚の近くの GND のビアを除いた板（縫いのビアは動かせる）と、除いた数。"""
+    near = lambda v: any(np.hypot(v[0] - x, v[1] - y) < MOVE_VIA_R for x, y in leg_pts)      # noqa: E731
+    out = dict(d)
+    gone = set()
+    for k in ("F", "B"):
+        keep = []
+        for it in d[k]:
+            if "via" in it and it["net"] == "GND" and near(it["via"]):
+                gone.add(tuple(it["via"]))
+                continue
+            keep.append(it)
+        out[k] = keep
+    return out, sorted(gone)
+
+
 def trial(d, ports):
     """Plus のピン → TCA9546A → 口、と口の INT → Plus のピン（kits-study §5 の案 P）を 1 本ずつ引く。
     端子（その線の両端）は、その線を探すときだけ障害物から外す。引いた線は銅として残す。"""
+    lp = {(e, k): p for e, c in ports.items() for k, p in enumerate(legs(e, c))}
+    d, moved = drop_gnd_vias(d, lp.values())
     m = base_maps(d)
+    m["moved_vias"] = moved
     g = m["g"]
     xp = xiao_pads(d)
     tp = tca_pads()
-    lp = {(e, k): p for e, c in ports.items() for k, p in enumerate(legs(e, c))}
     # 端子の升は「升の中心がランドの中（縁から 0.05 内）」で決める（塗りで決めると縁の外の升が入る: DRC で分かった）。
     # ほかの線にとっての障害物は塗り（大きめ）を使う
     yy, xx = np.mgrid[0:g.ny, 0:g.nx]
@@ -329,6 +395,8 @@ def trial(d, ports):
         return (cx >= r[0] + e) & (cx <= r[2] - e) & (cy >= r[1] + e) & (cy <= r[3] - e)
 
     terms, obst = {}, {}
+    for name, shape in plus_bottom(d):          # Plus の裏の銅: そのピンの線にとってだけ障害物でない
+        obst[("pin", name + "_bottom")] = {"F": raster(g, [shape])}
     for n, r in xp.items():
         terms[("pin", n)] = {"F": inside_rect(r)}
         obst[("pin", n)] = {"F": raster(g, [rect(*r)])}
@@ -346,7 +414,8 @@ def trial(d, ports):
     for name, a, b in nets(ports):
         cu = {}
         for k in ("F", "B"):
-            others = [t[k] for key, t in obst.items() if k in t and key not in (a, b)]
+            own = {(t[0], t[1] + "_bottom") for t in (a, b) if t[0] == "pin"}
+            others = [t[k] for key, t in obst.items() if k in t and key not in (a, b) and key not in own]
             cu[k] = m["cu" + k] | routed[k] | (np.any(others, axis=0) if others else False)
         dF, dB = edt(cu["F"]), edt(cu["B"])
         own = {t[1] for t in (a, b) if t[0] == "leg"}       # 自分の脚の穴は、自分の線が着く所なので穴の隙を見ない
@@ -371,10 +440,16 @@ def trial(d, ports):
                     cells[t] += [(L, i, j) for i, j in np.argwhere(terms[t][k])]
             if t[0] == "pin":
                 x0, y0, x1, y1 = xp[t[1]]
+                _, _, front, back = xiao_geom(d)
+                # ランドの中の貫通は、モジュールの縁より外（輪がモジュールに掛からない）にだけ
+                y1 = min(y1, front - VIA_R) if y0 < front else y1
+                y0 = max(y0, back + VIA_R) if y1 > back else y0
+                if y1 < y0:
+                    continue
                 i0, j0 = g.ij((x0, y1))
                 i1, j1 = g.ij((x1, y0))
                 jc = (j0 + j1) // 2
-                # 足跡の中の貫通のランド（今の D0〜D6 と同じ作り）なので、表の XIAO_UNDERSIDE（表の銅の禁止）は見ない
+                # 足跡の中の貫通のランド（足跡の一部）なので、表の XIAO_UNDERSIDE（表の銅の禁止）は見ない
                 okv = (dB[i0:i1 + 1, jc] >= VIA_R + CLEAR + SAFE) & (m["koB"][i0:i1 + 1, jc] > VIA_R + SAFE) \
                     & (m["vkoB"][i0:i1 + 1, jc] > VIA_R + SAFE)
                 via_ok[i0:i1 + 1, jc] |= okv
@@ -446,24 +521,32 @@ def draw_trial(g, res, tp, lp, scan, out, note=""):
     plt.close(fig)
 
 
+def without_gnd_vias(d):
+    """GND のビア（縫いのビア。動かせる）を除いた板。"""
+    return dict(d, F=[it for it in d["F"] if not ("via" in it and it["net"] == "GND")],
+                B=[it for it in d["B"] if not ("via" in it and it["net"] == "GND")])
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     d = json.loads((OUT / "copper.json").read_text())
-    m = base_maps(d)
+    m, m0 = base_maps(d), base_maps(without_gnd_vias(d))
     scans = {}
     for v in VARIANTS:
-        scans[v] = leg_scan(m, v)
         print(f"[{v}] 面を {VARIANTS[v]['out']} 出す・いちばん奥 {deepest(v):.2f}（キャップの端 {CAP_EDGE} − 隙 {CAP_GAP} まで）")
-        for e, sp in scans[v].items():
-            print(f"  口・{e}: 脚が当たらない中心の範囲", [(a, b) for a, b in spans(sp)])
-    # 左の縁は、行の裏の線（XIAO から行へ上がる通り道）が脚の列を塞ぐ → 口は右と手前で試す
-    scan = scans[VARIANT]
-    ports = {e: pick(scan[e], {"左": 9.0, "右": 9.0, "手前": 56.0}[e]) for e in ("右", "手前")}
+        for name, mm in (("今の板", m), ("GND のビアを動かせば", m0)):
+            sc = leg_scan(mm, v)
+            scans[(v, name)] = sc
+            for e, sp in sc.items():
+                print(f"  {name}・口・{e}:", [(a, b) for a, b in spans(sp)])
+    scan = scans[(VARIANT, "GND のビアを動かせば")]
+    ports = {e: pick(scan[e], {"左": 9.0, "右": 9.0, "手前": 56.0}[e]) for e in ("左", "右", "手前")}
     print("試す口の中心:", ports)
     ports = {e: c for e, c in ports.items() if c is not None}
     m, res, xp, tp, lp = trial(d, ports)
+    print("動かす GND のビア:", m["moved_vias"])
     (OUT / "trial.json").write_text(json.dumps({
         "variant": VARIANT, "ports": ports, "pins": PIN_USE, "xiao_pads": xp, "tca_at": TCA_AT,
-        "legs": {f"{e}{k}": p for (e, k), p in lp.items()}, "routes": res,
-        "leg_drill": A_DRILL, "leg_land": A_LAND}, ensure_ascii=False))
+        "legs": {f"{e}{k}": p for (e, k), p in lp.items()}, "routes": res, "moved_vias": m["moved_vias"],
+        "plus_bottom": plus_bottom(d), "leg_drill": A_DRILL, "leg_land": A_LAND}, ensure_ascii=False))
     draw_trial(m["g"], res, tp, lp, scan, OUT / "trial_routes.png", note="判定は DRC（kits_drc_trial.py）")

@@ -27,7 +27,7 @@ from foundry.pcb import ORIGIN  # noqa: E402
 KITS = ROOT / "build" / "cckb-click" / "kits"
 SRC = ROOT / "projects" / "cckb-click" / "pcb" / "cckb-click_main"
 W, VIA_D, VIA_DRILL = 0.2, 0.6, 0.3
-PIN_VIA = (0.6, 0.3)          # 足跡の中の貫通のランド（φ0.6 / 0.3 = ビアと同じ。kits_study がこの大きさで隙を見ている）
+PIN_VIA = (0.6, 0.3)          # 足跡の中の貫通のランド（φ0.6 / 0.3 = ビアと同じ。kits_study がこの大きさで隙を見ている。モジュールの縁より外にだけ）
 
 
 def P(x, y):
@@ -85,12 +85,56 @@ def main():
             pad = pcbnew.PAD(smd["D0"])
             pad.SetNumber(name)
             mcu.Add(pad)
+            pad.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I_MM(r[3] - r[1], r[2] - r[0]))   # D0 の向き（長い辺が板の y）のまま
             pad.SetPosition(P((r[0] + r[2]) / 2, (r[1] + r[3]) / 2))
             smd[name] = pad
         if name in pin_net:
             n = net(board, "KIT_" + pin_net[name])
             pad.SetNet(n)
             added_nets.add(n.GetNetname())
+
+    # --- Plus の裏に出ている銅（はんだが触れうる: 見直し 3 回目 致命 1）。基板の銅ではないが、DRC に隙を見させるために
+    #     表のランドとして入れる。網はそのピンの網（使わない増えたピンは、それぞれ別の網＝何にも触れてはいけない）
+    for name, shape in t["plus_bottom"]:
+        pad = pcbnew.PAD(mcu)
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        ls = pcbnew.LSET()
+        ls.AddLayer(pcbnew.F_Cu)
+        pad.SetLayerSet(ls)
+        if "circle" in shape:
+            pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
+            pad.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I_MM(shape["d"], shape["d"]))
+            at = shape["circle"]
+        else:
+            pts = shape["poly"][0]
+            xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+            pad.SetShape(pcbnew.PAD_SHAPE_RECT)
+            pad.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I_MM(max(xs) - min(xs), max(ys) - min(ys)))
+            pad.SetOrientationDegrees(0)
+            at = ((max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2)
+        pad.SetNumber(name + "_裏")
+        mcu.Add(pad)
+        if "circle" not in shape:
+            pad.SetOrientation(pcbnew.EDA_ANGLE(0, pcbnew.DEGREES_T))
+        pad.SetPosition(P(*at))
+        own = [p for p in mcu.Pads() if p.GetNumber() == name]
+        if own and own[0].GetNetCode() > 0:
+            pad.SetNet(own[0].GetNet())
+        else:                                   # 網の無いピン（D1・5V・使わない増えたピン）: そのピンのランドと裏の銅を同じ仮の網に
+            n = net(board, "PLUS_" + name)
+            pad.SetNet(n)
+            for p in own:
+                p.SetNet(n)
+            added_nets.add(n.GetNetname())
+
+    # --- 口の脚の近くの GND のビア（縫いのビア）を動かす物として消す ---
+    moved = {tuple(round(v, 3) for v in xy) for xy in t["moved_vias"]}
+    for tr in list(board.GetTracks()):
+        if tr.GetClass() == "PCB_VIA" and tr.GetNetname() == "GND":
+            q = tr.GetPosition()
+            xy = (round(pcbnew.ToMM(q.x) - ORIGIN[0], 3), round(ORIGIN[1] - pcbnew.ToMM(q.y), 3))
+            if any(abs(xy[0] - a) < 0.002 and abs(xy[1] - b) < 0.002 for a, b in moved):
+                board.Remove(tr)
 
     # --- 切り替え IC ---
     fp = pcbnew.FootprintLoad(str(KICAD_FOOTPRINTS / "Package_SO.pretty"), "TSSOP-16_4.4x5mm_P0.65mm")
@@ -196,14 +240,20 @@ def main():
 
     def ours(v):
         return any(any(k in it.get("description", "") for k in keys) for it in v.get("items", []))
-    viol = rep.get("violations", [])
+
+    def module_only(v):
+        """Plus のモジュール自身の銅どうし（裏の輪と半穴のランド: Seeed の足跡の寸法で、基板の側では直せない）。"""
+        its = v.get("items", [])
+        return len(its) == 2 and all("_裏" in it.get("description", "") for it in its)
+    module_internal = [v for v in rep.get("violations", []) if module_only(v)]
+    viol = [v for v in rep.get("violations", []) if not module_only(v)]
     unc = rep.get("unconnected_items", [])
     mine = [v for v in viol if ours(v)]
     mine_unc = [v for v in unc if ours(v)]
     kinds = {}
     for v in mine:
         kinds[v.get("type")] = kinds.get(v.get("type"), 0) + 1
-    res = {"violations_total": len(viol), "violations_ours": len(mine), "kinds_ours": kinds,
+    res = {"module_internal": len(module_internal), "violations_total": len(viol), "violations_ours": len(mine), "kinds_ours": kinds,
            "unconnected_total": len(unc), "unconnected_ours": len(mine_unc), "vias_added": vias,
            "details_ours": [[v.get("type"), v.get("severity"), [it.get("description") for it in v.get("items", [])]]
                             for v in mine[:60]],
@@ -218,7 +268,7 @@ def main():
         kinds_all[v.get("type")] = kinds_all.get(v.get("type"), 0) + 1
     res["kinds_all"] = kinds_all
     (work / "result.json").write_text(json.dumps(res, ensure_ascii=False, indent=1))
-    print(json.dumps({k: res[k] for k in ("baseline", "violations_total", "violations_ours", "kinds_all", "unconnected_total",
+    print(json.dumps({k: res[k] for k in ("baseline", "module_internal", "violations_total", "violations_ours", "kinds_all", "unconnected_total",
                                           "unconnected_ours", "vias_added")}, ensure_ascii=False))
 
 

@@ -29,17 +29,17 @@ sys.path.insert(0, str(HERE))
 import click_case as C  # noqa: E402
 import click_case_figs as CF  # noqa: E402
 import click_figs as F  # noqa: E402
+import kits_study as K  # noqa: E402
 
 S, LAY = C.S, C.LAY
 OUT = HERE.parents[1] / "build" / "cckb-click" / "kits"
 plt.rcParams["font.family"] = ["Hiragino Sans", "Arial Unicode MS", "sans-serif"]
 
 PORT_Y = 10.25               # 右の口の脚 1 本を通る高さ（口の中心 9.0 ＋ 1.25: kits_study.py の leg_scan と trial）
-PORT_X = 56.8                # 手前の口の脚 1 本を通る所（中心 55.55 ＋ 1.25）
-CAP_EDGE, CAP_LOW = 3.689, 1.62   # 枠の外面からキャップの端まで・縁を押し切ったキャップのいちばん低い所（全姿勢を本番の立体で測った）
+PORT_X = 57.25               # 手前の口の脚 1 本を通る所（中心 56.0 ＋ 1.25）
+CAP_EDGE, CAP_LOW = K.CAP_EDGE, K.CAP_LOW   # 値は kits_study.py の 1 か所だけ（見直し 3 回目 軽微 3）
 A_FACE = (19.5, 4.0)         # 案 A の面（長さ・高さ）
 A_DEPTH = 4.0                # 案 A の本体の奥行き
-A_LEG_FROM_FACE = 5.65       # 脚が基板に入る所の、面からの奥行き
 A_LEG_D = 0.7                # 脚の径
 B_HOLE = 0.8                 # 案 B の半穴の径
 B_MAG = (4.0, 2.0)           # 案 B の磁石（径・厚さ）
@@ -101,8 +101,9 @@ def sections(out):
     lim_f = (-63.0, -33.0, -3.4, 7.2)
     face_r, face_f = 145.875, -50.625
     pcb_r, pcb_f = face_r - S.PCB_INSET_X, face_f + S.PCB_INSET_Y
-    cases = [("案 A1（脚をそのまま）", 2.6, A_LEG_FROM_FACE, f"脚（面から {A_LEG_FROM_FACE}）"),
-             ("案 A2（脚を本体の奥で曲げ直す）", 1.3, A_DEPTH + A_LEG_D / 2, f"脚（面から {A_DEPTH + A_LEG_D / 2:.2f}）")]
+    v1, v2 = K.VARIANTS["そのまま"], K.VARIANTS["曲げ直し"]
+    cases = [("案 A1（脚をそのまま）", v1["out"], v1["leg"], f"脚（面から {v1['leg']:.2f}）"),
+             (f"案 A2（脚を本体の奥で曲げ直す・曲げの内の半径 {K.BEND_R}）", v2["out"], v2["leg"], f"脚（面から {v2['leg']:.2f}）")]
     for col, (name, outp, legd, lt) in enumerate(cases):
         _base(axs[0, col], scene, xcut, lim_r, f"{name}・右の縁（y = {PORT_Y}）")
         option_a(axs[0, col], face_r, +1, outp, legd, lt)
