@@ -34,9 +34,9 @@ S, LAY = C.S, C.LAY
 OUT = HERE.parents[1] / "build" / "cckb-click" / "kits"
 plt.rcParams["font.family"] = ["Hiragino Sans", "Arial Unicode MS", "sans-serif"]
 
-PORT_Y = 8.95                # 右の口の脚 1 本を通る高さ（口の中心 7.7 ＋ 1.25。脚が銅に当たらない範囲 7.2〜11.1 の中: kits_study.py）
-PORT_X = 57.25               # 手前の口の脚 1 本を通る所（中心 56.0 ＋ 1.25。ROW4 を口の所で引き直す前提: kits-study §4）
-A_OUT = 1.0                  # 面を枠の外面から出す量
+PORT_Y = 10.25               # 右の口の脚 1 本を通る高さ（口の中心 9.0 ＋ 1.25: kits_study.py の leg_scan と trial）
+PORT_X = 56.8                # 手前の口の脚 1 本を通る所（中心 55.55 ＋ 1.25）
+CAP_EDGE, CAP_LOW = 3.689, 1.62   # 枠の外面からキャップの端まで・縁を押し切ったキャップのいちばん低い所（全姿勢を本番の立体で測った）
 A_FACE = (19.5, 4.0)         # 案 A の面（長さ・高さ）
 A_DEPTH = 4.0                # 案 A の本体の奥行き
 A_LEG_FROM_FACE = 5.65       # 脚が基板に入る所の、面からの奥行き
@@ -55,21 +55,32 @@ def _base(ax, scene, cut, lim, title):
     CF._draw(ax, scene, cut, lim, title, levels=((0.0, "基板の上面 0"), (5.0, "枠の上面 5.0"), (3.0, "枠の下面 3.0")))
 
 
-def option_a(ax, face, sign, protrude):
+def option_a(ax, face, sign, protrude, leg_from_face, title_leg):
     """sign: 外へ向かう向き（+1 = +x、手前の縁は −1）。face: 枠の外面の座標。"""
     f = face + sign * protrude
     back = f - sign * A_DEPTH
-    leg = f - sign * A_LEG_FROM_FACE
+    leg = f - sign * leg_from_face
     _rect(ax, f, 0.0, back, A_FACE[1], "#2b6cb0")                                  # 本体側のメス
-    _rect(ax, back, A_FACE[1] / 2 - A_LEG_D / 2, leg - sign * A_LEG_D / 2, A_FACE[1] / 2 + A_LEG_D / 2, "#2b6cb0")
+    if abs(leg_from_face - A_DEPTH) > A_LEG_D:
+        _rect(ax, back, A_FACE[1] / 2 - A_LEG_D / 2, leg - sign * A_LEG_D / 2, A_FACE[1] / 2 + A_LEG_D / 2, "#2b6cb0")
     _rect(ax, leg - A_LEG_D / 2, A_FACE[1] / 2 + A_LEG_D / 2, leg + A_LEG_D / 2, -1.65, "#2b6cb0")   # 脚（下へ・基板を抜ける）
     _rect(ax, f, 0.0, f + sign * A_DEPTH, A_FACE[1], "#e07b39", alpha=0.6)        # キット側のオス（付けた所）
     _rect(ax, f + sign * A_DEPTH, -2.1, f + sign * (A_DEPTH + 6), 6.0, "#f4c27a", alpha=0.35, ls="--")
     ax.text(f + sign * (A_DEPTH + 3), 3.2, "キット", ha="center", fontsize=8)
-    ax.annotate(f"面（枠の外面から {protrude} 出す）", (f, 2.0), (f + sign * 2.0, 6.6), fontsize=8,
+    ax.annotate(f"面（枠の外面から {protrude} 出す）", (f, 2.0), (f + sign * 1.5, 6.6), fontsize=8,
                 arrowprops=dict(arrowstyle="->", lw=0.6))
-    ax.annotate(f"脚（面から {A_LEG_FROM_FACE}）", (leg, -1.0), (leg - sign * 5.0, -2.7), fontsize=8,
-                arrowprops=dict(arrowstyle="->", lw=0.6))
+    ax.annotate(title_leg, (leg, -1.0), (leg - sign * 6.0, -2.9), fontsize=8, arrowprops=dict(arrowstyle="->", lw=0.6))
+
+
+def cap_zone(ax, face, sign):
+    """縁を押し切ったキャップが来る所（キャップの端より内・高さ CAP_LOW より上）。"""
+    e = face - sign * CAP_EDGE
+    x0, x1 = sorted([e, e - sign * 12.0])
+    ax.add_patch(plt.Rectangle((x0, CAP_LOW), x1 - x0, 5.0 - CAP_LOW, fc="none", ec="#c00000", lw=1.0, ls=":", hatch="..",
+                               alpha=0.6))
+    ax.plot([e, e], [CAP_LOW, 6.0], color="#c00000", lw=1.0)
+    ax.text(e - sign * 0.2, 6.15, f"キャップの端（外面から {CAP_EDGE}）", color="#c00000", fontsize=7.5,
+            ha="right" if sign > 0 else "left")
 
 
 def option_b(ax, pcb_edge, face, sign):
@@ -85,27 +96,31 @@ def sections(out):
     scene = CF._scene()
     xcut = lambda part: F.section(part, Plane.XZ.offset(PORT_Y), "X", "Z")      # noqa: E731
     ycut = lambda part: CF.yz(part, PORT_X)                                         # noqa: E731
-    fig, axs = plt.subplots(2, 2, figsize=(17, 10))
-    lim_r = (128.0, 158.0, -3.2, 7.5)
-    lim_f = (-63.0, -33.0, -3.2, 7.5)
-    face_r = 145.875
-    pcb_r = face_r - S.PCB_INSET_X
-    face_f = -50.625
-    pcb_f = face_f + S.PCB_INSET_Y
-    _base(axs[0, 0], scene, xcut, lim_r, f"案 A（既製の磁石コネクタ）・右の縁（y = {PORT_Y}）: 青 = 本体のメス・橙 = キットのオス")
-    option_a(axs[0, 0], face_r, +1, A_OUT)
-    _base(axs[0, 1], scene, xcut, lim_r, f"案 B（基板の縁の半穴 ＋ 磁石）・右の縁（y = {PORT_Y}）: 金 = 半穴・灰 = 磁石・橙 = ポゴピン")
-    option_b(axs[0, 1], pcb_r, face_r, +1)
-    _base(axs[1, 0], scene, ycut, lim_f, f"案 A・手前の縁（x = {PORT_X}）。左が手前")
-    option_a(axs[1, 0], face_f, -1, A_OUT)
-    _base(axs[1, 1], scene, ycut, lim_f, f"案 B・手前の縁（x = {PORT_X}）。左が手前")
-    option_b(axs[1, 1], pcb_f, face_f, -1)
-    fig.suptitle("口の断面（本番の枠・基板・キャップ・スイッチの立体を切った物に、口の外形を重ねた。重ねた外形は図面の寸法から描いた）",
-                 fontsize=11)
+    fig, axs = plt.subplots(2, 3, figsize=(24, 10.5))
+    lim_r = (128.0, 158.0, -3.4, 7.2)
+    lim_f = (-63.0, -33.0, -3.4, 7.2)
+    face_r, face_f = 145.875, -50.625
+    pcb_r, pcb_f = face_r - S.PCB_INSET_X, face_f + S.PCB_INSET_Y
+    cases = [("案 A1（脚をそのまま）", 2.6, A_LEG_FROM_FACE, f"脚（面から {A_LEG_FROM_FACE}）"),
+             ("案 A2（脚を本体の奥で曲げ直す）", 1.3, A_DEPTH + A_LEG_D / 2, f"脚（面から {A_DEPTH + A_LEG_D / 2:.2f}）")]
+    for col, (name, outp, legd, lt) in enumerate(cases):
+        _base(axs[0, col], scene, xcut, lim_r, f"{name}・右の縁（y = {PORT_Y}）")
+        option_a(axs[0, col], face_r, +1, outp, legd, lt)
+        cap_zone(axs[0, col], face_r, +1)
+        _base(axs[1, col], scene, ycut, lim_f, f"{name}・手前の縁（x = {PORT_X}）。左が手前")
+        option_a(axs[1, col], face_f, -1, outp, legd, lt)
+        cap_zone(axs[1, col], face_f, -1)
+    _base(axs[0, 2], scene, xcut, lim_r, f"案 B（基板の縁の半穴 ＋ 磁石）・右の縁")
+    option_b(axs[0, 2], pcb_r, face_r, +1)
+    cap_zone(axs[0, 2], face_r, +1)
+    _base(axs[1, 2], scene, ycut, lim_f, "案 B・手前の縁")
+    option_b(axs[1, 2], pcb_f, face_f, -1)
+    cap_zone(axs[1, 2], face_f, -1)
+    fig.suptitle("口の断面（本番の枠・基板・キャップの立体を切った物に、口の外形を重ねた。青 = 本体のメス・橙 = キットのオス。"
+                 "赤い点線の箱 = 縁を押し切ったキャップが来る所: ここに何も入れない）", fontsize=11)
     fig.tight_layout()
-    fig.savefig(out, dpi=120)
+    fig.savefig(out, dpi=110)
     plt.close(fig)
-
 
 
 def blocks(out):
@@ -135,7 +150,7 @@ def blocks(out):
     ax.text(31, 38, "INT ×3（口ごとに XIAO へ直に・起こす）", fontsize=8.5, color="#c00000")
     line([(24, 52), (36, 52)], "#555", "--"); ax.text(25, 53, "RESET", fontsize=8.5, color="#555")
     box(36, 14, 26, 14, "引き上げ抵抗（本体側）\nSDA・SCL（上流）・RESET\nINT ×3 は 1 MΩ", "#eeeeee", 9)
-    for i, (y, name) in enumerate(((70, "口・左"), (56, "口・手前"), (42, "口・右"))):
+    for i, (y, name) in enumerate(((70, "口・左\n（今は置けない）"), (56, "口・手前"), (42, "口・右"))):
         box(72, y - 4, 12, 10, "静電気\n対策\nTPD4E05U06", "#e6f2e6", 7.5)
         box(88, y - 4, 10, 10, name + "\n磁石＋\n接点 4", "#d9d0f0", 8)
         line([(62, y + 1), (72, y + 1)])
