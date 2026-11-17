@@ -179,6 +179,15 @@ def main(trial=None, work=None):
         if nm != "GND":
             added_nets.add(n.GetNetname())
 
+    # --- 足した GND のビア（kits_study.py --stitch: GND の帯がビアから遠い所に打つ）---
+    for x, y in t.get("extra_gnd_vias", []):
+        v = pcbnew.PCB_VIA(board)
+        board.Add(v)
+        v.SetPosition(P(x, y))
+        v.SetWidth(pcbnew.FromMM(VIA_D))
+        v.SetDrill(pcbnew.FromMM(VIA_DRILL))
+        v.SetNet(board.FindNet("GND"))
+
     # --- 線とビア ---
     layers = {0: pcbnew.F_Cu, 1: pcbnew.B_Cu}
     vias = 0
@@ -238,6 +247,17 @@ def main(trial=None, work=None):
     if rc.returncode not in (0, 5) or not raw.exists():
         raise SystemExit(f"kicad-cli が失敗（{rc.returncode}）: {rc.stderr[-400:]}")
     rep = json.loads(raw.read_text())
+
+    # この板の基板の検査（kits_study.py --checks）にかける写し: Plus の裏の仮のランドを抜いて保存し、kicad-cli でベタを塗り直す
+    # （pcbnew の ZONE_FILLER をこの中で呼ぶと KiCad が落ちた）
+    for p in list(mcu.Pads()):
+        if p.GetNumber().endswith("_裏"):
+            mcu.Remove(p)
+    clean = work / "clean.kicad_pcb"
+    board.Save(str(clean))
+    shutil.copy(str(SRC) + ".kicad_pro", work / "clean.kicad_pro")
+    subprocess.run([KICAD_CLI, "pcb", "drc", "--refill-zones", "--save-board", "--format", "json",
+                    "-o", str(work / "clean_drc.json"), str(clean)], capture_output=True, text=True)
     keys = added_nets | added_refs | {"U_MCU"}
 
     def ours(v):

@@ -51,13 +51,13 @@ PLUS_PAD_W = 0.8             # Plus 用に細めたランドの幅（増えた�
 PLUS_EXTRA = {"D11": ("front", 6.35), "D12": ("front", 3.81), "D13": ("front", 1.27), "D14": ("front", -1.27),
               "D15": ("front", -3.81), "D16": ("front", -6.35), "D17": ("back", -6.35), "D18": ("back", -3.81),
               "D19": ("back", -1.27)}
-# 使うピン。手前の列は今の D2〜D6 の「ランドの中のビア」で裏が混むので、速い I/O の 2 本（SDA・SCL）だけ。INT と RESET は奥の列。
-# 口は右と手前の 2 つ（PORTS_USE）。左も入れた 3 つは、置き場所の決まり（柱・コートヤード）を守る TCA の置き場所 6 か所 × 引く順 × 左の INT の
-# ピンを 300 通り以上試して、全部の線に道がある組が見つからなかった（いちばん良くて 1 本残る。kits-study §8）
-PIN_USE = {"SDA": "D11", "SCL": "D12", "RESET": "D17", "INT_手前": "D18", "INT_右": "D19"}
-PORTS_USE = ("右", "手前")
-# 1 本ずつ引くので順で結果が変わる。乱数で順を変えて試し、DRC で違反 0 になった順（2026-11-18）
-NET_ORDER = ["INT_手前", "RESET", "SDA_右", "SDA", "INT_右", "SCL_手前", "SCL_右", "SCL", "SDA_手前"]
+# 使うピン。手前の列は今の D2〜D6 の「ランドの中のビア」で裏が混むので、速い I/O の 2 本（SDA・SCL）だけ。INT と RESET は奥の列と D9。
+# 口は左・右・手前の 3 つ。置き場所の決まり（柱・コートヤード）を守る TCA の置き場所 × 引く順（乱数）× 左の INT のピンを試し、
+# 全部の線に道があり DRC 違反 0・未配線 0 になった組（2026-11-18。140 通りの乱数の順のうち 2 つ。余裕は少ない）
+PIN_USE = {"SDA": "D11", "SCL": "D12", "RESET": "D17", "INT_手前": "D18", "INT_右": "D19", "INT_左": "D9"}
+PORTS_USE = ("左", "右", "手前")
+# 1 本ずつ引くので順で結果が変わる
+NET_ORDER = ["SCL_手前", "INT_手前", "SDA_右", "SDA", "SCL", "SDA_左", "INT_右", "INT_左", "SCL_右", "SCL_左", "RESET", "SDA_手前"]
 
 # --- 切り替え IC（TCA9546A・TSSOP-16。KiCad の Package_SO:TSSOP-16_4.4x5mm_P0.65mm）----------
 TCA_AT = (-36.92, -40.77)    # 手前の段の 2.25u のキーの中（tca_candidates の 130 か所から。探索で選んだ。見直し 4 回目 致命 1 のあと）
@@ -497,7 +497,11 @@ def trial(d, ports):
             & (m["edge"] >= EDGE_CLEAR + TRACK_HALF + SAFE),
             (dB >= TRACK_HALF + CLEAR + SAFE) & (m["koB"] > TRACK_HALF + SAFE) & (hole >= HOLE_CLEAR + TRACK_HALF + SAFE)
             & (m["edge"] >= EDGE_CLEAR + TRACK_HALF + SAFE)])
-        via_ok = ((dF >= VIA_R + CLEAR + SAFE) & (dB >= VIA_R + CLEAR + SAFE)
+        # XIAO のモジュールの外形の中では層を替えない（足跡の貫通にされて、Plus の裏の輪に近づく: 見直し 5 回目 重要 1）
+        mx0, my0 = S.XIAO_AT[0] - S.XIAO_L / 2 - VIA_R, S.XIAO_AT[1] - S.XIAO_W / 2 - VIA_R
+        mx1, my1 = S.XIAO_AT[0] + S.XIAO_L / 2 + VIA_R, S.XIAO_AT[1] + S.XIAO_W / 2 + VIA_R
+        in_module = (cx >= mx0) & (cx <= mx1) & (cy >= my0) & (cy <= my1)
+        via_ok = ~in_module & ((dF >= VIA_R + CLEAR + SAFE) & (dB >= VIA_R + CLEAR + SAFE)
                   & (m["koF"] > VIA_R + SAFE) & (m["koB"] > VIA_R + SAFE) & (m["vkoF"] > VIA_R + SAFE) & (m["vkoB"] > VIA_R + SAFE)
                   & (hole >= HOLE_TO_HOLE + VIA_DRILL / 2 + SAFE) & (m["edge"] >= EDGE_CLEAR + VIA_R + SAFE))
         for v in routed_vias:          # 引いた線のビアどうし
@@ -593,11 +597,151 @@ def draw_trial(g, res, tp, lp, scan, out, note=""):
     plt.close(fig)
 
 
+BOARD_TESTS = ["test_no_copper_where_the_antenna_the_xiao_pads_the_screw_heads_and_the_cell_are",
+               "test_no_via_under_a_switch_body_in_a_pad_or_under_the_cell",
+               "test_both_layers_are_poured_and_every_gnd_smd_pad_has_its_own_via",
+               "test_no_gnd_strip_ends_far_from_a_via", "test_no_long_gnd_island_hangs_on_a_single_via",
+               "test_each_decoupling_capacitor_returns_to_its_ic_without_a_detour",
+               "test_no_silk_text_sits_on_a_mask_opening",
+               "test_the_rows_leave_the_xiao_on_the_back_and_nothing_else_is_on_top_under_it",
+               "test_the_battery_sense_line_keeps_away_from_the_row_lines", "test_no_via_sits_on_the_test_pad"]
+
+
+def board_checks(pcb):
+    """この板の基板の検査（tests/test_cckb_click_board.py）を、試しの板（Plus の裏の仮のランドを抜いて塗り直した物）にかける。
+    DRC だけでは見えない、この板の決まり（GND の帯の長さ・ランドの中のビア…）を見る（見直し 5 回目 致命 1）。"""
+    sys.path.insert(0, str(ROOT / "tests"))
+    import test_cckb_click_board as T
+    from foundry import paths
+    f = facts_of(pcb, T, paths)
+    res = {}
+    for name in BOARD_TESTS:
+        try:
+            getattr(T, name)(f)
+            res[name] = "通る"
+        except AssertionError as e:
+            res[name] = "赤: " + str(e).split("\n")[0][:400]
+    return res
+
+
+def trial_copper(d, t):
+    """試しの板の銅（元の板 − 動かす GND のビア ＋ 引いた線・ビア ＋ TCA のランド ＋ 口の脚 ＋ 足した GND のビア）を d の形で。"""
+    gone = {tuple(v) for v in t["moved_vias"]}
+    out = {k: [it for it in d[k] if not ("via" in it and tuple(it["via"]) in gone)] for k in ("F", "B")}
+    for r in t["routes"]:
+        if not r["ok"]:
+            continue
+        pts = r["path"]
+        for a, b in zip(pts, pts[1:]):
+            if a[0] == b[0]:
+                out["F" if a[0] == 0 else "B"].append({"seg": [a[1:], b[1:]], "w": 2 * TRACK_HALF})
+        for v in r["via_at"]:
+            for k in ("F", "B"):
+                out[k].append({"via": v, "d": 2 * VIA_R})
+    global TCA_AT, TCA_ROT
+    TCA_AT, TCA_ROT = tuple(t["tca_at"]), t.get("tca_rot", 0)
+    out["F"] += [rect(*r) for r in tca_pads().values()] + [rect(*r) for r in t["xiao_pads"].values()]
+    for p in t["legs"].values():
+        for k in ("F", "B"):
+            out[k].append({"circle": p, "d": A_LAND})
+    for v in t.get("extra_gnd_vias", []):
+        for k in ("F", "B"):
+            out[k].append({"via": v, "d": 2 * VIA_R})
+    return dict(d, **out)
+
+
+def stitch_spot(d, t, at, allowed=None, reach=6.0):
+    """at のいちばん近くで、GND のビア（φ0.6）を打てる所（銅・穴・禁止域・縁から離れる・XIAO のモジュールの外）。
+    allowed: 打ってよい点の一覧（kits_strip_points.py: at と同じベタの切れ端の中で、裏にもベタがある所）。無ければ None。"""
+    dd = trial_copper(d, t)
+    m = base_maps(dd)
+    g = m["g"]
+    dF, dB = edt(m["cuF"]), edt(m["cuB"])
+    yy, xx = np.mgrid[0:g.ny, 0:g.nx]
+    cx, cy = g.x0 + xx * G, g.y1 - yy * G
+    mod = ((np.abs(cx - S.XIAO_AT[0]) <= S.XIAO_L / 2 + VIA_R) & (np.abs(cy - S.XIAO_AT[1]) <= S.XIAO_W / 2 + VIA_R))
+    ok = (~mod & (dF >= VIA_R + CLEAR + SAFE) & (dB >= VIA_R + CLEAR + SAFE) & (m["koF"] > VIA_R + SAFE)
+          & (m["koB"] > VIA_R + SAFE) & (m["vkoF"] > VIA_R + SAFE) & (m["vkoB"] > VIA_R + SAFE)
+          & (m["hole"] >= HOLE_TO_HOLE + VIA_DRILL / 2 + SAFE) & (m["edge"] >= EDGE_CLEAR + VIA_R + SAFE)
+          & (np.hypot(cx - at[0], cy - at[1]) <= reach))
+    if allowed is not None:
+        mask = np.zeros_like(ok)
+        for x, y in allowed:
+            i, j = g.ij((x, y))
+            if 0 <= i < g.ny and 0 <= j < g.nx:
+                mask[max(0, i - 1):i + 2, max(0, j - 1):j + 2] = True
+        ok &= mask
+    if not ok.any():
+        return None
+    dist = np.where(ok, np.hypot(cx - at[0], cy - at[1]), np.inf)
+    i, j = np.unravel_index(np.argmin(dist), dist.shape)
+    return [round(float(cx[i, j]), 3), round(float(cy[i, j]), 3)]
+
+
+def stitch(trial_path, rounds=12):
+    """GND の帯がビアから遠い所（この板の gnd_far・上限 15 mm）に、打てるいちばん近い所へ GND のビアを足して、
+    DRC と基板の検査をかけ直す。通るか、打てる所が無くなるまで（見直し 5 回目 致命 1）。"""
+    import subprocess
+    sys.path.insert(0, str(ROOT / "tests"))
+    import test_cckb_click_board as T
+    from foundry import paths
+    d = json.loads((OUT / "copper.json").read_text())
+    tp = Path(trial_path)
+    t = json.loads(tp.read_text())
+    t["extra_gnd_vias"] = []                      # 前の回の分は捨てて、最初から打ち直す
+    tp.write_text(json.dumps(t, ensure_ascii=False))
+    for n in range(rounds):
+        t = json.loads(tp.read_text())
+        r = subprocess.run([paths.KICAD_PYTHON, str(HERE / "tools" / "kits_drc_trial.py"), str(tp), str(OUT / "drc")],
+                           capture_output=True, text=True)
+        drc = json.loads((OUT / "drc" / "result.json").read_text())
+        facts = facts_of(OUT / "drc" / "clean.kicad_pcb", T, paths)
+        far = T.gnd_far(facts)
+        worst = max(far.items(), key=lambda kv: kv[1][0])
+        print(f"[{n}] DRC 違反 {drc['violations_total']}（{drc['kinds_all']}）・未配線 {drc['unconnected_total']}・"
+              f"gnd_far {', '.join(f'{k} {v[0]:.1f}' for k, v in far.items())}・足した GND のビア {len(t.get('extra_gnd_vias', []))}")
+        if worst[1][0] <= T.GND_REACH_MAX:
+            return t
+        pts_file = OUT / "drc" / "strip_points.json"
+        subprocess.run([paths.KICAD_PYTHON, str(HERE / "tools" / "kits_strip_points.py"), str(OUT / "drc" / "clean.kicad_pcb"),
+                        worst[0], str(worst[1][1][0]), str(worst[1][1][1]), str(pts_file)], capture_output=True, text=True)
+        allowed = json.loads(pts_file.read_text()) if pts_file.exists() else []
+        spot = stitch_spot(d, t, worst[1][1], allowed=allowed, reach=40.0)
+        if spot is None:
+            print("  打てる所が無い:", worst)
+            return t
+        t.setdefault("extra_gnd_vias", []).append(spot)
+        tp.write_text(json.dumps(t, ensure_ascii=False))
+    return t
+
+
+def facts_of(pcb, T, paths):
+    import subprocess
+    import tempfile
+    out = Path(tempfile.mkdtemp()) / "facts.json"
+    r = subprocess.run([paths.KICAD_PYTHON, str(ROOT / "projects/cckb/tools/board_facts.py"), str(pcb), str(out)]
+                       + [T._arg(v) for v in T.regions().values()], cwd=ROOT, capture_output=True, text=True)
+    if not (r.returncode == 0 and r.stdout.startswith("OK")):
+        raise SystemExit(r.stdout + r.stderr)
+    f = json.loads(out.read_text())
+    f["region"] = {n: f["copper_in"][i]["area"] for i, n in enumerate(T.regions())}
+    return f
+
+
 def without_gnd_vias(d):
     """GND のビア（縫いのビア。動かせる）を除いた板。"""
     return dict(d, F=[it for it in d["F"] if not ("via" in it and it["net"] == "GND")],
                 B=[it for it in d["B"] if not ("via" in it and it["net"] == "GND")])
 
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--stitch":
+    stitch(OUT / "trial.json")
+    raise SystemExit(0)
+
+if __name__ == "__main__" and len(sys.argv) > 2 and sys.argv[1] == "--checks":
+    for k, v in board_checks(sys.argv[2]).items():
+        print(f"{v[:3]:3} {k}  {v[3:] if v.startswith('赤') else ''}")
+    raise SystemExit(0)
 
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
