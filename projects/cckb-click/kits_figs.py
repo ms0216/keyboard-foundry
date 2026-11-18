@@ -205,7 +205,7 @@ def simple_b(out):
     ax.text(face_r, 8.8, "枠の外側の面: 何も出っ張らない", ha="center", fontsize=13)
     ax.annotate("基板の縁の半分に切った穴（金めっき）= 本体側の接点", (face_r - S.PCB_INSET_X - 0.2, -1.2), (133.0, -3.6),
                 fontsize=10, arrowprops=dict(arrowstyle="->", lw=0.8))
-    ax.annotate("キットのばねピンが、枠の下の\n隙間から差し込まれて穴に当たる", (149.0, -0.8), (151.5, -3.9), fontsize=10,
+    ax.annotate("キットのばねピンが\n基板の縁の穴に横から当たる", (149.0, -0.8), (151.5, -3.9), fontsize=10,
                 arrowprops=dict(arrowstyle="->", lw=0.8))
     ax.annotate("磁石（枠の壁に埋める・キットにも 1 対）", (145.0, 3.5), (147.5, 7.0), fontsize=10,
                 arrowprops=dict(arrowstyle="->", lw=0.8))
