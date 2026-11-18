@@ -168,8 +168,35 @@ def blocks(out):
     plt.close(fig)
 
 
+def simple(out):
+    """利用者向けの 1 枚: 右の縁の断面で、コネクタが枠から何 mm 出るか・なぜ内へ入れられないか。"""
+    scene = CF._scene()
+    xcut = lambda part: F.section(part, Plane.XZ.offset(PORT_Y), "X", "Z")      # noqa: E731
+    fig, ax = plt.subplots(figsize=(13, 6.2))
+    face_r = 145.875
+    v = K.VARIANTS["そのまま"]
+    _base(ax, scene, xcut, (130.0, 160.0, -4.5, 10.5), "右の縁を横から切った図（キーボードの右端。右がキット側）")
+    option_a(ax, face_r, +1, v["out"], v["leg"], "脚: 基板の穴に通して、はんだ付け（JLC が付ける）")
+    cap_zone(ax, face_r, +1)
+    f = face_r + v["out"]
+    for x in (face_r, f):
+        ax.plot([x, x], [4.2, 8.6], color="k", lw=0.8, ls="--")
+    ax.annotate("", (face_r, 8.3), (f, 8.3), arrowprops=dict(arrowstyle="<->", lw=1.6))
+    ax.text((face_r + f) / 2, 8.7, f"枠から {v['out']} mm 出っ張る", ha="center", fontsize=13, weight="bold")
+    ax.text(face_r - 0.3, 9.6, "枠の外側の面", ha="right", fontsize=10)
+    ax.text(136.5, 7.1, "キーキャップを押し込んだときに\n来る所（赤い点の箱）。\nコネクタはここに入れられない", ha="center",
+            fontsize=10, color="#c00000")
+    ax.text(130.5, -4.1, "青 = 本体側の受け（基板に載る）  橙 = キット側（磁石でくっつく）", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
+    if "--simple" in sys.argv:
+        simple(OUT / "kits_port_simple.png")
+        sys.exit()
     blocks(OUT / "kits_blocks.png")
     if "--blocks-only" not in sys.argv:
         sections(OUT / "kits_port_sections.png")
