@@ -214,11 +214,52 @@ def simple_b(out):
     plt.close(fig)
 
 
+PIN = dict(tip_d=0.9, tip_out=2.0, body_d=1.5, body_len=7.0)   # 利用者の手持ちの uxcell ポゴピン（Amazon B0GH2PL314）
+HALF_HOLE = 1.2                                                # 本体の縁の半穴の径（kits-study.md K2 の部品）
+
+
+def simple_pin(out):
+    """上から見た図: 基板の縁の半穴に、キットのばねピンが当たる所。付ける前・付けた後。"""
+    from matplotlib.patches import Circle, FancyBboxPatch, Rectangle
+    inset = S.PCB_INSET_X
+    r = HALF_HOLE / 2
+    fig, axs = plt.subplots(1, 2, figsize=(14, 5.6))
+    for ax, attached in zip(axs, (False, True)):
+        frame = 0.0                                              # 枠の外側の面を 0 に
+        edge = frame - inset                                     # 基板の縁
+        kit = frame if attached else frame + 2.6                 # キットの面
+        ax.add_patch(Rectangle((-6, -3), 6 - inset, 6, fc="#7fb77e", ec="k", lw=0.8))         # 基板（上から）
+        ax.add_patch(Circle((edge, 0), r, fc="white", ec="#d4af37", lw=2.5))                    # 半穴（金めっき）
+        ax.add_patch(Rectangle((edge, -r - 0.1), r + 0.2, 2 * r + 0.2, fc="white", ec="none"))  # 縁の外は空
+        ax.plot([frame, frame], [-3, 3], color="k", lw=1, ls="--")
+        ax.add_patch(Rectangle((kit, -3), 6, 6, fc="#f4c27a", alpha=0.35, ec="k", lw=0.8, ls="--"))   # キット
+        tip_end = edge - r if attached else kit - PIN["tip_out"]   # 付けたら溝の底で止まる
+        stick = kit - tip_end
+        ax.add_patch(FancyBboxPatch((tip_end + PIN["tip_d"] / 2, -PIN["tip_d"] / 2), stick - PIN["tip_d"] / 2,
+                                    PIN["tip_d"], boxstyle="round,pad=0", fc="#e8c14a", ec="k", lw=0.8))
+        ax.add_patch(Circle((tip_end + PIN["tip_d"] / 2, 0), PIN["tip_d"] / 2, fc="#e8c14a", ec="k", lw=0.8))
+        ax.add_patch(Rectangle((kit, -PIN["body_d"] / 2), 5.5, PIN["body_d"], fc="#d9a520", ec="k", lw=0.8))
+        ax.annotate("", (tip_end, 1.6), (kit, 1.6), arrowprops=dict(arrowstyle="<->", lw=1.2))
+        ax.text(kit + 0.3, 1.45, f"← 先が出ている長さ {stick:.1f} mm", ha="left", fontsize=11)
+        ax.text(-5.8, 2.5, "本体の基板（上から見た所）", fontsize=10)
+        ax.text(kit + 0.3, 2.5, "キット（ピンの胴の肩をキットの面に揃える）", fontsize=10)
+        ax.text(frame + 0.05, -2.8, "枠の外側の面", fontsize=9)
+        ax.annotate(f"半分に切った穴 φ{HALF_HOLE}（金めっき）", (edge - r, -0.3), (-5.8, -2.0), fontsize=10,
+                    arrowprops=dict(arrowstyle="->", lw=0.8))
+        ax.set_title("付ける前: ピンの先は 2.0 mm 出ている" if not attached
+                     else f"付けた後: 先は溝の底で止まり、{PIN['tip_out'] - stick:.1f} mm 押し込まれる", fontsize=12)
+        ax.set_xlim(-6, 6.5); ax.set_ylim(-3.2, 3.2); ax.set_aspect("equal"); ax.set_xticks([]); ax.set_yticks([])
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     if "--simple" in sys.argv:
         simple(OUT / "kits_port_simple.png")
         simple_b(OUT / "kits_port_simple_b.png")
+        simple_pin(OUT / "kits_port_pin.png")
         sys.exit()
     blocks(OUT / "kits_blocks.png")
     if "--blocks-only" not in sys.argv:
