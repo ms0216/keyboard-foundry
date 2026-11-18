@@ -170,6 +170,8 @@ def main(trial=None, work=None):
         pad.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I_MM(t["leg_land"], t["leg_land"]))
         pad.SetDrillSize(pcbnew.VECTOR2I_MM(t["leg_drill"], t["leg_drill"]))
         pad.SetLayerSet(pad.PTHMask())
+        if t.get("castellated"):          # 案 B: 縁の半穴（外形が穴の中心を通る。JLC の castellated holes）
+            pad.SetProperty(pcbnew.PAD_PROP_CASTELLATED)
         pad.SetNumber(str(k + 1))
         f.Add(pad)
         pad.SetPosition(P(x, y))

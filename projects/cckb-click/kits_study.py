@@ -73,9 +73,17 @@ A_DEPTH, A_HALF, A_PITCH, A_LAND, A_DRILL, A_LEG_D = 4.0, 19.5 / 2, 2.5, 1.30, 0
 A_LEG_BEHIND = 1.65          # 脚が本体の奥から出る長さ（図面のまま）
 # 置き方 2 つ: 面を枠の外面から出す量と、面から脚の中心まで
 BEND_R = 0.35                # 曲げ直すときの内側の半径（[暫定] 図面の工場の曲げも 0.3〜0.5 ある。現物で測る: 見直し 3 回目 重要 1）
-VARIANTS = {"そのまま": dict(out=2.8, leg=A_DEPTH + A_LEG_BEHIND),
-            "曲げ直し": dict(out=1.8, leg=A_DEPTH + BEND_R + A_LEG_D / 2)}   # 脚を本体の奥のすぐ後ろで下へ曲げ直す（手で。試せていない）
-VARIANT = "そのまま"
+# --- 案 B: 基板の縁の半穴（K2 の決定 2026-11-18）------------------------------------------------
+# 本体に部品を付けない。縁の半穴の内の金めっき（ENIG）にキットのばねピン（利用者の手持ち uxcell: 先 φ0.9・行程 2.0）が当たる。
+# 穴の中心は基板の縁の上（= 枠の外面から PCB_INSET）。穴 φ1.2: 先 φ0.9 が溝に入って中心に寄り、救済の丸ピン（φ0.5 前後）も入る。
+# ランド φ1.8（輪 0.3）。並びは案 A と同じ 2.5 おき（胴 φ1.5 のピンが並ぶ）。
+B_HOLE, B_LAND = 1.2, 1.8
+assert S.PCB_INSET_X == S.PCB_INSET_Y            # 縁の 3 辺とも同じ寸法で置く
+VARIANTS = {"そのまま": dict(out=2.8, leg=A_DEPTH + A_LEG_BEHIND, land=A_LAND, drill=A_DRILL, end=A_LEG_D / 2),
+            "曲げ直し": dict(out=1.8, leg=A_DEPTH + BEND_R + A_LEG_D / 2, land=A_LAND, drill=A_DRILL, end=A_LEG_D / 2),
+            "半穴": dict(out=0.0, leg=S.PCB_INSET_X, land=B_LAND, drill=B_HOLE, end=B_LAND / 2)}
+VARIANT = "半穴"
+LAND, DRILL = VARIANTS[VARIANT]["land"], VARIANTS[VARIANT]["drill"]   # 今の置き方の接点（試しの線・DRC）
 FRAME = (145.875, 50.625)    # 枠の外面（x・y の絶対値）= spec の外形
 CAP_EDGE = 3.689             # 枠の外面からキャップの端まで（左・右・手前とも。click_case.cap_pose の全姿勢の外接箱で測った）
 CAP_LOW = 1.62               # 縁を押し切ったキャップの下面のいちばん低い所（同じく全姿勢で測った）
@@ -276,7 +284,7 @@ def legs(edge, c, variant=None):
 def deepest(variant):
     """コネクタのいちばん奥（脚の奥の縁）の、枠の外面からの距離。"""
     v = VARIANTS[variant]
-    return v["leg"] + A_LEG_D / 2 - v["out"]
+    return v["leg"] + v["end"] - v["out"]
 
 
 # --- 地図 ----------------------------------------------------------------------------------
@@ -289,6 +297,8 @@ def base_maps(d):
     for k in ("F", "B"):
         m["cu" + k] = raster(g, [it for it in d[k] if keep(it)])
         m["ko" + k] = edt(raster(g, d["keepout"][k]))
+        # 縁の 0.32 の帯（EDGE_KEEPOUT: 銅と外形の隙 0.3）を除いた物。半穴は縁に掛ける接点なので、口の所だけこの帯から外す
+        m["kox" + k] = edt(raster(g, [it for it in d["keepout"][k] if it.get("ref") != "EDGE_KEEPOUT"]))
         m["vko" + k] = edt(raster(g, d["via_keepout"][k]))
     m["hole"] = edt(raster(g, [{"circle": h["at"], "d": h["d"]} for h in d["holes"]]))
     edge = np.ones((g.ny, g.nx), bool)
@@ -297,15 +307,17 @@ def base_maps(d):
     return m
 
 
-def leg_free(m, p):
+def leg_free(m, p, variant=None):
     g = m["g"]
+    v = VARIANTS[variant or VARIANT]
     i, j = g.ij(p)
-    if not (0 <= i < g.ny and 0 <= j < g.nx):
-        return False
-    need = A_LAND / 2 + CLEAR
-    return (m["dF"][i, j] >= need and m["dB"][i, j] >= need and m["hole"][i, j] >= A_DRILL / 2 + HOLE_TO_HOLE
-            and m["koF"][i, j] > A_LAND / 2 and m["koB"][i, j] > A_LAND / 2
-            and m["vkoF"][i, j] > A_LAND / 2 and m["vkoB"][i, j] > A_LAND / 2)
+    i, j = min(max(i, 0), g.ny - 1), min(max(j, 0), g.nx - 1)     # 半穴の中心は外形の線の上 → いちばん端の升で見る
+    land = v["land"]
+    need = land / 2 + CLEAR
+    ko = "kox" if v["out"] == 0.0 else "ko"
+    return (m["dF"][i, j] >= need and m["dB"][i, j] >= need and m["hole"][i, j] >= v["drill"] / 2 + HOLE_TO_HOLE
+            and m[ko + "F"][i, j] > land / 2 and m[ko + "B"][i, j] > land / 2
+            and m["vkoF"][i, j] > land / 2 and m["vkoB"][i, j] > land / 2)
 
 
 def leg_scan(m, variant=None, screws=None):
@@ -328,7 +340,7 @@ def leg_scan(m, variant=None, screws=None):
                 side = 1 if edge == "右" else -1
                 clash = any(abs(c - sy) < A_HALF + SCREW_KEEP for sx, sy in screws if sx * side > 140) \
                     or abs(c) + A_HALF > FRAME[1] - CORNER        # 面が枠の角に掛からない（見直し 3 回目 軽微 2）
-            if not clash and all(leg_free(m, p) for p in legs(edge, c, variant)):
+            if not clash and all(leg_free(m, p, variant) for p in legs(edge, c, variant)):
                 ok.append(round(float(c), 2))
         out[edge] = ok
     return out
@@ -423,7 +435,7 @@ def nets(ports):
 GND_LANE = (-139.6, -30.1, -137.6, -23.0)
 # 新しい線に囲まれて浮く GND のビア（XIAO の左脇の小さなベタの島。DRC の via_dangling と未配線で分かった）→ 消す物に入れる
 ISOLATED_GND_VIAS = [(-142.5, -28.1), (-142.625, -30.625)]
-MOVE_VIA_R = A_LAND / 2 + CLEAR + VIA_R + 0.05   # 脚の中心からこの内の GND のビア（縫いのビア）は動かす物として外す（1.2）
+MOVE_VIA_R = LAND / 2 + CLEAR + VIA_R + 0.05   # 脚の中心からこの内の GND のビア（縫いのビア）は動かす物として外す（1.2）
 
 
 def drop_gnd_vias(d, leg_pts):
@@ -478,9 +490,9 @@ def trial(d, ports):
         terms[("tca", n)] = {"F": inside_rect(r)}
         obst[("tca", n)] = {"F": raster(g, [rect(*r)])}
     for key, p in lp.items():
-        c = np.hypot(cx - p[0], cy - p[1]) <= A_LAND / 2 - 0.1
+        c = np.hypot(cx - p[0], cy - p[1]) <= LAND / 2 - 0.1
         terms[("leg", key)] = {"F": c, "B": c}
-        oc = raster(g, [{"circle": p, "d": A_LAND}])
+        oc = raster(g, [{"circle": p, "d": LAND}])
         obst[("leg", key)] = {"F": oc, "B": oc}
     routed = {"F": raster(g, [rect(*GND_LANE)]) if GND_LANE else np.zeros((g.ny, g.nx), bool),
               "B": np.zeros((g.ny, g.nx), bool)}
@@ -494,7 +506,7 @@ def trial(d, ports):
             cu[k] = m["cu" + k] | routed[k] | (np.any(others, axis=0) if others else False)
         dF, dB = edt(cu["F"]), edt(cu["B"])
         own = {t[1] for t in (a, b) if t[0] == "leg"}       # 自分の脚の穴は、自分の線が着く所なので穴の隙を見ない
-        hole = np.minimum(m["hole"], edt(raster(g, [{"circle": p, "d": A_DRILL} for key, p in lp.items() if key not in own])))
+        hole = np.minimum(m["hole"], edt(raster(g, [{"circle": p, "d": DRILL} for key, p in lp.items() if key not in own])))
         free = np.stack([
             (dF >= TRACK_HALF + CLEAR + SAFE) & (m["koF"] > TRACK_HALF + SAFE) & (hole >= HOLE_CLEAR + TRACK_HALF + SAFE)
             & (m["edge"] >= EDGE_CLEAR + TRACK_HALF + SAFE),
@@ -582,7 +594,7 @@ def draw_trial(g, res, tp, lp, scan, out, note=""):
         ax.add_patch(plt.Rectangle((rr[0], rr[1]), rr[2] - rr[0], rr[3] - rr[1], fc="orange", ec="k", lw=0.4))
     ax.text(TCA_AT[0] + 4, TCA_AT[1] + 3, "切り替え IC TCA9546A（仮の位置）", fontsize=10)
     for (e, k), p in lp.items():
-        ax.add_patch(plt.Circle(p, A_LAND / 2, fc=cols[e], ec="k", lw=0.5))
+        ax.add_patch(plt.Circle(p, LAND / 2, fc=cols[e], ec="k", lw=0.5))
     for e, sp in scan.items():
         for a, b in spans(sp):
             if e == "手前":
@@ -590,7 +602,7 @@ def draw_trial(g, res, tp, lp, scan, out, note=""):
             else:
                 x = g.x1 + 1.2 if e == "右" else g.x0 - 1.2
                 ax.plot([x, x], [a, b], color=cols[e], lw=5, solid_capstyle="butt")
-    ax.set_title("試しに引いた線（実線 = 表・破線 = 裏・○ = ビア）。丸 = 口の脚・縁の太線 = 脚が銅に当たらない口の中心の範囲。" + note,
+    ax.set_title("試しに引いた線（実線 = 表・破線 = 裏・○ = ビア）。丸 = 口の接点・縁の太線 = 接点が銅に当たらない口の中心の範囲。" + note,
                  fontsize=10)
     ax.set_xlim(g.x0 - 3, g.x1 + 3)
     ax.set_ylim(g.y0 - 3, g.y1 + 3)
@@ -646,7 +658,7 @@ def trial_copper(d, t):
     out["F"] += [rect(*r) for r in tca_pads().values()] + [rect(*r) for r in t["xiao_pads"].values()]
     for p in t["legs"].values():
         for k in ("F", "B"):
-            out[k].append({"circle": p, "d": A_LAND})
+            out[k].append({"circle": p, "d": LAND})
     for v in t.get("extra_gnd_vias", []):
         for k in ("F", "B"):
             out[k].append({"via": v, "d": 2 * VIA_R})
@@ -799,5 +811,5 @@ if __name__ == "__main__":
     (OUT / "trial.json").write_text(json.dumps({
         "variant": VARIANT, "ports": ports, "pins": PIN_USE, "xiao_pads": xp, "tca_at": TCA_AT, "tca_rot": TCA_ROT,
         "legs": {f"{e}{k}": p for (e, k), p in lp.items()}, "routes": res, "moved_vias": m["moved_vias"],
-        "plus_bottom": plus_bottom(d), "leg_drill": A_DRILL, "leg_land": A_LAND}, ensure_ascii=False))
+        "plus_bottom": plus_bottom(d), "leg_drill": DRILL, "leg_land": LAND, "castellated": VARIANT == "半穴"}, ensure_ascii=False))
     draw_trial(m["g"], res, tp, lp, scan, OUT / "trial_routes.png", note="判定は DRC（kits_drc_trial.py）")
