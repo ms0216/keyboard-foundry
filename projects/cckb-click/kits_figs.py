@@ -296,7 +296,7 @@ def simple_c(out):
 
 
 def simple_d(out):
-    """案 D: 横向きの受け（YZ199315035T）を表に付け、面を枠の外面に揃える。枠に窓。キットはピン側（YZ165615055F など）。"""
+    """案 D: 横向きの受け（KZF04P03UFT1-R・C55342482）を表に付け、面を枠の外面に揃える。枠に窓。キットはピン側（YZ165615055F など）。"""
     scene = CF._scene()
     xcut = lambda part: F.section(part, Plane.XZ.offset(PORT_Y), "X", "Z")      # noqa: E731
     fig, ax = plt.subplots(figsize=(13, 6.6))
