@@ -82,8 +82,28 @@ assert S.PCB_INSET_X == S.PCB_INSET_Y            # 縁の 3 辺とも同じ寸�
 VARIANTS = {"そのまま": dict(out=2.8, leg=A_DEPTH + A_LEG_BEHIND, land=A_LAND, drill=A_DRILL, end=A_LEG_D / 2),
             "曲げ直し": dict(out=1.8, leg=A_DEPTH + BEND_R + A_LEG_D / 2, land=A_LAND, drill=A_DRILL, end=A_LEG_D / 2),
             "半穴": dict(out=0.0, leg=S.PCB_INSET_X, land=B_LAND, drill=B_HOLE, end=B_LAND / 2)}
-VARIANT = "半穴"
-LAND, DRILL = VARIANTS[VARIANT]["land"], VARIANTS[VARIANT]["drill"]   # 今の置き方の接点（試しの線・DRC）
+# 半穴は JLC の追加料金が辺 3 で ¥6,486（基板 ¥637 の約 10 倍・利用者が見積もりで確かめた 2026-11-19）→ 利用者の判断で外した。
+
+# --- 案 D: 横向きの受け（的）を表に付ける（鑫扬泽 YZ199315035T-04025-01・LCSC C5296825・図面 2018.01.06）----------
+# 面に φ1.5 の円錐の窪み 4 つ（2.5 おき・ピンの先が中心に寄る）。金 3u' over Ni 50〜80u'（案 A の SAMZO と同じ）。JLC が表に付ける。
+# 面を枠の外面に揃える（基板の縁より 0.3 外に出る）。磁石は枠の壁に埋める（刷る物）。組になるピン側は YZ165615055F（C5296819）。
+D_BODY = (11.0, 3.5, 2.5)            # 幅・奥行き（面から奥の端）・高さ
+# パッド（縁に沿う幅・奥行き）。図面の RECOMMENDED PCB LAYOUT は本体の奥の端から内へ 2.3（本体の下に隠れる）。
+# **本体の奥の端より 1.0 外へ伸ばす**: JLC が縁の近くの部品を断ったとき（規約: 本体と縁は 2.5 以上・この部品は縁から 0.3 外に出る）、
+# こてで付けられるように（直せる側に倒す）。伸ばした所の高さは 0（銅だけ）なので、キャップ（下面 1.62 まで）に当たらない
+# 1.0 では手前の口の真ん中の 2 本（SDA・SCL）がどの位置でも抜けられない（手前の縁から約 4.6 内の表の線）。0.6 なら 12 本とも道がある（2026-11-19）
+D_PAD_EXT = 0.6
+D_PAD = (1.6, 2.3 + D_PAD_EXT)
+D_PEG = (10.5 / 2, 3.5 - 1.5, 0.7)   # 位置決めの突起 φ0.5 の穴: 口の中心から縁に沿って ±5.25・面から 2.0・φ0.7（穴だけ）
+CAP_EDGE_LOW = 3.70                  # 高さ 2.6 より下でキャップが来る所（枠の外面から。click_case.cap_pose の latched と全姿勢・
+                                     # 左右と手前の端の列で測った 2026-11-19。全高では 3.689）
+D_CAP_GAP = 0.2                      # [暫定] 奥の端（3.5）とキャップの隙 3.70 − 3.5。当たったら端の列のキャップ（刷る物）を細く刷り直す
+VARIANTS["横の的"] = dict(out=0.0, leg=D_BODY[1] + D_PAD_EXT - D_PAD[1] / 2, depth=D_BODY[1], kind="smd",
+                         cap_limit=CAP_EDGE_LOW - D_CAP_GAP + 1e-9)
+VARIANT = "横の的"
+SMD = VARIANTS[VARIANT].get("kind") == "smd"
+LAND = D_PAD[1] if SMD else VARIANTS[VARIANT]["land"]      # 端子の大きさの目安（GND のビアを動かす半径・絵）
+DRILL = None if SMD else VARIANTS[VARIANT]["drill"]
 FRAME = (145.875, 50.625)    # 枠の外面（x・y の絶対値）= spec の外形
 CAP_EDGE = 3.689             # 枠の外面からキャップの端まで（左・右・手前とも。click_case.cap_pose の全姿勢の外接箱で測った）
 CAP_LOW = 1.62               # 縁を押し切ったキャップの下面のいちばん低い所（同じく全姿勢で測った）
@@ -284,7 +304,46 @@ def legs(edge, c, variant=None):
 def deepest(variant):
     """コネクタのいちばん奥（脚の奥の縁）の、枠の外面からの距離。"""
     v = VARIANTS[variant]
-    return v["leg"] + v["end"] - v["out"]
+    return (v["depth"] if "depth" in v else v["leg"] + v["end"]) - v["out"]
+
+
+def pad_rect(edge, p):
+    """案 D のパッド（x0, y0, x1, y1）。左右の口は奥行きが x、手前は y。"""
+    a, w = D_PAD[0] / 2, D_PAD[1] / 2
+    hx, hy = (w, a) if edge in ("左", "右") else (a, w)
+    return (p[0] - hx, p[1] - hy, p[0] + hx, p[1] + hy)
+
+
+def pegs(edge, c):
+    """案 D の位置決めの穴の中心 2 つ。"""
+    off, d_in = D_PEG[0], D_PEG[1]
+    if edge == "右":
+        return [(FRAME[0] - d_in, c + s * off) for s in (-1, 1)]
+    if edge == "左":
+        return [(-FRAME[0] + d_in, c + s * off) for s in (-1, 1)]
+    return [(c + s * off, -FRAME[1] + d_in) for s in (-1, 1)]
+
+
+def port_free_smd(m, edge, c):
+    """案 D の 4 つのパッド（表）と位置決めの穴 2 つが、銅・禁止域・穴に当たらないか。"""
+    g = m["g"]
+    for p in legs(edge, c):
+        x0, y0, x1, y1 = pad_rect(edge, p)
+        i0, j0 = g.ij((x0, y1))
+        i1, j1 = g.ij((x1, y0))
+        if i0 < 0 or j0 < 0 or i1 >= g.ny or j1 >= g.nx:
+            return False
+        sl = (slice(i0, i1 + 1), slice(j0, j1 + 1))
+        if m["dF"][sl].min() < CLEAR + SAFE or m["koF"][sl].min() <= SAFE or m["vkoF"][sl].min() < 0:
+            return False
+        if m["hole"][sl].min() < HOLE_CLEAR + SAFE:
+            return False
+    r = D_PEG[2] / 2
+    for q in pegs(edge, c):
+        i, j = g.ij(q)
+        if m["hole"][i, j] < r + HOLE_TO_HOLE or m["dF"][i, j] < r + HOLE_CLEAR + SAFE or m["dB"][i, j] < r + HOLE_CLEAR + SAFE:
+            return False
+    return True
 
 
 # --- 地図 ----------------------------------------------------------------------------------
@@ -324,7 +383,7 @@ def leg_scan(m, variant=None, screws=None):
     """縁に沿って口の中心を 0.05 ずつ動かし、4 本の脚が銅・穴・禁止域に当たらず、面がねじの柱に掛からない範囲。
     コネクタがキャップの端より外に収まらない置き方なら空（見直し 2 回目 致命 1）。"""
     variant = variant or VARIANT
-    if deepest(variant) > CAP_EDGE - CAP_GAP:
+    if deepest(variant) > VARIANTS[variant].get("cap_limit", CAP_EDGE - CAP_GAP):
         return {"左": [], "右": [], "手前": []}
     screws = screws if screws is not None else S.SCREWS_PERIMETER + S.SCREWS_SPARE + S.SCREWS_COVER
     m.setdefault("dF", edt(m["cuF"]))
@@ -340,7 +399,9 @@ def leg_scan(m, variant=None, screws=None):
                 side = 1 if edge == "右" else -1
                 clash = any(abs(c - sy) < A_HALF + SCREW_KEEP for sx, sy in screws if sx * side > 140) \
                     or abs(c) + A_HALF > FRAME[1] - CORNER        # 面が枠の角に掛からない（見直し 3 回目 軽微 2）
-            if not clash and all(leg_free(m, p, variant) for p in legs(edge, c, variant)):
+            smd = VARIANTS[variant].get("kind") == "smd"
+            if not clash and (port_free_smd(m, edge, c) if smd
+                              else all(leg_free(m, p, variant) for p in legs(edge, c, variant))):
                 ok.append(round(float(c), 2))
         out[edge] = ok
     return out
@@ -458,7 +519,8 @@ def trial(d, ports):
     """Plus のピン → TCA9546A → 口、と口の INT → Plus のピン（kits-study §5 の案 P）を 1 本ずつ引く。
     端子（その線の両端）は、その線を探すときだけ障害物から外す。引いた線は銅として残す。"""
     lp = {(e, k): p for e, c in ports.items() for k, p in enumerate(legs(e, c))}
-    d, moved = drop_gnd_vias(d, lp.values())
+    peg_pts = [q for e, c in ports.items() for q in pegs(e, c)] if SMD else []
+    d, moved = drop_gnd_vias(d, list(lp.values()) + peg_pts)
     # 切り替え IC のコートヤード（＋0.5）の中の GND のビアも動かす（置き場所の候補は GND のビアを見ずに選んでいる。
     # 残すと IC のランドの真下に来た: DRC で分かった）
     hx, hy = TCA_COURTYARD if TCA_ROT == 0 else TCA_COURTYARD[::-1]
@@ -490,10 +552,16 @@ def trial(d, ports):
         terms[("tca", n)] = {"F": inside_rect(r)}
         obst[("tca", n)] = {"F": raster(g, [rect(*r)])}
     for key, p in lp.items():
+        if SMD:                 # 表のパッドだけ（裏は空き）
+            r = pad_rect(key[0], p)
+            terms[("leg", key)] = {"F": inside_rect(r)}
+            obst[("leg", key)] = {"F": raster(g, [rect(*r)])}
+            continue
         c = np.hypot(cx - p[0], cy - p[1]) <= LAND / 2 - 0.1
         terms[("leg", key)] = {"F": c, "B": c}
         oc = raster(g, [{"circle": p, "d": LAND}])
         obst[("leg", key)] = {"F": oc, "B": oc}
+    peg_hole = edt(raster(g, [{"circle": q, "d": D_PEG[2]} for q in peg_pts])) if peg_pts else None
     routed = {"F": raster(g, [rect(*GND_LANE)]) if GND_LANE else np.zeros((g.ny, g.nx), bool),
               "B": np.zeros((g.ny, g.nx), bool)}
     routed_vias = []
@@ -506,7 +574,10 @@ def trial(d, ports):
             cu[k] = m["cu" + k] | routed[k] | (np.any(others, axis=0) if others else False)
         dF, dB = edt(cu["F"]), edt(cu["B"])
         own = {t[1] for t in (a, b) if t[0] == "leg"}       # 自分の脚の穴は、自分の線が着く所なので穴の隙を見ない
-        hole = np.minimum(m["hole"], edt(raster(g, [{"circle": p, "d": DRILL} for key, p in lp.items() if key not in own])))
+        if SMD:
+            hole = np.minimum(m["hole"], peg_hole)
+        else:
+            hole = np.minimum(m["hole"], edt(raster(g, [{"circle": p, "d": DRILL} for key, p in lp.items() if key not in own])))
         free = np.stack([
             (dF >= TRACK_HALF + CLEAR + SAFE) & (m["koF"] > TRACK_HALF + SAFE) & (hole >= HOLE_CLEAR + TRACK_HALF + SAFE)
             & (m["edge"] >= EDGE_CLEAR + TRACK_HALF + SAFE),
@@ -545,15 +616,19 @@ def trial(d, ports):
                     & (m["vkoB"][i0:i1 + 1, jc] > VIA_R + SAFE)
                 via_ok[i0:i1 + 1, jc] |= okv
                 free[1][i0:i1 + 1, jc] |= okv
-            if t[0] == "leg":       # 脚は穴なので、ランドの上で表と裏を行き来できる
+            if t[0] == "leg" and not SMD:       # 脚は穴なので、ランドの上で表と裏を行き来できる
                 via_ok |= terms[t]["F"]
+        if SMD:                 # 表のパッドの中と縁から VIA_R + CLEAR にはビアを打たない（はんだがビアに吸われる）
+            for t_ in (a, b):
+                if t_[0] == "leg":
+                    via_ok &= edt(raster(g, [rect(*pad_rect(t_[1][0], lp[t_[1]]))])) > VIA_R + CLEAR + SAFE
         r = route(g, free, via_ok, cells[a], cells[b])
         if r is None:
             res.append({"net": name, "ok": False})
             print(f"{name}: 道の候補が無い")
             continue
         path, cost = r
-        on_leg = np.any([terms[t]["F"] for t in (a, b) if t[0] == "leg"] or [np.zeros((g.ny, g.nx), bool)], axis=0)
+        on_leg = np.any([terms[t]["F"] for t in (a, b) if t[0] == "leg" and not SMD] or [np.zeros((g.ny, g.nx), bool)], axis=0)
         changes = [(p[1], p[2]) for p, q in zip(path, path[1:]) if p[0] != q[0]]
         vias = [c for c in changes if not on_leg[c]]          # 脚の穴の上で層を替えるのはビアではない
         for L, k in ((0, "F"), (1, "B")):
@@ -656,9 +731,14 @@ def trial_copper(d, t):
     global TCA_AT, TCA_ROT
     TCA_AT, TCA_ROT = tuple(t["tca_at"]), t.get("tca_rot", 0)
     out["F"] += [rect(*r) for r in tca_pads().values()] + [rect(*r) for r in t["xiao_pads"].values()]
-    for p in t["legs"].values():
+    for key, p in t["legs"].items():
+        if t.get("kind") == "smd":
+            out["F"].append(rect(*pad_rect(key[:-1], p)))
+            continue
         for k in ("F", "B"):
             out[k].append({"circle": p, "d": LAND})
+    holes = list(d["holes"]) + [{"at": q, "d": D_PEG[2]} for qs in t.get("pegs", {}).values() for q in qs]
+    out["holes"] = holes
     for v in t.get("extra_gnd_vias", []):
         for k in ("F", "B"):
             out[k].append({"via": v, "d": 2 * VIA_R})
@@ -693,7 +773,36 @@ def stitch_spot(d, t, at, allowed=None, reach=6.0):
     return [round(float(cx[i, j]), 3), round(float(cy[i, j]), 3)]
 
 
-def stitch(trial_path, rounds=12):
+def gnd_pad_via(d, t, p, s, upto=4.0):
+    """パッドの中心 p から内向き s へ真っすぐ、パッドの端の先で GND のビアを打てて、そこまでのスタブ（表・幅 0.2）が
+    ほかの銅に当たらない、いちばん近い所（stitch_spot だけだとスタブがほかの線をまたいだ: DRC の tracks_crossing で分かった）。"""
+    dd = trial_copper(d, t)
+    edge = "手前" if abs(p[1] + FRAME[1]) < 5 else ("右" if p[0] > 0 else "左")
+    pad = rect(*pad_rect(edge, p))
+    dd = dict(dd, F=[it for it in dd["F"] if it != pad])          # 自分のパッドはスタブの障害物にしない
+    m = base_maps(dd)
+    g = m["g"]
+    dF, dB = edt(m["cuF"]), edt(m["cuB"])
+    x0, y0, x1, y1 = pad_rect(edge, p)
+    for k in range(int(round(upto / G))):
+        r = k * G
+        v = (p[0] + s[0] * r, p[1] + s[1] * r)
+        # ビアの縁はパッドの縁から 0.2 以上（はんだを吸わない）
+        if x0 - VIA_R - 0.2 < v[0] < x1 + VIA_R + 0.2 and y0 - VIA_R - 0.2 < v[1] < y1 + VIA_R + 0.2:
+            continue
+        v = (p[0] + s[0] * r, p[1] + s[1] * r)
+        i, j = g.ij(v)
+        if not (dF[i, j] >= VIA_R + CLEAR + SAFE and dB[i, j] >= VIA_R + CLEAR + SAFE and m["koF"][i, j] > VIA_R + SAFE
+                and m["koB"][i, j] > VIA_R + SAFE and m["vkoF"][i, j] > VIA_R + SAFE and m["vkoB"][i, j] > VIA_R + SAFE
+                and m["hole"][i, j] >= HOLE_TO_HOLE + VIA_DRILL / 2 + SAFE):
+            continue
+        seg = [g.ij((p[0] + s[0] * q, p[1] + s[1] * q)) for q in np.arange(0.0, r, G / 2)]
+        if all(dF[a, b] >= TRACK_HALF + CLEAR + SAFE and m["hole"][a, b] >= TRACK_HALF + HOLE_CLEAR + SAFE for a, b in seg):
+            return [round(float(v[0]), 3), round(float(v[1]), 3)]
+    return None
+
+
+def stitch(trial_path, rounds=5):
     """GND の帯がビアから遠い所（この板の gnd_far・上限 15 mm）に、打てるいちばん近い所へ GND のビアを足して、
     DRC と基板の検査をかけ直す。通るか、打てる所が無くなるまで（見直し 5 回目 致命 1）。"""
     import subprocess
@@ -796,7 +905,8 @@ if __name__ == "__main__":
     m, m0 = base_maps(d), base_maps(without_gnd_vias(d))
     scans = {}
     for v in VARIANTS:
-        print(f"[{v}] 面を {VARIANTS[v]['out']} 出す・いちばん奥 {deepest(v):.2f}（キャップの端 {CAP_EDGE} − 隙 {CAP_GAP} まで）")
+        lim = VARIANTS[v].get("cap_limit", CAP_EDGE - CAP_GAP)
+        print(f"[{v}] 面を {VARIANTS[v]['out']} 出す・いちばん奥 {deepest(v):.2f}（ここまで: {lim:.2f}）")
         for name, mm in (("今の板", m), ("GND のビアを動かせば", m0)):
             sc = leg_scan(mm, v)
             scans[(v, name)] = sc
@@ -811,5 +921,24 @@ if __name__ == "__main__":
     (OUT / "trial.json").write_text(json.dumps({
         "variant": VARIANT, "ports": ports, "pins": PIN_USE, "xiao_pads": xp, "tca_at": TCA_AT, "tca_rot": TCA_ROT,
         "legs": {f"{e}{k}": p for (e, k), p in lp.items()}, "routes": res, "moved_vias": m["moved_vias"],
-        "plus_bottom": plus_bottom(d), "leg_drill": DRILL, "leg_land": LAND, "castellated": VARIANT == "半穴"}, ensure_ascii=False))
+        "plus_bottom": plus_bottom(d), "leg_drill": DRILL, "leg_land": LAND, "castellated": VARIANT == "半穴",
+        "kind": "smd" if SMD else "pth", "pad": D_PAD, "pegs": {e: pegs(e, c) for e, c in ports.items()} if SMD else {},
+        "peg_d": D_PEG[2], "body": D_BODY}, ensure_ascii=False))
+    if SMD:
+        # 口の GND のパッド（表）にも、この板の決まりどおり自分のビアとスタブを付ける（test_..._every_gnd_smd_pad_has_its_own_via）。
+        # パッドの奥の端から内へ、打てるいちばん近い所
+        tt = json.loads((OUT / "trial.json").read_text())
+        tt["gnd_pad_vias"] = []
+        for e, c in ports.items():
+            p = lp[(e, 0)]
+            s = {"右": (-1, 0), "左": (1, 0), "手前": (0, 1)}[e]
+            # 内向き → 斜め → 横（GND は端のパッドなので、隣のパッドの無い側へ。右は −y・左は +y・手前は −x）
+            away = {"右": (0, -1), "左": (0, 1), "手前": (-1, 0)}[e]
+            dirs = [(np.cos(a) * s[0] + np.sin(a) * away[0], np.cos(a) * s[1] + np.sin(a) * away[1])
+                    for a in np.radians(np.arange(0, 91, 10))]
+            spot = next((v for v in (gnd_pad_via(d, tt, p, q) for q in dirs) if v), None)
+            print(f"口・{e} の GND のパッドのビア:", spot)
+            if spot:
+                tt["gnd_pad_vias"].append([list(p), spot])
+        (OUT / "trial.json").write_text(json.dumps(tt, ensure_ascii=False))
     draw_trial(m["g"], res, tp, lp, scan, OUT / "trial_routes.png", note="判定は DRC（kits_drc_trial.py）")

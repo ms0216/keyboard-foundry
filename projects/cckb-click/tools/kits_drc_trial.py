@@ -165,11 +165,19 @@ def main(trial=None, work=None):
             added_refs.add(f.GetReference())
         f = leg_fp[edge]
         pad = pcbnew.PAD(f)
-        pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
-        pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
-        pad.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I_MM(t["leg_land"], t["leg_land"]))
-        pad.SetDrillSize(pcbnew.VECTOR2I_MM(t["leg_drill"], t["leg_drill"]))
-        pad.SetLayerSet(pad.PTHMask())
+        if t.get("kind") == "smd":       # 案 D: 横向きの受けのパッド（表だけ）。左右の口は奥行きが x
+            a, w = t["pad"]
+            sx, sy = (w, a) if edge in ("左", "右") else (a, w)
+            pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+            pad.SetShape(pcbnew.PAD_SHAPE_RECTANGLE)
+            pad.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I_MM(sx, sy))
+            pad.SetLayerSet(pad.SMDMask())
+        else:
+            pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH)
+            pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
+            pad.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I_MM(t["leg_land"], t["leg_land"]))
+            pad.SetDrillSize(pcbnew.VECTOR2I_MM(t["leg_drill"], t["leg_drill"]))
+            pad.SetLayerSet(pad.PTHMask())
         if t.get("castellated"):          # 案 B: 縁の半穴（外形が穴の中心を通る。JLC の castellated holes）
             pad.SetProperty(pcbnew.PAD_PROP_CASTELLATED)
         pad.SetNumber(str(k + 1))
@@ -180,6 +188,53 @@ def main(trial=None, work=None):
         pad.SetNet(n)
         if nm != "GND":
             added_nets.add(n.GetNetname())
+
+    # --- 案 D: 位置決めの突起の穴（穴だけ・銅なし）と、本体のコートヤード ---
+    if t.get("kind") == "smd":
+        bw, bd, _ = t["body"]
+        for edge, c in t["ports"].items():
+            f = leg_fp[edge]
+            for q in t["pegs"][edge]:
+                h = pcbnew.PAD(f)
+                h.SetAttribute(pcbnew.PAD_ATTRIB_NPTH)
+                h.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
+                h.SetSize(pcbnew.F_Cu, pcbnew.VECTOR2I_MM(t["peg_d"], t["peg_d"]))
+                h.SetDrillSize(pcbnew.VECTOR2I_MM(t["peg_d"], t["peg_d"]))
+                h.SetLayerSet(h.UnplatedHoleMask())
+                f.Add(h)
+                h.SetPosition(P(*q))
+            # 本体の外形 + 0.25 をコートヤードに（面は枠の外面 = 基板の縁の 0.3 外）
+            face = {"右": 145.875, "左": -145.875, "手前": -50.625}[edge]
+            if edge == "手前":
+                x0, x1, y0, y1 = c - bw / 2, c + bw / 2, face, face + bd
+            else:
+                s = 1 if edge == "右" else -1
+                x0, x1 = sorted([face, face - s * bd])
+                y0, y1 = c - bw / 2, c + bw / 2
+            cy = pcbnew.PCB_SHAPE(f)
+            cy.SetShape(pcbnew.SHAPE_T_RECT)
+            cy.SetLayer(pcbnew.F_CrtYd)
+            cy.SetStart(P(x0 - 0.25, y1 + 0.25))
+            cy.SetEnd(P(x1 + 0.25, y0 - 0.25))
+            cy.SetWidth(pcbnew.FromMM(0.05))
+            f.Add(cy)
+
+    # --- 案 D: 口の GND のパッドから内へ、GND のスタブとビア ---
+    for (px, py), (vx, vy) in t.get("gnd_pad_vias", []):
+        gnd = board.FindNet("GND")
+        v = pcbnew.PCB_VIA(board)
+        board.Add(v)
+        v.SetPosition(P(vx, vy))
+        v.SetWidth(pcbnew.FromMM(VIA_D))
+        v.SetDrill(pcbnew.FromMM(VIA_DRILL))
+        v.SetNet(gnd)
+        tr = pcbnew.PCB_TRACK(board)
+        board.Add(tr)
+        tr.SetStart(P(px, py))
+        tr.SetEnd(P(vx, vy))
+        tr.SetWidth(pcbnew.FromMM(W))
+        tr.SetLayer(pcbnew.F_Cu)
+        tr.SetNet(gnd)
 
     # --- 足した GND のビア（kits_study.py --stitch: GND の帯がビアから遠い所に打つ）---
     for x, y in t.get("extra_gnd_vias", []):
@@ -204,7 +259,8 @@ def main(trial=None, work=None):
                 runs.append(cur)
                 x, y = q[1], q[2]
                 pin = next((nm for nm, rr in xp.items() if inside(rr, x, y)), None)
-                on_leg = any(abs(x - lx) <= t["leg_land"] / 2 and abs(y - ly) <= t["leg_land"] / 2 for lx, ly in t["legs"].values())
+                on_leg = t.get("kind") != "smd" and any(abs(x - lx) <= t["leg_land"] / 2 and abs(y - ly) <= t["leg_land"] / 2
+                                                        for lx, ly in t["legs"].values())
                 if pin:
                     pad = pcbnew.PAD(mcu)
                     pad.SetAttribute(pcbnew.PAD_ATTRIB_PTH)

@@ -37,7 +37,7 @@ plt.rcParams["font.family"] = ["Hiragino Sans", "Arial Unicode MS", "sans-serif"
 
 PORT_Y = 10.25               # 右の口の脚 1 本を通る高さ（口の中心 9.0 ＋ 1.25: kits_study.py の leg_scan と trial）
 PORT_X = 57.25               # 手前の口の脚 1 本を通る所（中心 56.0 ＋ 1.25）
-CAP_EDGE, CAP_LOW = K.CAP_EDGE, K.CAP_LOW   # 値は kits_study.py の 1 か所だけ（見直し 3 回目 軽微 3）
+CAP_EDGE, CAP_LOW, CAP_EDGE_LOW = K.CAP_EDGE, K.CAP_LOW, K.CAP_EDGE_LOW   # 値は kits_study.py の 1 か所だけ（見直し 3 回目 軽微 3）
 A_FACE = (19.5, 4.0)         # 案 A の面（長さ・高さ）
 A_DEPTH = 4.0                # 案 A の本体の奥行き
 A_LEG_D = 0.7                # 脚の径
@@ -295,6 +295,44 @@ def simple_c(out):
     plt.close(fig)
 
 
+def simple_d(out):
+    """案 D: 横向きの受け（YZ199315035T）を表に付け、面を枠の外面に揃える。枠に窓。キットはピン側（YZ165615055F など）。"""
+    scene = CF._scene()
+    xcut = lambda part: F.section(part, Plane.XZ.offset(PORT_Y), "X", "Z")      # noqa: E731
+    fig, ax = plt.subplots(figsize=(13, 6.6))
+    face = 145.875
+    bw, bd, bh = K.D_BODY
+    _base(ax, scene, xcut, (132.0, 158.0, -4.5, 9.5), "案 D: 右の縁を横から切った図（右がキット側）。横向きの受けを基板に載せ、面を枠に揃える")
+    _rect(ax, face - bd - 0.05, 0.0, face + 0.05, bh + 0.25, "white", ec="white", alpha=1.0)        # 枠の窓（刷る物）
+    ax.plot([face - bd - 0.05, face - bd - 0.05, face], [0, bh + 0.25, bh + 0.25], color="k", lw=0.8)
+    cap_zone(ax, face, +1)
+    _rect(ax, face - bd, 0.0, face, bh, "#2b6cb0", alpha=1.0)                                       # 受け（本体側）
+    pad0 = face - bd
+    _rect(ax, pad0, -0.05, pad0 + K.D_PAD[1], 0.0, "#d4af37", alpha=1.0)                             # パッド（表）
+    ax.add_patch(plt.Polygon([[face, 1.30 - 0.75], [face - 0.6, 1.30], [face, 1.30 + 0.75]], fc="#d4af37", ec="k", lw=0.6))  # 円錐の窪み
+    kit = face
+    _rect(ax, kit, 0.0, kit + 3.5, bh, "#e07b39", alpha=0.85)                                       # キットのピン側の本体
+    _rect(ax, kit - 0.6, 1.30 - 0.5, kit, 1.30 + 0.5, "#e8c14a", alpha=1.0)                           # ピンの先（窪みに入る）
+    _rect(ax, kit, -2.1, kit + 10.0, 5.0, "#f4c27a", alpha=0.35, ls="--")
+    ax.text(kit + 6.5, 3.6, "キット", ha="center", fontsize=12)
+    ax.plot([face - CAP_EDGE_LOW, face - CAP_EDGE_LOW], [0.0, 2.6], color="#c00000", lw=1.2, ls="--")
+    ax.annotate("", (face - CAP_EDGE_LOW, 3.3), (face - bd, 3.3), arrowprops=dict(arrowstyle="<->", lw=1.0, color="#c00000"))
+    ax.annotate(f"キャップとの隙 {CAP_EDGE_LOW - bd:.2f}（高さ 2.6 より下で、キャップは外面から {CAP_EDGE_LOW} まで）",
+                (face - bd - 0.1, 3.3), (132.5, 8.6), fontsize=10, color="#c00000",
+                arrowprops=dict(arrowstyle="->", lw=0.8, color="#c00000"))
+    ax.plot([face, face], [-4.0, 8.0], color="k", lw=0.8, ls=":")
+    ax.text(face + 0.1, 8.2, "枠の外側の面 = 受けの面（出っ張り 0）", fontsize=10.5)
+    ax.annotate(f"受け（基板に JLC が付ける）幅 {bw}・奥行き {bd}・高さ {bh}", (face - bd / 2, bh / 2), (133.0, 7.4), fontsize=10,
+                arrowprops=dict(arrowstyle="->", lw=0.8))
+    ax.annotate("枠の窓（刷る物。磁石も枠の壁に埋める）", (face - bd, bh + 0.2), (133.0, -3.2), fontsize=10,
+                arrowprops=dict(arrowstyle="->", lw=0.8))
+    ax.annotate("ピンの先が円錐の窪みに入って中心に寄る", (face - 0.3, 1.3), (147.5, -3.2), fontsize=10,
+                arrowprops=dict(arrowstyle="->", lw=0.8))
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     if "--simple" in sys.argv:
@@ -302,6 +340,7 @@ if __name__ == "__main__":
         simple_b(OUT / "kits_port_simple_b.png")
         simple_pin(OUT / "kits_port_pin.png")
         simple_c(OUT / "kits_port_simple_c.png")
+        simple_d(OUT / "kits_port_simple_d.png")
         sys.exit()
     blocks(OUT / "kits_blocks.png")
     if "--blocks-only" not in sys.argv:
