@@ -192,10 +192,33 @@ def simple(out):
     plt.close(fig)
 
 
+def simple_b(out):
+    """利用者向けの 1 枚: 案 B（基板の縁の半穴＋磁石）。枠から出ないが、接点も位置合わせも自作。"""
+    scene = CF._scene()
+    xcut = lambda part: F.section(part, Plane.XZ.offset(PORT_Y), "X", "Z")      # noqa: E731
+    fig, ax = plt.subplots(figsize=(13, 6.2))
+    face_r = 145.875
+    _base(ax, scene, xcut, (130.0, 160.0, -4.5, 10.5), "案 B: 右の縁を横から切った図（右がキット側）")
+    option_b(ax, face_r - S.PCB_INSET_X, face_r, +1)
+    cap_zone(ax, face_r, +1)
+    ax.plot([face_r, face_r], [4.6, 8.6], color="k", lw=0.8, ls="--")
+    ax.text(face_r, 8.8, "枠の外側の面: 何も出っ張らない", ha="center", fontsize=13)
+    ax.annotate("基板の縁の半分に切った穴（金めっき）= 本体側の接点", (face_r - S.PCB_INSET_X - 0.2, -1.2), (133.0, -3.6),
+                fontsize=10, arrowprops=dict(arrowstyle="->", lw=0.8))
+    ax.annotate("キットのばねピンが、枠の下の\n隙間から差し込まれて穴に当たる", (149.0, -0.8), (151.5, -3.9), fontsize=10,
+                arrowprops=dict(arrowstyle="->", lw=0.8))
+    ax.annotate("磁石（枠の壁に埋める・キットにも 1 対）", (145.0, 3.5), (147.5, 7.0), fontsize=10,
+                arrowprops=dict(arrowstyle="->", lw=0.8))
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     if "--simple" in sys.argv:
         simple(OUT / "kits_port_simple.png")
+        simple_b(OUT / "kits_port_simple_b.png")
         sys.exit()
     blocks(OUT / "kits_blocks.png")
     if "--blocks-only" not in sys.argv:
