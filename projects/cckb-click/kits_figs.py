@@ -309,11 +309,14 @@ def simple_d(out):
     _rect(ax, face - bd, 0.0, face, bh, "#2b6cb0", alpha=1.0)                                       # 受け（本体側）
     pad0 = face - bd
     _rect(ax, pad0, -0.05, pad0 + K.D_PAD[1], 0.0, "#d4af37", alpha=1.0)                             # パッド（表）
-    ax.add_patch(plt.Polygon([[face, 1.30 - 0.75], [face - 0.6, 1.30], [face, 1.30 + 0.75]], fc="#d4af37", ec="k", lw=0.6))  # 円錐の窪み
+    ax.add_patch(plt.Polygon([[face, 1.30 - 0.75], [face - 0.6, 1.30], [face, 1.30 + 0.75]], fc="white", ec="#d4af37", lw=1.2))  # 円錐の窪み（面の中）
     kit = face
-    _rect(ax, kit, 0.0, kit + 3.5, bh, "#e07b39", alpha=0.85)                                       # キットのピン側の本体
-    _rect(ax, kit - 0.6, 1.30 - 0.5, kit, 1.30 + 0.5, "#e8c14a", alpha=1.0)                           # ピンの先（窪みに入る）
+    pin_face = kit + 0.5        # ピン側（C5296819）の工作高度 4.0 = 本体 3.5 ＋ 0.5: キットの面から 0.5 奥に引っ込めて付ける（見直し 7 回目 重要 1）
+    _rect(ax, pin_face, 0.0, pin_face + 3.5, bh, "#e07b39", alpha=0.85)                              # キットのピン側の本体
+    _rect(ax, face - 0.45, 1.30 - 0.5, pin_face, 1.30 + 0.5, "#e8c14a", alpha=1.0)                     # ピンの先（窪みに入る）
     _rect(ax, kit, -2.1, kit + 10.0, 5.0, "#f4c27a", alpha=0.35, ls="--")
+    ax.annotate("ピン側はキットの面から 0.5 奥（ばねを規定の高さで使う）", (pin_face, 0.3), (147.5, -1.6), fontsize=9.5,
+                arrowprops=dict(arrowstyle="->", lw=0.8))
     ax.text(kit + 6.5, 3.6, "キット", ha="center", fontsize=12)
     ax.plot([face - CAP_EDGE_LOW, face - CAP_EDGE_LOW], [0.0, 2.6], color="#c00000", lw=1.2, ls="--")
     ax.annotate("", (face - CAP_EDGE_LOW, 3.3), (face - bd, 3.3), arrowprops=dict(arrowstyle="<->", lw=1.0, color="#c00000"))
