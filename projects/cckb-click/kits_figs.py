@@ -254,12 +254,54 @@ def simple_pin(out):
     plt.close(fig)
 
 
+C_PAD_AT = 2.0      # 案 C: 枠の外面から表のパッドの中心まで（キャップの端 3.689 − 隙 0.4 − パッドの半径 0.8 より外）
+C_PAD = 1.6         # 案 C: 表の丸いパッド（ENIG・追加料金なし）
+C_NOTCH = 3.2       # 案 C: 枠の切り欠きの奥行き（枠の外面から。キャップの端より 0.49 外）
+
+
+def simple_c(out):
+    """案 C: 基板の表の縁の近くに平らなパッド。枠に上の開いた切り欠き。キットは上から差し込み、ピンを真下に当てる。"""
+    from matplotlib.patches import Circle
+    scene = CF._scene()
+    xcut = lambda part: F.section(part, Plane.XZ.offset(PORT_Y), "X", "Z")      # noqa: E731
+    fig, ax = plt.subplots(figsize=(13, 7.2))
+    face = 145.875
+    _base(ax, scene, xcut, (132.0, 156.0, -4.5, 14.5), "案 C: 右の縁を横から切った図（右がキット側）。枠を切り欠き、キットを上から差す")
+    _rect(ax, face - C_NOTCH, 0.0, face + 0.05, 5.3, "white", ec="white", alpha=1.0)          # 枠の切り欠き（刷り直せる側）
+    ax.plot([face - C_NOTCH, face - C_NOTCH], [0, 5.0], color="k", lw=0.8)
+    cap_zone(ax, face, +1)
+    px = face - C_PAD_AT
+    _rect(ax, px - C_PAD / 2, 0.0, px + C_PAD / 2, 0.12, "#d4af37", alpha=1.0)                 # 表のパッド（金めっき）
+    pin_d, tip_d = PIN["body_d"], PIN["tip_d"]
+    tip_out = 2.0 - 1.0                                                                            # 付けた所: 行程 2.0 の半分押し込む
+    _rect(ax, px - tip_d / 2, 0.12, px + tip_d / 2, 0.12 + tip_out, "#e8c14a", alpha=1.0)
+    _rect(ax, px - pin_d / 2, 0.12 + tip_out, px + pin_d / 2, 0.12 + tip_out + PIN["body_len"], "#d9a520", alpha=1.0)
+    tongue0 = face - C_NOTCH + 0.3
+    _rect(ax, tongue0, 0.12 + tip_out + 0.2, face, 12.5, "#f4c27a", alpha=0.45, ls="--")          # キットの舌（上から差す）
+    _rect(ax, face, -2.1, face + 9.0, 12.5, "#f4c27a", alpha=0.35, ls="--")                       # キットの本体
+    ax.text(face + 4.5, 6.0, "キット", ha="center", fontsize=12)
+    ax.annotate("キットの舌: 上から切り欠きに差し込む", (tongue0 + 0.8, 10.5), (134.0, 12.5), fontsize=10,
+                arrowprops=dict(arrowstyle="->", lw=0.8))
+    ax.annotate("ばねピン（手持ちの 9 mm）を縦に。真下に押し当てる", (px, 4.0), (133.0, 8.2), fontsize=10,
+                arrowprops=dict(arrowstyle="->", lw=0.8))
+    ax.annotate("基板の表の平らなパッド（金めっき・追加料金なし）", (px, 0.1), (133.0, -3.5), fontsize=10,
+                arrowprops=dict(arrowstyle="->", lw=0.8))
+    ax.annotate("枠の切り欠き（刷る物なので後から直せる）", (face - C_NOTCH, 4.5), (147.5, -3.5), fontsize=10,
+                arrowprops=dict(arrowstyle="->", lw=0.8))
+    ax.annotate("", (face, 13.6), (face - C_NOTCH, 13.6), arrowprops=dict(arrowstyle="<->", lw=1.0))
+    ax.text(face - C_NOTCH / 2, 13.85, f"{C_NOTCH}", ha="center", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     if "--simple" in sys.argv:
         simple(OUT / "kits_port_simple.png")
         simple_b(OUT / "kits_port_simple_b.png")
         simple_pin(OUT / "kits_port_pin.png")
+        simple_c(OUT / "kits_port_simple_c.png")
         sys.exit()
     blocks(OUT / "kits_blocks.png")
     if "--blocks-only" not in sys.argv:
