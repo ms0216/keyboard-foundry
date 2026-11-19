@@ -1,6 +1,6 @@
 {
   "board": "cckb-click_main.kicad_pcb",
-  "fingerprint": "2cb1ecf4aefeb9d06fd08d4f4a29734bcad36f6321e58355c0450e4d876536cc",
+  "fingerprint": "8dd126eb097fc3c6c801d5f597355dabd00d479ed2b509152650b7f226f07016",
   "violations": 2,
   "unconnected": 0,
   "warnings": 0,
@@ -14,12 +14,12 @@
   ],
   "detail_items": [
     [
-      "フットプリント J_L",
-      "フットプリント SWA30"
+      "フットプリント SWA30",
+      "フットプリント J_L"
     ],
     [
-      "フットプリント SWB42",
-      "フットプリント J_R"
+      "フットプリント J_R",
+      "フットプリント SWB42"
     ]
   ]
 }

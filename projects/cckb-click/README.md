@@ -12,7 +12,7 @@ CCKB（HHKB 英語配列・62 キー・19.05 ピッチ・XIAO nRF52840）を、*
 
 ```
 tools/kb cckb-click pcb                                            # 未配線の板
-"$KICAD_PYTHON" projects/cckb-click/tools/route_click.py           # 配線（Freerouting 2.3.0 と java が要る）
+"$KICAD_PYTHON" projects/cckb-click/tools/route_click.py           # 配線（全部の網を決まった形で引く: click_routes.plan。自動配線は使わない）
 tools/kb cckb-click fab-fields && tools/kb cckb-click drc          # LCSC の番号・DRC
 .venv/bin/python3 projects/cckb-click/click_case.py                # 枠・キャップの STL・断面図・.blend を build/cckb-click/ に
 .venv/bin/python3 projects/cckb-click/tools/slice_main.py          # 刷る 4 枚をスライスして G-code を検査

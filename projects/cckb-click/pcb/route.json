@@ -1,8 +1,8 @@
 {
   "board": "cckb-click_main.kicad_pcb",
   "unrouted": "cckb-click_main.kicad_pcb",
-  "unrouted_fingerprint": "2cb1ecf4aefeb9d06fd08d4f4a29734bcad36f6321e58355c0450e4d876536cc",
-  "unrouted_sha256": "f51379968f1c5868bb156fee752ab10727951a05322ed942863fb6fce2422364",
+  "unrouted_fingerprint": "8dd126eb097fc3c6c801d5f597355dabd00d479ed2b509152650b7f226f07016",
+  "unrouted_sha256": "1640c3451e6c35ec374370abeea286b5b46960c0382f567a7163d13fbdae27db",
   "routing": "planned",
   "matrix_segments": 822,
   "matrix_vias": 135,
@@ -26,7 +26,7 @@
       11
     ]
   },
-  "fence": 247,
+  "fence": 237,
   "grid": 693,
   "band_vias_removed": 31,
   "island_vias": 6,
@@ -74,13 +74,13 @@
       "length_mm": 8.84
     }
   ],
-  "islands_removed": 24,
-  "islands_removed_mm2": 84.19,
+  "islands_removed": 25,
+  "islands_removed_mm2": 84.79,
   "joined_vias": 0,
   "orphan_vias_removed": 0,
   "gnd_area_mm2": {
-    "F": 21221.7,
-    "B": 26193.0
+    "F": 21226.4,
+    "B": 26315.2
   },
   "unconnected": 0
 }

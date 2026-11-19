@@ -36,7 +36,7 @@ OUT = HERE.parents[1] / "build" / "cckb-click" / "kits"
 plt.rcParams["font.family"] = ["Hiragino Sans", "Arial Unicode MS", "sans-serif"]
 
 PORT_Y = 10.25               # 右の口の脚 1 本を通る高さ（口の中心 9.0 ＋ 1.25: kits_study.py の leg_scan と trial）
-PORT_X = 57.25               # 手前の口の脚 1 本を通る所（中心 56.0 ＋ 1.25）
+PORT_X = 57.25               # 手前の口の脚 1 本を通る所（中心 56.0 ＋ 1.25。検討の時点の位置。本番は真ん中 x 0・kits-study §8.2）
 CAP_EDGE, CAP_LOW, CAP_EDGE_LOW = K.CAP_EDGE, K.CAP_LOW, K.CAP_EDGE_LOW   # 値は kits_study.py の 1 か所だけ（見直し 3 回目 軽微 3）
 A_FACE = (19.5, 4.0)         # 案 A の面（長さ・高さ）
 A_DEPTH = 4.0                # 案 A の本体の奥行き

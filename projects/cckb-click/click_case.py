@@ -57,7 +57,7 @@ PART_H = {"D": 1.35, "R": 1.35, "C": 1.35, "U": 1.2}
 PART_BODY = {"D": (2.8, 1.8), "R": (2.0, 1.25), "C": (2.0, 1.25), "U": (6.4, 5.0)}
 CAP_LAND_BODY = (3.4, 1.8)   # 1206 の外形の最大（3.2 ± 0.2 × 1.6 ± 0.2）
 COLORS = {"frame_left": "#9aa0a6", "frame_right": "#b0b6bc", "pcb": "#2f7d32", "caps": "#e8c9a0", "switches": "#303030",
-          "parts": "#8a5a2b", "xiao": "#1f4e9c", "battery": "#c8c8c8", "cover": "#e08a3c", "screws": "#d0a000", "sheet": "#202020"}
+          "parts": "#8a5a2b", "kits": "#c0392b", "xiao": "#1f4e9c", "battery": "#c8c8c8", "cover": "#e08a3c", "screws": "#d0a000", "sheet": "#202020"}
 
 
 def cell(k, s=S):
@@ -428,6 +428,30 @@ def board_parts(lay=LAY):
     out["SW_PWR"] = _union([_box(pb, 0.0, z["psw_top"]), _box((pb[0] - 1.9, pb[1], pb[0] + EPS, pb[3]), 0.0, 0.6)])
     ks = lay.psw_knob_sweep()
     out["SW_PWR_knob"] = _box(ks, *s.PSW_KNOB_Z)
+    return out
+
+
+# 拡張キットの部品の本体（x, y, 背）。背はデータシートの最大: TSSOP-16（TI PW）1.2・USON-10（TI DQA）0.6・0402 の抵抗 0.4・コンデンサ 0.55
+KIT_BODY = {"U_TCA": (5.0, 6.4, 1.2), "U_ESD": (2.5, 1.0, 0.6), "R": (1.0, 0.5, 0.4), "C": (1.0, 0.5, 0.55)}
+
+
+def kit_parts(lay=LAY):
+    """拡張キットの部品 {名前: 立体}。位置は spec.KIT_PART_AT・口は KIT_PORTS（面は枠の外面＝pcb_extra と同じ置き方）。
+    ponytail: 組み立ての絵のためだけ。board_parts に入れて枠との当たりを検査するのは、枠に窓を開けるとき"""
+    import kits_study
+    s = lay.s
+    out = {}
+    for ref, (x, y, deg) in s.KIT_PART_AT.items():
+        w, d, h = KIT_BODY[next(k for k in KIT_BODY if ref.startswith(k))]
+        if deg % 180 == 90:
+            w, d = d, w
+        out[ref] = Pos(x, y, 0) * Box(w, d, h, align=CEN_MIN)
+    bw, bd, bh = kits_study.D_BODY
+    fx0, fy0, fx1, _ = lay.frame
+    for x, c in s.KIT_PORTS.items():
+        r = {"L": (fx0, c - bw / 2, fx0 + bd, c + bw / 2), "R": (fx1 - bd, c - bw / 2, fx1, c + bw / 2),
+             "F": (c - bw / 2, fy0, c + bw / 2, fy0 + bd)}[x]
+        out["J_" + x] = _box(r, 0.0, bh)
     return out
 
 
@@ -1086,6 +1110,7 @@ def assembly(exploded=0.0, stem=None):
         "pcb": [("pcb", pcb_solid(lay))],
         "switches": [(n, Pos(0, 0, 0) * v) for n, v in switch_solids(lay, stem).items()],
         "parts": [(n, v) for n, v in board_parts(lay).items() if n not in ("U_MCU", "BT1")],
+        "kits": list(kit_parts(lay).items()),
         "xiao": [("U_MCU", board_parts(lay)["U_MCU"])],
         "battery": [("BT1", board_parts(lay)["BT1"]), ("cell", cell_solid(lay, -1.5 * e))],
         "cover": [("cover", Pos(0, 0, 4 * e) * cover_solid())],

@@ -212,7 +212,8 @@ class Layout:
         s = self.s
         kinds = (["perimeter"] * len(s.SCREWS_PERIMETER) + ["holddown"] * len(s.HOLDDOWN_AT) + ["spare"] * len(s.SCREWS_SPARE)
                  + ["cover"] * len(s.SCREWS_COVER))
-        return [(f"H{i}", tuple(p), kind)
+        # 蓋の穴は H30・H31 のまま（記録が多い）。H29 は 2026-11-19 に消した左の予備（手前の口を真ん中へ）の欠番
+        return [(f"H{i + (kind == 'cover')}", tuple(p), kind)
                 for i, (p, kind) in enumerate(zip(s.SCREWS_PERIMETER + s.HOLDDOWN_AT + s.SCREWS_SPARE + s.SCREWS_COVER, kinds))]
 
     def boss_half(self, c):

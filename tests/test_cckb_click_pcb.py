@@ -423,7 +423,7 @@ def test_everything_sits_on_top_and_only_the_jlc_parts_get_paste(unrouted):
     board = PROJECT.root / "pcb" / "unrouted" / "cckb-click_main.kicad_pcb"
     assert paste_and_side_problems(board) == []
     n_kit = len(circuit.kits())                           # 拡張キットの部品（口 3・切り替え IC・抵抗とコンデンサ・静電気対策）
-    assert len(re.findall(r'\n\t\(footprint ', board.read_text())) == 62 * 2 + 22 + 13 + 32 + n_kit       # 穴: 外周 20・中 8・予備 2・蓋 2
+    assert len(re.findall(r'\n\t\(footprint ', board.read_text())) == 62 * 2 + 22 + 13 + 31 + n_kit       # 穴: 外周 20・中 8・予備 1・蓋 2
 
 
 def test_the_paste_check_notices_paste_on_a_side_land_and_a_part_on_the_back(tmp_path, unrouted):
@@ -574,14 +574,19 @@ def test_the_screws_sit_mid_key_on_the_wall_and_the_feet_hang_on_a_post():
             assert lo + free <= v - half + 1e-9 and v + half <= hi - free + 1e-9, f"{ref} の壁の厚い所がつばに掛かる"
             if not on_x and k.w >= 1.5:                               # 空きランドの上端から 0.3
                 assert y - half - (k.y + 2.5) == pytest.approx(0.1) and y - k.y == pytest.approx(S.SIDE_SCREW_DY)
-            if kind == "spare":                                      # 予備は手前の継ぎ目の両側・継ぎ目から 7 以内
-                assert on_x and y < 0 and abs(x - S.FRAME_SPLIT[-1]) <= 7.0, ref
-    assert n == dict(perimeter=20, holddown=8, spare=2, cover=2) and S.MOUNTS == {"main": []}
+            if kind == "spare":                                      # 予備は手前の継ぎ目の右・継ぎ目から 7 以内（左は手前の口が来る）
+                assert on_x and y < 0 and 0 < x - S.FRAME_SPLIT[-1] <= 7.0, ref
+    assert n == dict(perimeter=20, holddown=8, spare=1, cover=2) and S.MOUNTS == {"main": []}
     # 蓋のねじ穴: 電池の中心から左右に同じだけ・電池の口の中（枠に下穴は無い）
     cov = sorted(c for _, c, kind in LAY.screws() if kind == "cover")
     assert [c[0] - S.CLIP_AT[0] for c in cov] == pytest.approx([-7.0, 7.0]) and all(LAY.cover()["x0"] < c[0] < LAY.cover()["x1"] for c in cov)
     assert not any(kind == "cover" for _, _, kind in LAY.wall_screws())
-    assert sorted(x - S.FRAME_SPLIT[-1] > 0 for _, (x, _), kind in LAY.screws() if kind == "spare") == [False, True]
+    # 手前の口は真ん中（利用者の決定 2026-11-19: 手元のキットが左右どちらへ張り出してもよいように）。口の両脇のねじは口から同じ距離で、
+    # 受けの本体の端からねじの壁の厚い所まで 3.76（磁石の場所。足りなければそのねじを使わない＝穴は害が無い）
+    assert S.KIT_PORTS["F"] == 0.0
+    front = sorted(c[0] for _, c, kind in LAY.wall_screws() if c[1] < 0 and abs(c[0]) < 20)
+    assert front == pytest.approx([-11.2625, 11.2625])
+    assert min(abs(x) for x in front) - S.SCREW_BOSS_HALF - 11.0 / 2 == pytest.approx(3.7625)
     # 穴の縁から基板の縁まで 1.0（foundry.pcb の下限。外へ寄せられるのはここまで）・頭 φ4.0 は基板の縁の内側
     edge = S.SCREW_FROM_EDGE - S.PCB_INSET_X
     assert edge - S.SCREW_HOLE_D / 2 == pytest.approx(1.0) and edge - S.SCREW_HEAD_D / 2 >= 0.1 - 1e-9

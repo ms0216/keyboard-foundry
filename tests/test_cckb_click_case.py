@@ -225,8 +225,8 @@ def test_every_perimeter_screw_has_plastic_all_around_its_pilot_hole(halves):
     bad = screw_wall_problems(halves)
     assert bad == [], bad
     assert screw_wall_problems(halves, ring=1.3, step=90)       # 検査器が生きている: 1.3 の肉は無い（内側は 0.8）
-    assert len(LAY.wall_screws()) == 22
-    # 下穴の径は 22 本とも φ1.6（予備の 2 本も）: 穴の縁のすぐ内は空・すぐ外は肉（外面の向きへ）
+    assert len(LAY.wall_screws()) == 21
+    # 下穴の径は 21 本とも φ1.6（予備の 1 本も）: 穴の縁のすぐ内は空・すぐ外は肉（外面の向きへ）
     assert LAY.pilot()[0] == 1.6
     f = LAY.frame
     for ref, (x, y), _ in LAY.wall_screws():

@@ -887,6 +887,7 @@ def without_gnd_vias(d):
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--search":
     d = json.loads((OUT / "copper.json").read_text())
     sc = leg_scan(base_maps(without_gnd_vias(d)))
+    # 手前 56.0 は検討の時点（口の前の板）の位置。本番は spec.KIT_PORTS（2026-11-19 から真ん中 x 0・kits-study §8.2）
     ports = {e: pick(sc[e], {"左": 9.0, "右": 9.0, "手前": 56.0}[e]) for e in PORTS_USE}
     found = search_orders(d, ports, n=int(sys.argv[2]) if len(sys.argv) > 2 else 140)
     (OUT / "search.json").write_text(json.dumps(found, ensure_ascii=False))

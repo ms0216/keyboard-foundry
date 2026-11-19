@@ -397,7 +397,7 @@ def test_no_copper_where_the_antenna_the_xiao_pads_the_screw_heads_and_the_cell_
     names = {z["name"] for z in facts["zones"] if z["rule"]}
     assert names == {"ANTENNA_KEEPOUT", "XIAO_UNDERSIDE", "EDGE_KEEPOUT", "SCREW_HEAD_KEEPOUT", "CELL_KEEPOUT", "SW_BODY_KEEPOUT", "FANOUT_NO_FILL", "ESD_NO_FILL",
                      "XIAO_BACK_NO_FILL", "ANT_FRONT_NO_FILL", "IC_BAND", "TP_VIA_KEEPOUT"}
-    assert sum(1 for z in facts["zones"] if z["name"] == "SCREW_HEAD_KEEPOUT") == 32          # 外周 20 ＋ 中 8 ＋ 予備 2 ＋ 蓋 2
+    assert sum(1 for z in facts["zones"] if z["name"] == "SCREW_HEAD_KEEPOUT") == 31          # 外周 20 ＋ 中 8 ＋ 予備 1 ＋ 蓋 2
     assert sum(1 for z in facts["zones"] if z["name"] == "SW_BODY_KEEPOUT") == 84
 
 
@@ -1147,9 +1147,10 @@ def test_no_via_sits_on_the_test_pad(facts):
 
 
 def test_the_spare_screw_holes_are_in_the_board(facts):
-    """E 重要 3: 手前の継ぎ目の両側の予備の穴（非めっき φ2.2）。裏の頭の下に銅が無いことは keepout_problems が全部の穴で見る。"""
+    """E 重要 3: 手前の継ぎ目の右の予備の穴（非めっき φ2.2。左は手前の口が来るので外周のねじを口の脇 −11.2625 へ寄せた）。
+    裏の頭の下に銅が無いことは keepout_problems が全部の穴で見る。"""
     spare = [(ref, c) for ref, c, kind in LAY.screws() if kind == "spare"]
-    assert len(spare) == 2
+    assert len(spare) == 1
     for ref, c in spare:
         hole = [p for p in facts["pads"] if p["ref"] == ref]
         assert len(hole) == 1 and hole[0]["npth"] and hole[0]["drill"] == S.SCREW_HOLE_D and hole[0]["pos"] == pytest.approx(list(c))
