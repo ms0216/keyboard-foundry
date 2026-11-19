@@ -166,8 +166,11 @@ class Layout:
         return [rect(*p) for p in self.all_posts()]
 
     def col_via(self, k):
-        """列を裏へ落とすビア（キーの中心から）。右に空きランドのあるキーは、真ん中のランドの上。"""
+        """列を裏へ落とすビア（キーの中心から）。右に空きランドのあるキーは、真ん中のランドの上。
+        spec.COL_VIA_RIGHT_SIDE のキーは、右の空きランドの奥右のランドの上（真ん中の下を通る裏の線をよける）。"""
         dx, dy = self.s.COL_VIA if self.side_offset(k) is None else self.s.COL_VIA_WIDE
+        if k.i in self.s.COL_VIA_RIGHT_SIDE:
+            dx += self.side_offset(k)
         return (round(k.x + dx, 6), round(k.y + dy, 6))
 
     def fanout_band(self):

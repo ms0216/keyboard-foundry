@@ -1,16 +1,16 @@
 /*
  * cckb-click。一体型・62 キー・5 行 × 15 列（行列は cckb_click-transform.dtsi・生成物）。
- * **回路は CCKB と同じ**（projects/cckb-click/click_circuit.py・tests が CCKB の回路と突き合わせる）なので、
- * この overlay は config/boards/shields/cckb/cckb.overlay と同じ中身（違うのは名前と transform のファイル名と、
- * 末尾の「cckb-click だけ」の節 = SPI の MISO のプルダウン。tests/test_cckb_click_board.py が 2 つを比べる）。
+ * 電池は CCKB と同じ。**行と SPI のピン・595 の数珠つなぎの順は CCKB と違う**（2026-11-19・XIAO Plus と拡張キット。ピンは基板の上の
+ * 行き先の向きで選んだ: projects/cckb-click/docs/kits-study.md §8.1・click_circuit.XIAO_PINS）。tests/test_cckb_click_board.py が、
+ * 違うのはそこだけかを CCKB と比べ、ピンが基板の網と同じかを見る。
  *
- * ピン（XIAO nRF52840・D0..D10）:
+ * ピン（XIAO nRF52840 Plus。xiao_ble//zmk の &xiao_d は D0..D10 だけなので、増えたピンは &gpio で書く）:
  *   D0        電池電圧（ADC は D0..D5 だけ）
- *   D2..D6    行 0..4（MCU 直結の入力。割り込みで起きられる）
- *   D7        595 の CS（ラッチ）
- *   D8 / D10  SPI SCK / MOSI（xiao_spi）。D9 は board の pinctrl が MISO に確保（基板では空き → 末尾でプルダウン）
- *   D1        予備
- * 列 15 本は 74LVC595 ×2 の数珠つなぎ（&shifter 0..14。15 は空き）。
+ *   行 0..4   D1 = P0.03・D12 = P0.19・D2 = P0.28・D17 = P1.03・D19 = P1.07（MCU 直結の入力。割り込みで起きられる）
+ *   D18       595 の CS（ラッチ）= P1.05
+ *   D9 / D8   SPI SCK / MOSI = P1.14 / P1.13（末尾の pinctrl）。MISO は基板で空きの D10 = P1.15 に置いてプルダウン
+ *   D13・D3・D4・D5・D6・D11  拡張キット（INT 右・RESET・SDA・SCL・INT 手前・INT 左。ファームはキットの段で書く）
+ * 列 15 本は 74LVC595 ×2 の数珠つなぎ MOSI → U2 → U1（&shifter 0..6 = U2 = 列 8..14・&shifter 8..15 = U1 = 列 0..7。7 は空き）。
  */
 
 #include "cckb_click-transform.dtsi"
@@ -26,21 +26,21 @@
 		wakeup-source;
 		diode-direction = "col2row";
 		row-gpios
-			= <&xiao_d 2 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
-			, <&xiao_d 3 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
-			, <&xiao_d 4 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
-			, <&xiao_d 5 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
-			, <&xiao_d 6 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
+			= <&xiao_d 1 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
+			, <&gpio0 19 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>     /* D12 */
+			, <&xiao_d 2 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
+			, <&gpio1 3 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>      /* D17 */
+			, <&gpio1 7 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>      /* D19 */
 			;
 		col-gpios
-			= <&shifter 0 GPIO_ACTIVE_HIGH>, <&shifter 1 GPIO_ACTIVE_HIGH>
-			, <&shifter 2 GPIO_ACTIVE_HIGH>, <&shifter 3 GPIO_ACTIVE_HIGH>
-			, <&shifter 4 GPIO_ACTIVE_HIGH>, <&shifter 5 GPIO_ACTIVE_HIGH>
-			, <&shifter 6 GPIO_ACTIVE_HIGH>, <&shifter 7 GPIO_ACTIVE_HIGH>
-			, <&shifter 8 GPIO_ACTIVE_HIGH>, <&shifter 9 GPIO_ACTIVE_HIGH>
+			= <&shifter 8 GPIO_ACTIVE_HIGH>, <&shifter 9 GPIO_ACTIVE_HIGH>
 			, <&shifter 10 GPIO_ACTIVE_HIGH>, <&shifter 11 GPIO_ACTIVE_HIGH>
 			, <&shifter 12 GPIO_ACTIVE_HIGH>, <&shifter 13 GPIO_ACTIVE_HIGH>
-			, <&shifter 14 GPIO_ACTIVE_HIGH>
+			, <&shifter 14 GPIO_ACTIVE_HIGH>, <&shifter 15 GPIO_ACTIVE_HIGH>
+			, <&shifter 0 GPIO_ACTIVE_HIGH>, <&shifter 1 GPIO_ACTIVE_HIGH>
+			, <&shifter 2 GPIO_ACTIVE_HIGH>, <&shifter 3 GPIO_ACTIVE_HIGH>
+			, <&shifter 4 GPIO_ACTIVE_HIGH>, <&shifter 5 GPIO_ACTIVE_HIGH>
+			, <&shifter 6 GPIO_ACTIVE_HIGH>
 			;
 	};
 
@@ -65,7 +65,7 @@
 
 &xiao_spi {
 	status = "okay";
-	cs-gpios = <&xiao_d 7 GPIO_ACTIVE_LOW>;
+	cs-gpios = <&gpio1 5 GPIO_ACTIVE_LOW>;     /* D18 */
 
 	shifter: 595@0 {
 		compatible = "zmk,gpio-595";
@@ -83,12 +83,11 @@
 };
 
 /*
- * 行 2・3（D4・D5 = P0.04・P0.05）は、XIAO のボード定義で**有効なまま**の i2c1（xiao_i2c）のピンと同じ
+ * D4・D5（P0.04・P0.05。拡張キットの SDA・SCL）は、XIAO のボード定義で**有効なまま**の i2c1（xiao_i2c）のピンと同じ
  * （zmkfirmware/zephyr v4.1.0+zmk-fixes の boards/seeed/xiao_ble: xiao_ble_common.dtsi の &i2c1 status "okay"・
  * xiao_ble-pinctrl.dtsi の i2c1_default / i2c1_sleep が SDA P0.04・SCL P0.05）。ZMK の xiao_ble//zmk は
- * xiao_serial（D6・D7）だけを切っている。I2C を使わないので切る——眠るときに i2c1 の sleep の pinctrl が
- * 行のピンに当たると、行のキーで起きられなくなりうる（2026-09-26 の監査 A 軽微 1）。
- * foundry/check_zmk_config.py が「D4・D5 を使うなら xiao_i2c を切っている」を見る。D6（行 4）・D7（CS）は
+ * xiao_serial（D6・D7）だけを切っている。キットのファームを書くまで I2C は使わないので切る（キットの段で、キットの I2C として
+ * 開け直す）。foundry/check_zmk_config.py が「D4・D5 を使うなら xiao_i2c を切っている」を見る。D6（手前の INT）・D7（空き）は
  * xiao_serial のピンで、ZMK のボードの dts が切っていることを写し（foundry/upstream/xiao_ble_zmk.dts）で見る。
  */
 &xiao_i2c {
@@ -97,32 +96,32 @@
 
 /* ---- cckb-click だけ（ここから下は cckb.overlay に無い）---- */
 /*
- * SPI の MISO（D9 = P1.14）は、この基板では**どこにも繋がっていない**（595 は書くだけ）。ボードの pinctrl
- * （zmkfirmware/zephyr v4.1.0+zmk-fixes の xiao_ble-pinctrl.dtsi の spi2_default / spi2_sleep。写しは
- * foundry/upstream/xiao_ble-pinctrl.dtsi）は MISO を入力に確保するだけで、プルを付けない → 浮いた入力になる
- * （入力のバッファが中間の電位で電流を食いうる。1 回目の監査 A 軽微 1）。MISO だけ別の組に分けてプルダウンを付ける。
- * ピンは写しと同じ 3 本（tests/test_cckb_click_board.py が突き合わせる）。**実機でスリープ電流を測って確かめる**
+ * SPI のピン（2026-11-19 にボードの定義から変えた）: SCK = D9 = P1.14・MOSI = D8 = P1.13（それぞれ真上が U2 の 11 番・14 番。
+ * ボードの定義は SCK = D8・MISO = D9・MOSI = D10）。MISO は 595 が書くだけなので使わない。ボードの pinctrl
+ * （zmkfirmware/zephyr v4.1.0+zmk-fixes の xiao_ble-pinctrl.dtsi。写しは foundry/upstream/xiao_ble-pinctrl.dtsi）は
+ * MISO を入力に確保するだけでプルを付けない → 浮いた入力になる（1 回目の監査 A 軽微 1）→ 基板で空きの D10 = P1.15 に置き、
+ * 別の組でプルダウンを付ける（tests/test_cckb_click_board.py が、基板の網と突き合わせる）。**実機でスリープ電流を測って確かめる**
  * （projects/cckb-click/docs/open-gaps.md P17）。
  */
 &spi2_default {
 	group1 {
-		psels = <NRF_PSEL(SPIM_SCK, 1, 13)>,
-			<NRF_PSEL(SPIM_MOSI, 1, 15)>;
+		psels = <NRF_PSEL(SPIM_SCK, 1, 14)>,
+			<NRF_PSEL(SPIM_MOSI, 1, 13)>;
 	};
 	group2 {
-		psels = <NRF_PSEL(SPIM_MISO, 1, 14)>;
+		psels = <NRF_PSEL(SPIM_MISO, 1, 15)>;
 		bias-pull-down;
 	};
 };
 
 &spi2_sleep {
 	group1 {
-		psels = <NRF_PSEL(SPIM_SCK, 1, 13)>,
-			<NRF_PSEL(SPIM_MOSI, 1, 15)>;
+		psels = <NRF_PSEL(SPIM_SCK, 1, 14)>,
+			<NRF_PSEL(SPIM_MOSI, 1, 13)>;
 		low-power-enable;
 	};
 	group2 {
-		psels = <NRF_PSEL(SPIM_MISO, 1, 14)>;
+		psels = <NRF_PSEL(SPIM_MISO, 1, 15)>;
 		low-power-enable;
 		bias-pull-down;
 	};

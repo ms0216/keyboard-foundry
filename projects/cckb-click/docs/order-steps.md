@@ -68,7 +68,7 @@
 ## §2 発注ファイルを出す
 
     tools/kb cckb-click pcb                                              # 未配線の板
-    "$KICAD_PYTHON" projects/cckb-click/tools/route_click.py             # 配線（SPI・電源の枝は、監査した板の線 pcb/freerouted.json を置き直す。Freerouting は回さない）
+    "$KICAD_PYTHON" projects/cckb-click/tools/route_click.py             # 配線（全部の網を決まった形で引く: click_routes.plan。自動配線は使わない）
     tools/kb cckb-click fab-fields                                       # LCSC の番号を板に焼く
     tools/kb cckb-click drc                                              # 違反 0・未配線 0・警告 0
     REQUIRE_KICAD=1 .venv/bin/pytest tests/test_cckb_click_board.py -q   # 板の検査（発注道具の出力まで）

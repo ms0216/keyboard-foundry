@@ -1,10 +1,25 @@
 {
   "board": "cckb-click_main.kicad_pcb",
-  "fingerprint": "d59edc96517a6db30d4bffb692930424cd95e574bf4e1f5ebe49ea72fbf01bd0",
-  "violations": 0,
+  "fingerprint": "2cb1ecf4aefeb9d06fd08d4f4a29734bcad36f6321e58355c0450e4d876536cc",
+  "violations": 2,
   "unconnected": 0,
   "warnings": 0,
   "warning_kinds": {},
-  "violation_kinds": [],
-  "details": []
+  "violation_kinds": [
+    "courtyards_overlap"
+  ],
+  "details": [
+    "Courtyards overlap",
+    "Courtyards overlap"
+  ],
+  "detail_items": [
+    [
+      "フットプリント SWB42",
+      "フットプリント J_R"
+    ],
+    [
+      "フットプリント J_L",
+      "フットプリント SWA30"
+    ]
+  ]
 }

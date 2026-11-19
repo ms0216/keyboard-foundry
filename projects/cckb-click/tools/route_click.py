@@ -2,29 +2,26 @@
 
     tools/kb cckb-click pcb                                          # 未配線の板（置く・ネットを張る）
     "$KICAD_PYTHON" projects/cckb-click/tools/route_click.py         # ここ。配線 → ベタ → GND ビア
-    "$KICAD_PYTHON" projects/cckb-click/tools/route_click.py --freeroute   # SPI・電源の枝を Freerouting で引き直す（形が変わる → 監査し直す）
     .venv/bin/python3 -m foundry.drc projects/cckb-click/pcb/cckb-click_main.kicad_pcb
 
 順序（docs/knowledge/pcb.md。CCKB の projects/cckb/tools/route_pcb.py と同じ）:
-  1. 行列を決まった形で引く（click_routes.plan。板の上のパッドから）
-  2. GND の SMD パッドに同じ層のスタブ → ビア（ベタが偶然被っている接続に頼らない）
-  3. 残り（SPI・595 どうし・電源の枝）は、**監査した板で Freerouting 2.3.0 が引いた形を置き直す**（pcb/freerouted.json）。
-     Freerouting は同じ入力でも引くたびに形が変わるので、板のほかの所を直すたびに監査した配線が変わらないようにした（2026-10-04）。
-     `--freeroute` を付けると Freerouting で引き直して freerouted.json を書き直す（行列は網ごと外して線を障害物として渡す）
-  4. SES の取り込みは既存の配線を作り直す → 行列と GND のスタブが残っているかを数えて確かめる。ルール領域の層も戻す
-  5. 両面の GND ベタ → リング（アンテナの禁止域の縁）→ フェンス → 格子 → 離島 → 塗り直し
-  6. 保存と記録（route.json）
+  1. **全部の網を決まった形で引く**（click_routes.plan: 行列・電源・XIAO と 595 の角〔corner_run〕・拡張キット〔kit_run〕。板の上のパッドから）。
+     2026-11-19 から自動配線（Freerouting・升目の道探し）を使わない（前は SPI・電源の枝を Freerouting で引いた形を置き直していた。
+     角で斜めの線とビアが絡んでいた: docs/kits-study.md §8.1）
+  2. GND の SMD パッドに同じ層のスタブ → ビア（ベタが偶然被っている接続に頼らない。決まった線でもう繋いだパッドは除く）
+  3. 両面の GND ベタ → リング（アンテナの禁止域の縁）→ フェンス → 格子 → 離島 → 塗り直し
+  4. 保存と記録（route.json）
 
 **ベタ・ビア・置けるかの判定は CCKB の道具をそのまま使う**（監査を 4 回通した物。projects/cckb/tools/route_pcb.py を読み込む。
-CCKB の側は変えない）。ここが持つのは、この機種の網の名前と、DSN の絞り方だけ。
+CCKB の側は変えない）。
 """
 
 import hashlib
+import math
 import importlib.util
 import json
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -52,19 +49,12 @@ board_geometry = sys.modules["board_geometry"]                      # rp が読�
 
 import click_layout                                     # noqa: E402
 import click_routes                                     # noqa: E402
-from foundry import boardhash, paths                    # noqa: E402
+from foundry import boardhash                           # noqa: E402
 from foundry.pcb import sync_project_rules              # noqa: E402
-from foundry.pcb_rules import TRACK_W, VIA_D, VIA_DRILL  # noqa: E402
 from foundry.project import load                        # noqa: E402
 
 SRC = PROJ / "pcb" / "unrouted" / "cckb-click_main.kicad_pcb"
 OUT = PROJ / "pcb" / "cckb-click_main.kicad_pcb"
-PREWIRED = re.compile(r"GND|SW\d+_D|ROW\d+|COL\d+|VBAT_SENSE|VBAT_IN")   # 自分で引き切った網（DSN から外す。線は protect）
-FIXED = re.compile(r"(?!)")                             # 最後の 1 本だけ Freerouting に繋がせる網（いまは無い）
-# Freerouting の「最適化」の段を回さない。行列の 628 本を障害物（protect）として渡すと、最適化の 1 回が 17 分かかり、
-# 点数も配線も変わらなかった（2026-10-03 実測: 配線は 17 秒で未配線 0・最適化 2 回で 34 分）。配線の良し悪しは KiCad の DRC と検査が見る
-OPTIMIZER_OFF = "--router.optimizer.enabled=false"
-DRIVERS = ("U_MCU", "U1", "U2")
 MM = pcbnew.FromMM
 
 
@@ -73,269 +63,130 @@ def _extra():
     return sys.modules.get("click_pcb_extra") or _load("click_pcb_extra", PROJ / "pcb_extra.py")
 
 
-def rule_layers():
-    return _extra().RULE_LAYERS
+# 拡張キットの細かいピンの部品（GND のファンアウトを細いスタブで探す）
+KIT_REF = re.compile(r"U_TCA|U_ESD_[LFR]|C_TCA|C_INT_[LFR]|J_[LFR]")
+KIT_STUB_W = 0.2          # ピンの間隔 0.5（USON-10）・0.65（TSSOP-16）の GND のピンから出す細いスタブ（CCKB の道具は 0.3 固定で出られない）
 
 
-def matrix_ends(board):
-    """行列の網ごとに、Freerouting に繋がせる 2 つのピン {網: (駆動側の参照名の集合, 相手のピン名)}。
-    相手は、駆動側のパッドにいちばん近い行列の部品（列 = スイッチ・行 = ダイオード）の、その網の最初のパッド
-    （同じ番号のパッドが 2 つある足跡は、DSN では 2 つ目が「番号@1」になる。1 つ目を使う）。"""
-    pads = {}
-    for fp in board.GetFootprints():
-        seen = set()
-        for p in fp.Pads():
-            n = p.GetNetname()
-            if FIXED.fullmatch(n or "") and (n, p.GetNumber()) not in seen:
-                seen.add((n, p.GetNumber()))
-                pads.setdefault(n, []).append((fp.GetReference(), p))
-    out = {}
-    for n, ps in pads.items():
-        drv = [(r, p) for r, p in ps if r in DRIVERS]
-        mx = [(r, p) for r, p in ps if re.fullmatch(r"SW\d+", r)]
-        if len(drv) != 1 or not mx:
-            raise SystemExit(f"{n}: 駆動側 {len(drv)} / 行列 {len(mx)}")
-        q = drv[0][1].GetPosition()
-        r, p = min(mx, key=lambda rp_: (rp_[1].GetPosition().x - q.x) ** 2 + (rp_[1].GetPosition().y - q.y) ** 2)
-        out[n] = ({drv[0][0]}, f"{r}-{p.GetNumber()}")
-    return out
-
-
-def edit_dsn(dsn, ends, margin_um, power=None):
-    t = dsn.read_text()
-    # (a) 引き切った網（GND・SW*_D）を丸ごと外し、線は障害物（protect）にする
-    names = sorted({n for n in re.findall(r"\(net ([^\s()]+)", t) if PREWIRED.fullmatch(n)})
-    for n in names:
-        e = re.escape(n)
-        t = re.sub(rf"\s*\(plane {e} \(polygon [\s\S]*?\)\)", "", t)
-        t = re.sub(rf"\s*\(net {e}\s*\n\s*\(pins [^)]*\)\s*\n\s*\)", "", t)
-        t = re.sub(rf"(\(class \S+ [^)]*?)\b{e}\b", r"\1", t)
-        t = re.sub(rf"\(net {e}\)\s*\(type route\)", "(type protect)", t)
-    left = [n for n in re.findall(r"\(net ([^\s()]+)", t) if n in names]
-    if left:
-        raise SystemExit(f"DSN から外しきれない網: {sorted(set(left))}")
-    # (b) 行列の網: ピンを 2 つ（駆動側・最寄りの行列のパッド）に絞り、線は protect
-    n_pins = {}
-
-    def narrow(m):
-        net, pins = m.group(1), m.group(2).split()
-        drv, anchor = ends[net]
-        keep = [p for p in pins if p.rsplit("-", 1)[0] in drv] + [anchor]
-        if anchor not in pins or len(keep) < 2:
-            raise SystemExit(f"{net}: DSN のピン {pins[:6]}… に {anchor} / 駆動側 {drv} が無い")
-        n_pins[net] = len(keep)
-        return f"(net {net}\n      (pins {' '.join(keep)})"
-    t = re.sub(r"\(net (COL\d+)\s*\n\s*\(pins ([^)]*)\)", narrow, t)
-    if set(n_pins) != set(ends):
-        raise SystemExit(f"DSN で絞れなかった行列の網: {set(ends) - set(n_pins)}")
-    n_fix = [0]
-
-    def protect(m):
-        n_fix[0] += 1
-        return "(type protect)"
-    t = re.sub(r"\(net COL\d+\)\s*\(type route\)", protect, t)
-    # (b1) 電源の決まった線の網: 決まった線でもう繋いだピン（to の端・C_BAT のランド）を外し、線は protect
-    #      （残りのピンを Freerouting が frm の端へ繋ぐ。外さないと、線の途中に付く C_BAT を「未配線 1」と数えて止まらなかった）
-    n_pw = {}
-    for net, drops in (power or {}).items():
-        def narrow_power(m, drops=drops):
-            pins = m.group(2).split()
-            if set(drops) - set(pins):
-                raise SystemExit(f"{m.group(1)}: DSN のピン {pins} に {sorted(set(drops) - set(pins))} が無い")
-            n_pw[m.group(1)] = len(pins) - len(drops)
-            return f"(net {m.group(1)}\n      (pins {' '.join(q for q in pins if q not in drops)})"
-        t = re.sub(rf"\(net ({re.escape(net)})\s*\n\s*\(pins ([^)]*)\)", narrow_power, t)
-        t = re.sub(rf"\(net {re.escape(net)}\)\s*\(type route\)", "(type protect)", t)
-    if set(n_pw) != set(power or {}):
-        raise SystemExit(f"DSN で絞れなかった電源の網: {set(power or {}) - set(n_pw)}")
-    # (b2) XIAO の D0〜D6 はパッドとパッド内ビアが同じ番号（DSN では "D2" がビア・"D2@1" がパッド）。2 つを別のピンとして
-    # 渡すと Freerouting はパッド → ビアだけ引いて止まる（CCKB 2026-09-24）。パッド（@1）を網からも部品の形からも外す
-    n_twin = [0]
-
-    def drop_twin(m):
-        pins = m.group(2).split()
-        keep = [p for p in pins if not (p.startswith("U_MCU-") and p.endswith("@1") and p[:-2] in pins)]
-        n_twin[0] += len(pins) - len(keep)
-        return f"(net {m.group(1)}\n      (pins {' '.join(keep)})"
-    t = re.sub(r"\(net (\S+)\s*\n\s*\(pins ([^)]*)\)", drop_twin, t)
-    img = re.search(r"\(image XIAO_nRF52840_SMD[\s\S]*?\n    \)", t)
-    body = img.group(0)
-    twins = re.findall(r"\n\s*\(pin \S+ (D\d+)@1 [^)]*\)", body)
-    t = t.replace(body, re.sub(r"\n\s*\(pin \S+ D\d+@1 [^)]*\)", "", body))
-    if sorted(twins) != [f"D{i}" for i in range(7)]:
-        raise SystemExit(f"XIAO の image から外したパッド {twins}（D0〜D6 の 7 つのはず）")
-    # (c) クリアランスを少し増やす（KiCad の規則は変えない）
-    n = [0]
-
-    def bump(m):
-        n[0] += 1
-        return f"(clearance {int(m.group(1)) + margin_um})"
-    t = re.sub(r"\(clearance (\d+)\)(?!\s*\(type)", bump, t)
-    if not n[0]:
-        raise SystemExit("DSN にクリアランスが無い（書式が変わった？）")
-    dsn.write_text(t)
-    return dict(stripped=names, protected_wires=n_fix[0], clearances=n[0], narrowed=n_pins, twins_dropped=n_twin[0], power_narrowed=n_pw)
-
-
-def freeroute(board, work):
-    if not rp.JAR.exists():
-        raise SystemExit(f"Freerouting が無い: {rp.JAR}")
-    rev = rp.freerouting_revision(rp.JAR)
-    if rev != rp.FREEROUTING_REVISION:
-        raise SystemExit(f"Freerouting の版が違う: {rp.JAR} の Build-Revision {rev}（v2.3.0 は {rp.FREEROUTING_REVISION}）")
-    dsn, ses = work / "click.dsn", work / "click.ses"
-    ends = matrix_ends(board)
-    tried = []
-    for margin in rp.DSN_CLEARANCE_MARGINS_UM:
-        for f in (dsn, ses):
-            if f.exists():
-                f.unlink()
-        if not pcbnew.ExportSpecctraDSN(board, str(dsn)):
-            raise SystemExit("DSN の書き出しに失敗")
-        how = load(PROJ).spec.POWER_RUN
-        spec = load(PROJ).spec
-        v3 = spec.V3V3_RUN
-        info = edit_dsn(dsn, ends, margin, {how["net"]: (f"{how['to'][0]}-{how['to'][1]}", "C_BAT-1"),
-                                            v3["net"]: (f"{v3['to'][0]}-{v3['to'][1]}",)})
-        log = work / f"freerouting_{margin}.log"
-        with log.open("w") as fh:
-            r = subprocess.run([rp._java(), "-jar", str(rp.JAR), "-de", str(dsn), "-do", str(ses),
-                                "-mp", str(rp.PASSES), "--gui.enabled=false", OPTIMIZER_OFF],
-                               stdout=fh, stderr=subprocess.STDOUT, timeout=3600)
-        text = log.read_text()
-        if r.returncode != 0 or not ses.exists():
-            raise SystemExit(f"Freerouting が失敗（{r.returncode}）:\n{text[-3000:]}")
-        m = re.findall(r"\((\d+) unrouted and", text)
-        left = int(m[-1]) if m else None
-        tried.append((margin, left))
-        print(f"   Freerouting 余裕 {margin}µm: ログの未配線 {left}", flush=True)
-        if left == 0:
-            break
-    else:
-        raise SystemExit(f"Freerouting がどの余裕でも引ききれない: {tried}")
-    before = {f.GetReference(): (f.GetPosition(), f.GetOrientationDegrees()) for f in board.GetFootprints()}
-    if not pcbnew.ImportSpecctraSES(board, str(ses)):
-        raise SystemExit("SES の取り込みに失敗")
-    moved = 0
-    for f in board.GetFootprints():               # SES の取り込みで部品が丸めの分動く。配線器に部品を動かさせない
-        pos, deg = before[f.GetReference()]
-        if f.GetPosition() != pos or f.GetOrientationDegrees() != deg:
-            f.SetOrientationDegrees(deg)
-            f.SetPosition(pos)
-            moved += 1
-    info.update(footprints_restored=moved, tried=tried, margin_um=margin)
-    return info
-
-
-FROZEN = PROJ / "pcb" / "freerouted.json"
-
-
-def _key(net, layer, a, b):
-    a, b = (round(a[0], 3), round(a[1], 3)), (round(b[0], 3), round(b[1], 3))
-    return (net, layer, min(a, b), max(a, b))
-
-
-def lay_frozen(board):
-    """監査した板で Freerouting が引いた線とビア（pcb/freerouted.json）を置く。(線の数, ビアの数, 記録)。"""
-    rec = json.loads(FROZEN.read_text())
-    for t in rec["tracks"]:
-        if PREWIRED.fullmatch(t["net"]) or board.FindNet(t["net"]) is None:
-            raise SystemExit(f"freerouted.json の網 {t['net']} は置けない（自分で引く網か、板に無い）")
-        rp.lay_segments(board, [(t["net"], t["layer"], tuple(t["a"]), tuple(t["b"]))], width=t["w"])
-    rp.lay_vias(board, [(v["net"], tuple(v["at"])) for v in rec["vias"]])
-    return len(rec["tracks"]), len(rec["vias"]), rec
-
-
-def write_frozen(board, planned, planned_vias):
-    """Freerouting が引いた線とビア（自分で引いた網・決まった線を除く）を pcb/freerouted.json に書く。"""
-    plan = {_key(n, l, a, b) for n, l, a, b in planned}
-    pv = {(n, (round(p[0], 3), round(p[1], 3))) for n, p in planned_vias}
-    tracks, vias = [], []
-    for t in board.GetTracks():
-        n = t.GetNetname()
-        if PREWIRED.fullmatch(n or ""):
+def _stub_clear(space, a, b, layer, w=KIT_STUB_W, clear=0.2):
+    """a → b のスタブ（幅 w・layer）が、ほかの網の物から clear 以上離れているか。"""
+    t = pcbnew.PCB_TRACK(space.board)
+    t.SetStart(a)
+    t.SetEnd(b)
+    t.SetWidth(MM(w))
+    t.SetLayer(layer)
+    sh = t.GetEffectiveShape(layer)
+    bb = t.GetBoundingBox()
+    for ibb, it in space.items:
+        if ibb.GetLeft() > bb.GetRight() + MM(1) or ibb.GetRight() < bb.GetLeft() - MM(1) or \
+                ibb.GetTop() > bb.GetBottom() + MM(1) or ibb.GetBottom() < bb.GetTop() - MM(1):
             continue
-        if t.GetClass() == "PCB_VIA":
-            p = rp.cad(t.GetPosition())
-            if (n, (round(p[0], 3), round(p[1], 3))) not in pv:
-                vias.append(dict(net=n, at=[round(p[0], 6), round(p[1], 6)]))
+        if it.GetNetname() == "GND" or not it.IsOnLayer(layer):
+            continue
+        if it.GetEffectiveShape(layer).Collide(sh, MM(clear)):
+            return False
+    return True
+
+
+def gnd_fanout_click(board, space):
+    """GND の SMD パッドから同じ層のスタブ → ビア（CCKB の rp.gnd_fanout）。拡張キットの細かいピンの部品（KIT_REF）だけは、
+    幅 0.2 のスタブで、どの向き・5 mm まで探す。置いた物の名前の一覧を返す。"""
+    kit = [(fp, p) for fp in board.GetFootprints() if KIT_REF.fullmatch(fp.GetReference())
+           for p in fp.Pads() if p.GetNetname() == "GND" and p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD]
+    gnd = board.FindNet("GND")
+    # 決まった線（click_routes.corner_run・kit_run）がもう GND のビアへ繋いだパッド（595 の 13 番・TCA の GND）は、ファンアウトに見せない
+    ends = {(e.x, e.y) for t in board.GetTracks() if t.GetClass() == "PCB_TRACK" and t.GetNetname() == "GND" for e in (t.GetStart(), t.GetEnd())}
+    done_pads = [p for fp in board.GetFootprints() for p in fp.Pads()
+                 if p.GetNetname() == "GND" and p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD
+                 and any(abs(x - p.GetPosition().x) <= p.GetBoundingBox().GetWidth() / 2 and
+                         abs(y - p.GetPosition().y) <= p.GetBoundingBox().GetHeight() / 2 for x, y in ends)]
+    kit = [(fp, p) for fp, p in kit if p not in done_pads]
+    hidden = [p for _, p in kit] + done_pads
+    for p in hidden:                              # CCKB の道具に見せない（太いスタブで探して落ちる）
+        p.SetNetCode(0)
+    try:
+        placed = rp.gnd_fanout(board, space)
+    finally:
+        for p in hidden:
+            p.SetNet(gnd)
+    space.refresh()
+    failed = []
+    for fp, p in kit:
+        q, c = p.GetPosition(), fp.GetPosition()
+        layer = pcbnew.F_Cu
+        out = math.atan2(q.y - c.y, q.x - c.x) if (q.x, q.y) != (c.x, c.y) else 0.0
+        dirs = sorted((math.radians(a) for a in range(0, 360, 10)), key=lambda a: abs(math.remainder(a - out, 2 * math.pi)))
+        done = False
+        for dist in (0.7, 0.9, 1.2, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0):
+            for ang in dirs:
+                pos = pcbnew.VECTOR2I(int(q.x + math.cos(ang) * MM(dist)), int(q.y + math.sin(ang) * MM(dist)))
+                if space.free(pos, "GND") and _stub_clear(space, q, pos, layer):
+                    space.add_via(pos, "GND")
+                    t = pcbnew.PCB_TRACK(board)
+                    t.SetStart(q)
+                    t.SetEnd(pos)
+                    t.SetWidth(MM(KIT_STUB_W))
+                    t.SetLayer(layer)
+                    t.SetNet(gnd)
+                    board.Add(t)
+                    space.items.append((t.GetBoundingBox(), t))
+                    placed.append(f"{fp.GetReference()}.{p.GetNumber()}")
+                    done = True
+                    break
+            if done:
+                break
+        if not done:
+            failed.append((fp, p))
+    # 出口の無いパッド: 同じ部品の、もうビアを持つ GND のパッドへ真っ直ぐ結ぶ（USON-10 の 3 番と 8 番は本体の下で向かい合う 0.77 間隔）
+    left = []
+    for fp, p in failed:
+        sib = [o for o in fp.Pads() if o.GetNetname() == "GND" and o.GetNumber() != p.GetNumber()
+               and f"{fp.GetReference()}.{o.GetNumber()}" in placed]
+        q = p.GetPosition()
+        sib.sort(key=lambda o: math.hypot(o.GetPosition().x - q.x, o.GetPosition().y - q.y))
+        if sib and math.hypot(sib[0].GetPosition().x - q.x, sib[0].GetPosition().y - q.y) < MM(1.0) \
+                and _stub_clear(space, q, sib[0].GetPosition(), pcbnew.F_Cu):
+            t = pcbnew.PCB_TRACK(board)
+            t.SetStart(q)
+            t.SetEnd(sib[0].GetPosition())
+            t.SetWidth(MM(KIT_STUB_W))
+            t.SetLayer(pcbnew.F_Cu)
+            t.SetNet(gnd)
+            board.Add(t)
+            space.items.append((t.GetBoundingBox(), t))
+            placed.append(f"{fp.GetReference()}.{p.GetNumber()}→{sib[0].GetNumber()}")
         else:
-            a, b = rp.cad(t.GetStart()), rp.cad(t.GetEnd())
-            if _key(n, t.GetLayerName(), a, b) not in plan:
-                tracks.append(dict(net=n, layer=t.GetLayerName(), a=[round(a[0], 6), round(a[1], 6)], b=[round(b[0], 6), round(b[1], 6)],
-                                   w=round(pcbnew.ToMM(t.GetWidth()), 4)))
-    tracks.sort(key=lambda t: (t["net"], t["layer"], t["a"], t["b"]))
-    vias.sort(key=lambda v: (v["net"], v["at"]))
-    FROZEN.write_text(json.dumps(dict(note="route_click.py --freeroute が書いた。**形が変わったので監査し直す**", source_sha256=None,
-                                      freerouting=rp.JAR.name, tracks=tracks, vias=vias), ensure_ascii=False, indent=1) + "\n")
-    return len(tracks), len(vias)
+            left.append(f"{fp.GetReference()}.{p.GetNumber()}")
+    if left:
+        raise SystemExit(f"拡張キットの GND のファンアウトが置けないパッド: {left}")
+    return placed
 
 
-def drop_one_layer_vias(board):
-    """Freerouting が引いた網のビアのうち、片方の層にしか線・パッドが付いていない物を消す（消した数）。
-    Freerouting は先にピンの脇へビアを打ち（Fanout）、使わなかったビアを表の線の途中に残す（KiCad の via_dangling）。
-    線は同じ点で繋がったままなので、ビアだけ消す。自分で引いた網（PREWIRED）は触らない。"""
-    gone = []
-    tracks = [t for t in board.GetTracks() if t.GetClass() == "PCB_TRACK"]
-    pads = [p for f in board.GetFootprints() for p in f.Pads()]
-    for v in [t for t in board.GetTracks() if t.GetClass() == "PCB_VIA"]:
-        net = v.GetNetname()
-        if PREWIRED.fullmatch(net or ""):
-            continue
-        q = v.GetPosition()
-        layers = {t.GetLayer() for t in tracks if t.GetNetname() == net and q in (t.GetStart(), t.GetEnd())}
-        layers |= {lay for p in pads if p.GetNetname() == net and p.HitTest(q)
-                   for lay in (pcbnew.F_Cu, pcbnew.B_Cu) if p.IsOnLayer(lay)}
-        if len(layers) < 2:
-            gone.append(v)
-    for v in gone:
-        board.Remove(v)
-    return len(gone)
-
-
-def drop_duplicate_tracks(board):
-    """同じ網・同じ層・同じ両端の線が 2 本以上あれば 1 本にする（消した数）。決まった形で引いた GND の線は、SES の取り込みの後で
-    「電源の決まった線」と「GND のスタブ」の両方として置き直されて、同じ所に 2 本重なった（2026-10-04）。"""
-    seen, gone = set(), []
+def snap_to_pad_centers(board, tol=MM(0.002)):
+    """決まった線の端のうち、同じ網のパッドの中心から tol 以内の物を中心ぴったりに合わせる（合わせた数）。
+    計画の座標は 0.1 µm に丸めてあるので、パッドの中心（nm）と食い違い、GND のつながりを端の一致で数える道具
+    （CCKB の gnd_components）が、静電気対策の GND のパッドを浮いていると見た（2026-11-19）。"""
+    centers = {}
+    for fp in board.GetFootprints():
+        for pd in fp.Pads():
+            if pd.GetNetname():
+                centers.setdefault(pd.GetNetname(), []).append(pd.GetPosition())
+    n = 0
     for t in board.GetTracks():
         if t.GetClass() != "PCB_TRACK":
             continue
-        # 1 µm に丸めて比べる（SES の往復で端が 0.1 µm 単位でずれる）
-        a, b = (round(t.GetStart().x, -3), round(t.GetStart().y, -3)), (round(t.GetEnd().x, -3), round(t.GetEnd().y, -3))
-        key = (t.GetNetname(), t.GetLayer(), min(a, b), max(a, b))
-        if key in seen:
-            gone.append(t)
-        seen.add(key)
-    for t in gone:
-        board.Remove(t)
-    return len(gone)
-
-
-def restore_rule_areas(board):
-    """SES の往復でルール領域の層が消える。名前で層を戻す。知らない名前・足りない名前は落とす。"""
-    want = rule_layers()
-    seen = set()
-    for z in board.Zones():
-        if not z.GetIsRuleArea():
-            continue
-        name = z.GetZoneName()
-        if name not in want:
-            raise SystemExit(f"知らないルール領域 {name!r}")
-        ls = pcbnew.LSET()
-        for lay in want[name]:
-            ls.addLayer(rp.LAYER[lay])
-        z.SetLayerSet(ls)
-        seen.add(name)
-    if set(want) != seen:
-        raise SystemExit(f"ルール領域が足りない: {set(want) - seen}")
+        for get, put in ((t.GetStart, t.SetStart), (t.GetEnd, t.SetEnd)):
+            q = get()
+            c = next((c for c in centers.get(t.GetNetname(), ()) if c != q and abs(c.x - q.x) <= tol and abs(c.y - q.y) <= tol), None)
+            if c is not None:
+                put(c)
+                n += 1
+    return n
 
 
 def main(argv=()):
-    rerun = "--freeroute" in argv or not FROZEN.exists()
     proj = load(PROJ)
     lay = click_layout.Layout(proj)
-    work = PROJ / "pcb" / "route_work"
-    work.mkdir(exist_ok=True)
     board = pcbnew.LoadBoard(str(SRC))
     geo = board_geometry.dump_board(board)
     segs, mvias, wide = click_routes.plan(proj, geo["pads"])
@@ -343,53 +194,13 @@ def main(argv=()):
     rp.lay_vias(board, mvias)
     pw_w = proj.spec.POWER_TRACK_W
     n_pw = rp.lay_segments(board, wide, width=pw_w)
+    n_snap = snap_to_pad_centers(board)
     space = rp.Space(board)
-    fan = rp.gnd_fanout(board, space)
-    fan_tracks = [(t.GetNetname(), t.GetLayerName(), rp.cad(t.GetStart()), rp.cad(t.GetEnd()))
-                  for t in board.GetTracks() if t.GetClass() == "PCB_TRACK" and t.GetNetname() == "GND"]
+    fan = gnd_fanout_click(board, space)
     fan_vias = [rp.cad(t.GetPosition()) for t in board.GetTracks() if t.GetClass() == "PCB_VIA" and t.GetNetname() == "GND"]
     print(f"   行列 {n_mx} 区間・ビア {len(mvias)} / 電源の決まった線 {n_pw} 区間 / GND ファンアウト {len(fan)} 個", flush=True)
-    if rerun:
-        info = freeroute(board, work)
-        print(f"   Freerouting: 外した網 {len(info['stripped'])} 本 / protect の線 {info['protected_wires']}"
-              f" / 採った余裕 {info['margin_um']}µm（試した {info['tried']}）", flush=True)
-        frozen = None
-    else:
-        n_ft, n_fv, frozen = lay_frozen(board)
-        info = dict(margin_um=None, tried=[])
-        print(f"   監査した板の Freerouting の線を置き直した: 線 {n_ft}・ビア {n_fv}（{frozen['source_sha256'][:8]}… から）", flush=True)
-    restore_rule_areas(board)
-    miss = rp.tracks_present(board, segs)
-    if miss:
-        rp.lay_segments(board, miss)
-    n_mv = rp.lay_vias(board, mvias)
-    if rp.tracks_present(board, segs):
-        raise SystemExit(f"行列の線が置き直せない: {rp.tracks_present(board, segs)[:5]}")
-    rp.snap_rounded_twins(board, wide)
-    miss_pw = rp.tracks_present(board, wide)
-    if miss_pw:
-        rp.lay_segments(board, miss_pw, width=pw_w)
-    if rp.tracks_present(board, wide):
-        raise SystemExit(f"電源の決まった線が置き直せない: {rp.tracks_present(board, wide)[:5]}")
-    have_gnd = rp.tracks_present(board, fan_tracks)
-    if have_gnd:
-        rp.lay_segments(board, have_gnd, width=0.3)
-    have_v = {rp.cad(t.GetPosition()) for t in board.GetTracks() if t.GetClass() == "PCB_VIA"}
-    for v in fan_vias:
-        if v not in have_v:
-            nv = pcbnew.PCB_VIA(board)
-            nv.SetPosition(rp.kpt(*v))
-            nv.SetWidth(MM(VIA_D))
-            nv.SetDrill(MM(VIA_DRILL))
-            nv.SetNet(board.FindNet("GND"))
-            board.Add(nv)
-    n_dup = drop_duplicate_tracks(board)
     n_thin = rp.widen_thin(board)
-    n_dangling = drop_one_layer_vias(board)
-    if rerun:
-        print("   freerouted.json を書き直した: 線 %d・ビア %d" % write_frozen(board, segs + wide, mvias), flush=True)
-    print(f"   片方の層にしか繋がっていない Freerouting のビアを消した: {n_dangling}", flush=True)
-    print(f"   SES 後に置き直した: 行列 {len(miss)} / ビア {n_mv} / GND スタブ {len(have_gnd)} / 細い線 {n_thin} / 重なった線を消した {n_dup}", flush=True)
+    print(f"   細い線を太らせた: {n_thin} / 端をパッドの中心に合わせた: {n_snap}", flush=True)
 
     from foundry.pcb import to_kicad
     _extra().no_fill_areas(board, lay, to_kicad)     # ベタだけを禁止する領域は、配線の後で足す（理由は pcb_extra.NO_FILL_LAYERS）
@@ -440,17 +251,14 @@ def main(argv=()):
              for lay_ in (pcbnew.F_Cu, pcbnew.B_Cu)}
     rec = dict(board=OUT.name, unrouted=SRC.name, unrouted_fingerprint=boardhash.fingerprint(SRC),
                unrouted_sha256=hashlib.sha256(SRC.read_bytes()).hexdigest(),
-               freerouting=rp.JAR.name, passes=rp.PASSES, freerouting_options=[OPTIMIZER_OFF], margin_um=info["margin_um"], margins_tried=info["tried"],
-               freerouted="rerun" if rerun else "replayed", freerouted_from=None if rerun else frozen["source_sha256"],
-               freerouted_tracks=None if rerun else len(frozen["tracks"]), freerouted_vias=None if rerun else len(frozen["vias"]),
+               routing="planned",
                matrix_segments=n_mx, matrix_vias=len(mvias), power_segments=n_pw, gnd_fanout=len(fan), ring=n_ring, fence=n_fence, grid=n_grid,
-               one_layer_vias_removed=n_dangling, duplicate_tracks_removed=n_dup, band_vias_removed=len(in_band), island_vias=n_is, second_island_vias=n_dbl, declared_vias=n_decl,
+               band_vias_removed=len(in_band), island_vias=n_is, second_island_vias=n_dbl, declared_vias=n_decl,
                single_via_islands=[dict(layer="F.Cu" if l_ == pcbnew.F_Cu else "B.Cu", area_mm2=round(a, 2), length_mm=round(L, 2))
                                    for l_, a, L in single],
                islands_removed=len(left), islands_removed_mm2=round(removed, 2), joined_vias=n_join,
                orphan_vias_removed=n_orphan, gnd_area_mm2=areas, unconnected=unconnected)
     (PROJ / "pcb" / "route.json").write_text(json.dumps(rec, ensure_ascii=False, indent=2) + "\n")
-    shutil.rmtree(work)
     print(f"{'OK' if unconnected == 0 else 'NG'} {OUT.name}: 未配線 {unconnected} / GND の面積 {areas}")
     return 0 if unconnected == 0 else 1
 

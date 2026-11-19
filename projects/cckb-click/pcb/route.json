@@ -1,23 +1,13 @@
 {
   "board": "cckb-click_main.kicad_pcb",
   "unrouted": "cckb-click_main.kicad_pcb",
-  "unrouted_fingerprint": "d59edc96517a6db30d4bffb692930424cd95e574bf4e1f5ebe49ea72fbf01bd0",
-  "unrouted_sha256": "6980f676f0eab381ae9cfff97fbe5c272bf9f6d7db645aaa77bca37c09e730c0",
-  "freerouting": "freerouting-2.3.0.jar",
-  "passes": 100,
-  "freerouting_options": [
-    "--router.optimizer.enabled=false"
-  ],
-  "margin_um": null,
-  "margins_tried": [],
-  "freerouted": "replayed",
-  "freerouted_from": "4dc68901d8121a51eab658a7d47a5e2d5fb8d8b68d8200d587b2cfd26218e533",
-  "freerouted_tracks": 100,
-  "freerouted_vias": 17,
-  "matrix_segments": 634,
-  "matrix_vias": 87,
-  "power_segments": 26,
-  "gnd_fanout": 14,
+  "unrouted_fingerprint": "2cb1ecf4aefeb9d06fd08d4f4a29734bcad36f6321e58355c0450e4d876536cc",
+  "unrouted_sha256": "e6b1c5c4587e8e7f487b1ebf34fd1d7cd49d695205accefeec0f3bb53366bd22",
+  "routing": "planned",
+  "matrix_segments": 825,
+  "matrix_vias": 126,
+  "power_segments": 50,
+  "gnd_fanout": 19,
   "ring": {
     "奥": [
       4,
@@ -32,17 +22,15 @@
       11
     ],
     "右": [
-      10,
+      7,
       11
     ]
   },
-  "fence": 91,
-  "grid": 711,
-  "one_layer_vias_removed": 0,
-  "duplicate_tracks_removed": 14,
-  "band_vias_removed": 28,
-  "island_vias": 1,
-  "second_island_vias": 0,
+  "fence": 248,
+  "grid": 694,
+  "band_vias_removed": 31,
+  "island_vias": 6,
+  "second_island_vias": 3,
   "declared_vias": 1,
   "single_via_islands": [
     {
@@ -52,27 +40,52 @@
     },
     {
       "layer": "F.Cu",
-      "area_mm2": 3.24,
-      "length_mm": 2.38
+      "area_mm2": 1.5,
+      "length_mm": 2.12
     },
     {
       "layer": "F.Cu",
-      "area_mm2": 3.66,
-      "length_mm": 4.66
+      "area_mm2": 2.32,
+      "length_mm": 1.89
     },
     {
       "layer": "F.Cu",
-      "area_mm2": 4.38,
-      "length_mm": 3.99
+      "area_mm2": 2.64,
+      "length_mm": 2.14
+    },
+    {
+      "layer": "F.Cu",
+      "area_mm2": 7.88,
+      "length_mm": 3.45
+    },
+    {
+      "layer": "F.Cu",
+      "area_mm2": 2.84,
+      "length_mm": 2.16
+    },
+    {
+      "layer": "F.Cu",
+      "area_mm2": 2.32,
+      "length_mm": 1.89
+    },
+    {
+      "layer": "F.Cu",
+      "area_mm2": 2.32,
+      "length_mm": 1.89
+    },
+    {
+      "layer": "F.Cu",
+      "area_mm2": 4.79,
+      "length_mm": 8.84
     }
   ],
-  "islands_removed": 15,
-  "islands_removed_mm2": 22.47,
+  "islands_removed": 24,
+  "islands_removed_mm2": 84.19,
   "joined_vias": 0,
   "orphan_vias_removed": 0,
   "gnd_area_mm2": {
-    "F": 21996.7,
-    "B": 26890.7
+    "F": 21221.7,
+    "B": 26193.0
   },
   "unconnected": 0
 }

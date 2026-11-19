@@ -143,6 +143,48 @@ PINS = {
         "BAT": (None,  PASSIVE),
         **{f"D{i}": (f"D{i}", BIDI) for i in range(11)},
     },
+
+    # XIAO nRF52840 Plus（cckb-click の拡張キット）。D0〜D10 は無印と同じ。増えた半穴 D11〜D19 のうち、
+    # lib/xiao.pretty/XIAO_nRF52840_Plus_SMD がランドを持つのは使う 6 本（D11〜D13・D17〜D19）だけ。
+    # 使わない D14〜D16 はパッドが無い（BAT と同じく None）。位置は Seeed の足跡 MOUDLE23P-XIAO-HALF-HOLE（kits-study §5）
+    "xiao_nrf52840_plus": {
+        "GND": ("GND", POWER_IN),
+        "3V3": ("3V3", POWER_OUT),
+        "5V":  ("5V",  POWER_OUT),
+        "BAT": (None,  PASSIVE),
+        **{f"D{i}": (f"D{i}", BIDI) for i in (*range(14), 17, 18, 19)},
+        **{f"D{i}": (None, BIDI) for i in (14, 15, 16)},
+    },
+
+    # TI TCA9546APWR（TSSOP-16）。SCPS205B「Pin Functions」:
+    #   1 A0  2 A1  3 RESET  4 SD0  5 SC0  6 SD1  7 SC1  8 GND  9 SD2  10 SC2  11 SD3  12 SC3  13 A2  14 SCL  15 SDA  16 VCC
+    "tca9546a": {
+        "A0": ("1", INPUT), "A1": ("2", INPUT), "RESET": ("3", INPUT),
+        "SD0": ("4", BIDI), "SC0": ("5", BIDI), "SD1": ("6", BIDI), "SC1": ("7", BIDI),
+        "GND": ("8", POWER_IN),
+        "SD2": ("9", BIDI), "SC2": ("10", BIDI), "SD3": ("11", BIDI), "SC3": ("12", BIDI),
+        "A2": ("13", INPUT), "SCL": ("14", BIDI), "SDA": ("15", BIDI), "VCC": ("16", POWER_IN),
+    },
+
+    # TI TPD4E05U06DQAR（USON-10・KiCad の Package_SON:USON-10_2.5x1.0mm_P0.5mm）。SLVSAN6 系の Table 4-2:
+    #   1 D1+  2 D1−  3 GND  4 D2+  5 D2−  6〜7・9〜10 NC（素通しの配線用・浮かせてよい）  8 GND
+    "tvs_4ch_dqa": {
+        "D1P": ("1", PASSIVE), "D1N": ("2", PASSIVE), "GND": ("3", PASSIVE), "D2P": ("4", PASSIVE),
+        "D2N": ("5", PASSIVE), "NC6": ("6", PASSIVE), "NC7": ("7", PASSIVE), "GND2": ("8", PASSIVE),
+        "NC9": ("9", PASSIVE), "NC10": ("10", PASSIVE),
+    },
+
+    # 拡張キットの口（柯睿 KZF04P03UFT1-R・lib/cckb-click.pretty/KZF04P03UFT1-R）。4 極の受け。
+    # 番号は足跡が付けた並び（図面に番号は無い）: 1 = GND・2 = SDA・3 = SCL・4 = INT
+    "kit_port": {"GND": ("1", PASSIVE), "SDA": ("2", BIDI), "SCL": ("3", BIDI), "INT": ("4", BIDI)},
+
+    # 拡張キットの抵抗・コンデンサ（0402）
+    "res_10k":    _numbered(2),
+    "res_1k":     _numbered(2),
+    "res_100":    _numbered(2),
+    "res_1M_0402": _numbered(2),
+    "cap_1n":     _numbered(2),
+    "cap_100n_0402": _numbered(2),
 }
 
 

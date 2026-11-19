@@ -8,9 +8,9 @@
 
 **板の上のパッドの実際の位置から引く**（pcbnew が回転まで解いた世界座標。tools/route_pcb.py が板を読んで渡す）。
 線と板の物（パッド・穴・ねじの頭の禁止域・外形）の間隔は、CCKB の matrix_routes.Obstacles で自分で確かめる（近ければ落とす）。
-XIAO（D2〜D6）から行のバスまでも決まった形で引く（spec.XIAO_ESCAPE）。最後の判定は KiCad の DRC。
+XIAO から行のバスまでも決まった形で引く（spec.XIAO_ESCAPE）。最後の判定は KiCad の DRC。
 595 から列までも決まった形で引く（fanout）。電池の＋（VBAT_IN）も決まった形（vbat_in_run）。
-SPI・595 どうし・電源の枝は、監査した板で Freerouting が引いた形を置き直す（pcb/freerouted.json・tools/route_click.py）。
+XIAO と 595 の角（corner_run）・拡張キット（kit_run）も決まった形。自動配線は使わない（2026-11-19・docs/kits-study.md §8.1）。
 
 KiCad の Python（3.9）からも読むので標準ライブラリだけ。座標は CAD（Y 上向き・mm）。
 """
@@ -242,63 +242,156 @@ def vbat_in_run(lay, by, segs, obs_f, obs_b, put_via):
     return out
 
 
-def v3v3_run(lay, by, segs, obs_f, obs_b, put_via):
-    """載せないコンデンサのランド C_3V3 の 1 番を、U1 のパスコンの 1 番へ（spec.V3V3_RUN）。[(net, layer, a, b)]（電源の太さ）。"""
-    s = lay.s
-    how = s.V3V3_RUN
-    net = how["net"]
-    a = by[tuple(how["frm"])][0]
-    b = by[tuple(how["to"])][0]
-    if a["net"] != net or b["net"] != net:
-        raise ValueError(f"{net}: 端のパッドの網が {a['net']}・{b['net']}")
-    va = (a["x"], round(a["y"] - how["down"], 4))
-    vb = (b["x"], round(b["y"] - how["below"], 4))
-    half = s.POWER_TRACK_W / 2
-    out = []
-    for layer, obs, pts in ((F, obs_f, [(a["x"], a["y"]), va]), (B, obs_b, [va, (vb[0], va[1])]),
-                            (B, obs_b, [(vb[0], va[1]), vb]), (F, obs_f, [vb, (b["x"], b["y"])])):
-        p, q = pts
-        bad = obs.problems(net, layer, p, q, half=half)
-        bad += [(m, c, d) for m, lyr, c, d in segs
-                if lyr == layer and m != net and mr.seg_seg_dist(p, q, c, d) < mr.CLEAR + half + mr.HALF_W - 1e-9]
-        if bad:
-            raise ValueError(f"{net} {layer} {p}->{q} が近い: {bad[:3]}")
-        out.append((net, layer, _r(p), _r(q)))
-    put_via(net, va)
-    put_via(net, vb)
-    return out
+def _runner(by, segs, obs_f, obs_b, tag):
+    """決まった線を足す道具: (pad, pth, run, thin, wide)。run は縦横の線だけを置き、板の物・ほかの決まった線との間隔を見る
+    （近ければ落とす）。太さが細い線より太ければ wide へ。"""
+    thin, wide = [], []
 
+    def pad(ref, num, net):
+        """表のランド（貫通の双子があればランドの方）。網を確かめる。"""
+        ps = by[(ref, num)]
+        q = ([p for p in ps if not (p["front"] and p["back"])] or ps)[0]
+        if q["net"] != net:
+            raise ValueError(f"{tag}: {ref}.{num} の網が {q['net']}（{net} のはず）")
+        return q
 
-def gnd_return_run(lay, by, segs, obs_f, obs_b, put_via):
-    """パスコンの GND（2 番）から、その 595 の GND のピン（8 番）までの戻り（spec.GND_RETURN）。[(net, layer, a, b)]（電源の太さ）。
-    595 の Q0 を裏へ落とすビアの手前を回る。"""
-    s = lay.s
-    how = s.GND_RETURN
-    half = s.POWER_TRACK_W / 2
-    out = []
-    for ref in ("U1", "U2"):
-        c = by[(f"C_{ref}", "2")][0]
-        g = by[(ref, "8")][0]
-        q0 = next(ps[0] for (r, num), ps in by.items() if r == ref and ps[0]["y"] < s.PART_AT[ref][1] and re.fullmatch(r"COL\d+", ps[0]["net"]))
-        if c["net"] != "GND" or g["net"] != "GND":
-            raise ValueError(f"{ref}: パスコンの 2 番・595 の 8 番の網が {c['net']}・{g['net']}")
-        v1 = (c["x"], round(c["y"] + how["up"], 4))
-        v8 = (round(g["x"] - how["left"], 4), g["y"])
-        y = round(s.PART_AT[ref][1] - s.FANOUT_HOP_DY - how["below_hop"], 4)
-        if not (v8[0] < q0["x"] < v1[0]):
-            raise ValueError(f"{ref}: Q0 のピン x {q0['x']} が、8 番のビア {v8[0]} とパスコンのビア {v1[0]} の間に無い")
-        runs = ((F, obs_f, [(c["x"], c["y"]), v1]), (B, obs_b, [v1, (v1[0], y)]), (B, obs_b, [(v1[0], y), (v8[0], y)]),
-                (B, obs_b, [(v8[0], y), v8]), (F, obs_f, [v8, (g["x"], g["y"])]))
-        for layer, obs, (p, q) in runs:
-            bad = obs.problems("GND", layer, p, q, half=half)
-            bad += [(m, a, b) for m, lyr, a, b in segs
-                    if lyr == layer and m != "GND" and mr.seg_seg_dist(p, q, a, b) < mr.CLEAR + half + mr.HALF_W - 1e-9]
+    def pth(ref, num, net):
+        """貫通のパッド（XIAO の足跡の中のビア）。"""
+        q = next(p for p in by[(ref, num)] if p["front"] and p["back"])
+        if q["net"] != net:
+            raise ValueError(f"{tag}: {ref}.{num} の網が {q['net']}（{net} のはず）")
+        return q
+
+    def run(net, layer, pts, w):
+        obs = obs_f if layer == F else obs_b
+        half = w / 2
+        for p, q in zip(pts, pts[1:]):
+            if p == q:
+                continue
+            if abs(p[0] - q[0]) > 1e-9 and abs(p[1] - q[1]) > 1e-9:
+                raise ValueError(f"{tag} {net}: 斜めの線 {p}->{q}")
+            bad = obs.problems(net, layer, p, q, half=half)
+            bad += [(m, x, y) for m, lyr, x, y in segs + thin + wide
+                    if lyr == layer and m != net and mr.seg_seg_dist(p, q, x, y) < mr.CLEAR + half + mr.HALF_W - 1e-9]
             if bad:
-                raise ValueError(f"GND の戻り（{ref}）{layer} {p}->{q} が近い: {bad[:3]}")
-            out.append(("GND", layer, _r(p), _r(q)))
-        put_via("GND", v1)
-        put_via("GND", v8)
-    return out
+                raise ValueError(f"{tag} {net} {layer} {p}->{q} が近い: {bad[:3]}")
+            (wide if w > 2 * mr.HALF_W + 1e-9 else thin).append((net, layer, _r(p), _r(q)))
+
+    return pad, pth, run, thin, wide
+
+
+def kit_run(lay, by, segs, obs_f, obs_b, put_via):
+    """拡張キットの線（spec.KIT_RUN・docs/kits-study.md §8.1）。([細い線], [太い線])。
+      束     XIAO の手前の列の東 5 本から裏で東へ（XIAO の下は under の高さ）→ アンテナの禁止域の東で climb_x を奥へ上がり band_y を
+             band_end まで。そこから先と、TCA・引き上げ・1nF・上り口は paths（点の並び。"部品.ピン" はパッドの中心で、網を確かめる）"""
+    k = lay.s.KIT_RUN
+    pad, pth, run, thin, wide = _runner(by, segs, obs_f, obs_b, "キット")
+    width = {"s": 2 * mr.HALF_W, "p": lay.s.POWER_TRACK_W}
+    for net, (pin, lane_y) in k["under"].items():
+        q = pth("U_MCU", pin, net)
+        cx, yb = k["climb_x"][net], k["band_y"][net]
+        run(net, B, [(q["x"], q["y"]), (q["x"], lane_y), (cx, lane_y), (cx, yb), (k["band_end"][net], yb)], width["s"])
+
+    def point(net, p):
+        if isinstance(p, str):
+            ref, num = p.split(".")
+            q = pad(ref, num, net)
+            return (q["x"], q["y"])
+        return p
+
+    for net, w, steps in k["paths"]:
+        for step in steps:
+            if step[0] == "V":
+                put_via(net, step[1])
+            else:
+                run(net, F if step[0] == "F" else B, [point(net, p) for p in step[1]], width[w])
+    return thin, wide
+
+
+def corner_run(lay, by, segs, obs_f, obs_b, put_via):
+    """XIAO と 2 つの 595 の角（spec.CORNER・docs/kits-study.md §8.1・build/cckb-click/kits/corner_plan.png）。
+    **表は縦・裏は横**に役割を分け、どの線もほかの線とまたがない。([細い線], [太い線])。
+      SPI    XIAO の奥の列のランドから、真上の U2 のピンへ表をまっすぐ（ランドのすぐ奥で横に寄せる）
+      3V3    XIAO の 3V3 → 表を奥へ v3_y → 東へ U2 の 10 番の真下 → 10 番。D_PWR の 3V3 の端子もこの横に繋ぐ。
+             10 番と 16 番は 595 の本体の下（ピンの内端とランドどうしの線の間）で結び、16 番 → パスコンの 1 番
+      U1 へ  3V3・SCK・CS・595 どうし（U2 の 9 番）は、U2 の手前のビアから裏の横の線 lanes で東へ。U1 の手前で、西で曲がる線ほど
+             奥（またがない並び）。曲がった先のビアは高さを互い違いに（隣のピンの線との間を空ける）
+      C_3V3  U1 のパスコンの 1 番 → 表を手前へ c3v3_y → 東へ → 載せないランドの 1 番
+      VBAT_SW  試験用のランドの手前のビア → 裏を西へ → D_PWR の手前で奥へ上がってビア → 表で D_PWR のアノード（R_HI の 1 番と隣り合う）"""
+    s = lay.s
+    c = s.CORNER
+    pad, _, run, thin, wide = _runner(by, segs, obs_f, obs_b, "角")
+    pw = s.POWER_TRACK_W
+    sw = 2 * mr.HALF_W
+    u2 = {n: pad("U2", n, net) for n, net in (("9", "U2_U1"), ("10", "V3V3"), ("11", "SPI_SCK"), ("12", "CS"), ("14", "SPI_MOSI"), ("16", "V3V3"))}
+    u1 = {n: pad("U1", n, net) for n, net in (("10", "V3V3"), ("11", "SPI_SCK"), ("12", "CS"), ("14", "U2_U1"), ("16", "V3V3"))}
+    lead = lambda q: (q["x"], q["box"][1])          # 595 の手前の列のピンの外端（手前）
+    inner = lambda q: (q["x"], q["box"][3])         # 内端（本体の側）
+    # SPI（表・縦）
+    for net, num, pin in (("SPI_SCK", "11", "D9"), ("CS", "12", "D18"), ("SPI_MOSI", "14", "D8")):
+        x = pad("U_MCU", pin, net)
+        top = lead(u2[num])
+        run(net, F, [(x["x"], x["y"]), (x["x"], c["jog_y"]), (top[0], c["jog_y"]), top], sw)
+    # 3V3: XIAO → U2 の 10 番。D_PWR の 3V3
+    v = pad("U_MCU", "3V3", "V3V3")
+    p10 = lead(u2["10"])
+    run("V3V3", F, [(v["x"], v["y"]), (v["x"], c["v3_y"]), (p10[0], c["v3_y"]), p10], pw)
+    k = pad("D_PWR", "1", "V3V3")
+    run("V3V3", F, [(k["x"], k["y"]), (k["x"], c["v3_y"])], pw)
+    # 本体の下で 10 番 ↔ 16 番・16 番 → パスコン（U2・U1）
+    for ref, u in (("U2", u2), ("U1", u1)):
+        a, b = inner(u["10"]), inner(u["16"])
+        run("V3V3", F, [a, (a[0], c["under_y"]), (b[0], c["under_y"]), b], pw)
+        cp = pad(f"C_{ref}", "1", "V3V3")
+        t = lead(u["16"])
+        run("V3V3", F, [t, (t[0], c["cap_y"]), (cp["x"], c["cap_y"]), (cp["x"], cp["box"][3])], pw)
+    # 13 番（OE・GND）→ 真下のビア。両隣のピンの縦線から 0.25（ピンの間隔 0.65 で決まる最大。網の間隔 0.2 は満たす）。
+    # GND のファンアウト（CCKB の道具・間隔 0.25 ちょうどが境）に任せると、座標の丸めで U1 だけ落ちた（2026-11-19）
+    for ref in ("U2", "U1"):
+        q = pad(ref, "13", "GND")
+        g = (q["x"], round(lead(q)[1] - c["oe_via_dy"], 4))
+        run("GND", F, [(q["x"], q["y"]), g], pw)              # パッドの中心から（GND のつながりを端の一致で数える道具がある）
+        put_via("GND", g)
+    # U2 の 9 番 → ビア（裏へ）
+    t9 = lead(u2["9"])
+    cv = (round(t9[0] + c["chain_via_dx"], 4), c["chain_via_y"])
+    run("U2_U1", F, [t9, (t9[0], cv[1]), cv], sw)
+    put_via("U2_U1", cv)
+    # 裏の横の線（U2 の手前 → U1 の手前）
+    start = {"V3V3": (p10[0], c["lanes"]["V3V3"]), "SPI_SCK": (lead(u2["11"])[0], c["lanes"]["SPI_SCK"]),
+             "CS": (lead(u2["12"])[0], c["lanes"]["CS"]), "U2_U1": (cv[0], c["lanes"]["U2_U1"])}
+    for net, num in (("V3V3", "10"), ("SPI_SCK", "11"), ("CS", "12"), ("U2_U1", "14")):
+        w = pw if net == "V3V3" else sw
+        y = c["lanes"][net]
+        x0 = start[net]
+        t = lead(u1[num])
+        vu = (t[0], c["u1_via_y"][net])
+        if net == "U2_U1":
+            run(net, B, [cv, x0], w)
+        else:
+            put_via(net, x0)
+        run(net, B, [x0, (t[0], y), vu], w)
+        put_via(net, vu)
+        run(net, F, [vu, t], w)
+    # C_U1 → C_3V3（表）
+    a = pad("C_U1", "1", "V3V3")
+    b = pad("C_3V3", "1", "V3V3")
+    run("V3V3", F, [(a["x"], a["box"][1]), (a["x"], c["c3v3_y"]), (b["x"], c["c3v3_y"]), (b["x"], b["box"][1])], pw)
+    # VBAT_SW: 試験用のランド → 裏を西へ → D_PWR のアノード
+    tp = pad("TP_VSW", "1", "VBAT_SW")
+    an = pad("D_PWR", "2", "VBAT_SW")
+    v1 = (tp["x"], c["vbat_y"])
+    v2 = (c["vbat_x"], c["vbat_via_y"])
+    run("VBAT_SW", F, [(tp["x"], tp["y"]), v1], pw)
+    put_via("VBAT_SW", v1)
+    run("VBAT_SW", B, [v1, (v2[0], v1[1]), v2], pw)
+    put_via("VBAT_SW", v2)
+    run("VBAT_SW", F, [v2, (an["x"], v2[1]), (an["x"], an["y"])], pw)
+    rh = pad("R_HI", "1", "VBAT_SW")
+    if abs(rh["x"] - an["x"]) > 1e-3:
+        raise ValueError(f"角: D_PWR のアノード x {an['x']} が R_HI の 1 番 x {rh['x']} の真下でない（spec.PART_AT）")
+    run("VBAT_SW", F, [(an["x"], an["y"]), (an["x"], rh["y"])], pw)
+    return thin, wide
 
 
 def plan(project, pads, edge=None, head_keepouts=None):
@@ -371,7 +464,7 @@ def plan(project, pads, edge=None, head_keepouts=None):
         lay_seg(kk["net"], F, [(kk["x"], kk["y"]), (kk["x"], bus_y)], f"D{k.i}→バス")
         rows.setdefault(kk["net"], []).append((kk["x"], bus_y))
         # 奥右のランド → ビア
-        p1 = max(by[(f"SW{k.i}", "1")], key=lambda p: p["x"])
+        p1 = max(by[(f"SWB{k.i}" if k.i in s.COL_VIA_RIGHT_SIDE else f"SW{k.i}", "1")], key=lambda p: p["x"])
         v = lay.col_via(k)
         if abs(v[0] - p1["x"]) < 1e-3:                    # 板の座標は 0.1µm に丸まっている。軸をランドに合わせる
             v = (p1["x"], v[1])
@@ -390,18 +483,32 @@ def plan(project, pads, edge=None, head_keepouts=None):
             raise ValueError(f"{net}: バスの高さが揃わない {ys}")
         xs = sorted(x for x, _ in pts)
         y = ys.pop()
-        lay_seg(net, F, [(xs[0], y), (xs[-1], y)], "バス")
+        dx = s.ROW_BUS_DETOUR.get(net)
+        if dx is None:
+            lay_seg(net, F, [(xs[0], y), (xs[-1], y)], "バス")
+        else:                                           # 区間 [x0, x1] だけ奥の yd へ逃げる（その区間にダイオードがあれば落とす）
+            x0, x1, yd = dx
+            if any(x0 <= x <= x1 for x in xs):
+                raise ValueError(f"{net}: バスの逃げ {dx} の中にダイオード {[x for x in xs if x0 <= x <= x1]}")
+            lay_seg(net, F, [(xs[0], y), (x0, y), (x0, yd), (x1, yd), (x1, y), (xs[-1], y)], "バス")
 
-    # XIAO（D2〜D6 のパッド内ビア・手前の列）→ 行のバス。**裏を通す**（XIAO の下の表は銅の禁止。裏には部品が無い）
+    # XIAO → 行のバス（spec.XIAO_ESCAPE）。**裏を通す**（XIAO の下の表は銅の禁止。裏には部品が無い）
     #   行 0〜2  ビアから turn_y まで上がり、左の縁の通り道 lane_x へ寄って、そのバスの高さまで上がり、右へバスの左端のビアへ。
     #            turn_y は行 0 がいちばん手前・lane_x は行 0 がいちばん左（裏の線どうしがまたがない）
-    #   行 3     まっすぐ上がってバスの高さで右へ（XIAO の下。アンテナの禁止域の左）
-    #   行 4     run_y まで上がり、アンテナの禁止域の手前を右へ、バスの左端のビアの下で上がる
+    #   行 3     front: 奥の列のランドから表をまっすぐバスの高さへ上がり、バスを西へ伸ばして受ける
+    #   行 4     run_y まで下り（奥の列の貫通から）、アンテナの禁止域の奥を右へ、バスの左端のビアの真上で手前へ下りる
     vpad = {p_["net"]: (p_["x"], p_["y"]) for p_ in pads
             if p_["ref"] == "U_MCU" and not p_["npth"] and p_["front"] and p_["back"] and p_["net"]}
     vpad_all = dict(vpad)
     for net, pts in sorted(rows.items()):
         how = s.XIAO_ESCAPE[net]
+        if how.get("front"):
+            # 奥の列のランドから表をまっすぐ奥へ上がり、バスを西へ伸ばして受ける（ビアなし）
+            q = next(p_ for p_ in pads if p_["ref"] == "U_MCU" and p_["net"] == net and p_["front"] and not p_["back"])
+            y = pts[0][1]
+            xb = min(x for x, _ in pts)
+            lay_seg(net, F, [(q["x"], q["y"]), (q["x"], y), (xb, y)], "XIAO→バス（表）")
+            continue
         if net not in vpad:
             raise ValueError(f"{net}: XIAO のパッド内ビアが無い")
         x0, y0 = vpad[net]
@@ -444,8 +551,12 @@ def plan(project, pads, edge=None, head_keepouts=None):
     wide = power_run(lay, by, segs, obs_f)
     wide += cap_land_run(lay, by, wide, segs, obs_f)
     wide += vbat_in_run(lay, by, segs + wide, obs_f, obs_b, put_via)
-    wide += v3v3_run(lay, by, segs, obs_f, obs_b, put_via)
-    wide += gnd_return_run(lay, by, segs + wide, obs_f, obs_b, put_via)
+    thin_c, wide_c = corner_run(lay, by, segs + wide, obs_f, obs_b, put_via)
+    segs += thin_c
+    wide += wide_c
+    thin_k, wide_k = kit_run(lay, by, segs + wide, obs_f, obs_b, put_via)
+    segs += thin_k
+    wide += wide_k
 
     bad = mr.clashes(segs)
     bad += [f"ビア {n} {p} が {m} {a}->{b} に近い" for n, p in vias for m, _, a, b in segs

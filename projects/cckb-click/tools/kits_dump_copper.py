@@ -41,8 +41,51 @@ def rule(res, z, name):
                 res[key][k].append({"poly": polys(z.Outline()), "ref": name})
 
 
+def _key(it):
+    """物の鍵（SWIG の包みは取り出すたびに別の物になるので id は使えない）。"""
+    q = it.GetPosition()
+    if it.GetClass() == "PCB_TRACK":
+        e = it.GetEnd()
+        return ("t", it.GetNetname(), it.GetLayer(), it.GetStart().x, it.GetStart().y, e.x, e.y)
+    if it.GetClass() == "PAD":
+        return ("p", it.GetParentFootprint().GetReference(), it.GetNumber(), q.x, q.y)
+    return ("v", it.GetNetname(), q.x, q.y)
+
+
+def clusters(board):
+    """網ごとに、銅（パッド・線・ビア）が触れ合ってできる塊の番号 {鍵: 番号}。GND は数えない（ベタで繋がる）。
+    検討の図（kits_study・絵の道具）が、もう繋がっている所（木）と、まだ繋ぐ所を分けるのに使う。"""
+    items = [(p, p.GetNetname()) for fp in board.GetFootprints() for p in fp.Pads()] + [(t, t.GetNetname()) for t in board.GetTracks()]
+    by = {}
+    for it, n in items:
+        if n and n != "GND":
+            by.setdefault(n, []).append(it)
+    out = {}
+    for n, its in by.items():
+        parent = list(range(len(its)))
+
+        def find(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+        for i in range(len(its)):
+            for j in range(i + 1, len(its)):
+                a, b = its[i], its[j]
+                if not a.GetBoundingBox().Intersects(b.GetBoundingBox()):
+                    continue
+                for l in LAYERS.values():
+                    if a.IsOnLayer(l) and b.IsOnLayer(l) and a.GetEffectiveShape(l).Collide(b.GetEffectiveShape(l), 0):
+                        parent[find(i)] = find(j)
+                        break
+        for i, it in enumerate(its):
+            out[_key(it)] = find(i)
+    return out
+
+
 def main(src, dst):
     board = pcbnew.LoadBoard(src)
+    cl = clusters(board)
     res = {k: [] for k in LAYERS}
     res["holes"] = []
     res["keepout"] = {k: [] for k in LAYERS}       # 線もビアも禁止
@@ -53,12 +96,12 @@ def main(src, dst):
         if t.GetClass() == "PCB_VIA":
             for k in LAYERS:
                 res[k].append({"via": cad(t.GetPosition()), "d": pcbnew.ToMM(t.GetWidth(pcbnew.F_Cu)),
-                               "net": t.GetNetname()})
+                               "net": t.GetNetname(), "cl": cl.get(_key(t))})
         else:
             for k, l in LAYERS.items():
                 if t.GetLayer() == l:
                     res[k].append({"seg": [cad(t.GetStart()), cad(t.GetEnd())], "w": pcbnew.ToMM(t.GetWidth()),
-                                   "net": t.GetNetname()})
+                                   "net": t.GetNetname(), "cl": cl.get(_key(t))})
     for fp in board.GetFootprints():
         cy = fp.GetCourtyard(pcbnew.F_CrtYd)
         if cy.OutlineCount():
@@ -70,7 +113,8 @@ def main(src, dst):
                 if p.IsOnLayer(l):
                     ps = pcbnew.SHAPE_POLY_SET()
                     p.TransformShapeToPolygon(ps, l, 0, ERR, pcbnew.ERROR_OUTSIDE)
-                    res[k].append({"poly": polys(ps), "net": p.GetNetname(), "ref": f"{fp.GetReference()}.{p.GetNumber()}"})
+                    res[k].append({"poly": polys(ps), "net": p.GetNetname(), "ref": f"{fp.GetReference()}.{p.GetNumber()}",
+                                   "cl": cl.get(_key(p))})
             if p.HasHole():
                 res["holes"].append({"at": cad(p.GetPosition()), "d": pcbnew.ToMM(p.GetDrillSize().x),
                                      "ref": f"{fp.GetReference()}.{p.GetNumber()}"})

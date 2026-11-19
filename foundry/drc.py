@@ -57,6 +57,8 @@ def run(board):
         "warning_kinds": dict(sorted(kinds.items(), key=lambda kv: -kv[1])),
         "violation_kinds": sorted({v.get("type", "?") for v in v_err}),
         "details": [v.get("description", "") for v in v_err][:20],
+        # 違反に関わる物（KiCad の説明。「フットプリント J_L」など）。機種の検査が、名指しで認めた組かを見る
+        "detail_items": [[i.get("description", "") for i in v.get("items", [])] for v in v_err][:20],
     }
     report_path(board).write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n")
     return record

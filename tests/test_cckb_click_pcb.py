@@ -281,7 +281,7 @@ def netlist_problems(geo, want=None, mech_refs=None):
 def test_every_pad_of_the_unrouted_board_carries_the_declared_net(unrouted):
     assert netlist_problems(unrouted) == []
     want = circuit.expected_pad_nets(PROJECT)
-    assert len(want) == 62 * 2 + 22 + 13 and sum(1 for p in unrouted["pads"] if p["net"]) > 62 * 6 + 22 * 4
+    assert len(want) == 62 * 2 + 22 + 13 + 28 and sum(1 for p in unrouted["pads"] if p["net"]) > 62 * 6 + 22 * 4
 
 
 def test_the_netlist_check_notices_a_wrong_net_on_one_of_two_twin_pads(unrouted):
@@ -296,12 +296,35 @@ def test_the_netlist_check_notices_a_wrong_net_on_one_of_two_twin_pads(unrouted)
 
 
 def test_the_circuit_is_the_same_as_cckb_except_the_battery_and_the_power_switch():
-    """電気の設計は CCKB と同じ（ピンが同じなので ZMK のシールドは同じ形）。違うのは電池の部品・電源スイッチの部品と端子だけ。"""
+    """電気の設計は CCKB と同じ（ピンが同じなので ZMK のシールドは同じ形）。違うのは電池の部品・電源スイッチの部品と端子だけ。
+    **拡張キット（click_circuit.kits・XIAO Plus の増えたピン）は足しただけ**: 除いて比べると CCKB と同じ。"""
     sys.path.insert(0, str(ROOT / "projects" / "cckb"))
     import circuit as cckb                                  # noqa: E402
-    assert circuit.XIAO_PINS == cckb.XIAO_PINS and circuit.POWER_NETS == cckb.POWER_NETS
-    ours = {r: (k, p) for r, k, p in circuit.electronics()}
+    kit_pins = {"D11", "D12", "D13", "D14", "D15", "D16", "D17", "D18", "D19"}
+    assert set(circuit.XIAO_PINS) - set(cckb.XIAO_PINS) == kit_pins
+    # ピンの割り当ては CCKB と違う（2026-11-19・docs/kits-study.md §8.1: 基板の上の行き先の向きで選んだ）。全部を名指しで固める
+    assert circuit.XIAO_PINS == {
+        "GND": "GND", "3V3": "V3V3", "5V": "NC", "BAT": "NC",
+        "D0": "VBAT_SENSE", "D11": "INT_L", "D1": "ROW0", "D12": "ROW1", "D2": "ROW2",
+        "D13": "INT_R", "D3": "KIT_RST", "D4": "I2C_SDA", "D5": "I2C_SCL", "D6": "INT_F",
+        "D10": "NC", "D19": "ROW4", "D9": "SPI_SCK", "D18": "CS", "D8": "SPI_MOSI", "D17": "ROW3", "D7": "NC",
+        "D14": "NC", "D15": "NC", "D16": "NC"}
+    # CCKB のピンの役目（電池の電圧・行 5 本・SPI 3 本・電源）は全部残っている（ピンの置き場所が変わっただけ）
+    theirs_roles = {v for v in cckb.XIAO_PINS.values() if v != "NC"}
+    assert theirs_roles <= set(circuit.XIAO_PINS.values()) and circuit.POWER_NETS == cckb.POWER_NETS
+    assert circuit.XIAO_PINS["D0"] == cckb.XIAO_PINS["D0"] == "VBAT_SENSE"      # ADC は D0..D5 だけ
+    kit_refs = {r for r, _, _ in circuit.kits()}
+    ours = {r: (k, p) for r, k, p in circuit.electronics() if r not in kit_refs}
     theirs = {r: (k, p) for r, k, p in cckb.electronics()}
+    # XIAO は Plus（拡張キット・kits-study §5）。CCKB と共通のピンのネットは同じ
+    assert ours["U_MCU"][0] == "xiao_nrf52840_plus" and theirs["U_MCU"][0] == "xiao_nrf52840"
+    ours["U_MCU"] = theirs["U_MCU"]          # ピンは上で比べた
+    # 595 の数珠つなぎは MOSI → U2 → U1（CCKB は MOSI → U1 → U2）。列の割り当ては同じ
+    assert ours["U2"][1]["DS"] == "SPI_MOSI" and ours["U1"][1]["DS"] == ours["U2"][1]["Q7S"] == "U2_U1" and ours["U1"][1]["Q7S"] == "NC"
+    assert theirs["U1"][1]["DS"] == "SPI_MOSI" and theirs["U2"][1]["DS"] == theirs["U1"][1]["Q7S"]
+    for u in ("U1", "U2"):
+        ours[u] = (ours[u][0], {k: v for k, v in ours[u][1].items() if k not in ("DS", "Q7S")})
+        theirs[u] = (theirs[u][0], {k: v for k, v in theirs[u][1].items() if k not in ("DS", "Q7S")})
     # 足したのは、部品の載らない銅だけ: 試験用のランド（VBAT_SW）と、載せないコンデンサのランド 2 つ（1 回目の監査 A 重要 1・D 重要 1）
     assert set(ours) - set(theirs) == {"TP_VSW", "C_BAT", "C_3V3"} and not set(theirs) - set(ours)
     assert ours.pop("TP_VSW") == ("testpoint", {"1": "VBAT_SW"})
@@ -399,7 +422,8 @@ def paste_and_side_problems(geo_board):
 def test_everything_sits_on_top_and_only_the_jlc_parts_get_paste(unrouted):
     board = PROJECT.root / "pcb" / "unrouted" / "cckb-click_main.kicad_pcb"
     assert paste_and_side_problems(board) == []
-    assert len(re.findall(r'\n\t\(footprint ', board.read_text())) == 62 * 2 + 22 + 13 + 32       # 穴: 外周 20・中 8・予備 2・蓋 2
+    n_kit = len(circuit.kits())                           # 拡張キットの部品（口 3・切り替え IC・抵抗とコンデンサ・静電気対策）
+    assert len(re.findall(r'\n\t\(footprint ', board.read_text())) == 62 * 2 + 22 + 13 + 32 + n_kit       # 穴: 外周 20・中 8・予備 2・蓋 2
 
 
 def test_the_paste_check_notices_paste_on_a_side_land_and_a_part_on_the_back(tmp_path, unrouted):
@@ -430,6 +454,16 @@ def placement_problems(geo, lay=LAY):
                 out.append(f"{f['ref']}: 表のコートヤードが無い")
             continue
         if re.fullmatch(r"H\d+|TP_VSW", f["ref"]):          # 穴と、試験用のランド（銅だけ。リブの下でよい）
+            continue
+        if re.fullmatch(r"J_[LFR]", f["ref"]):
+            # 拡張キットの口: **外周の壁の下に置く物**（面を枠の外面に揃える。枠は口の所に窓を開ける）。柱・足・ねじの穴には当たらない、
+            # と左右の口は外周の柱の間・手前の口は手前の柱の間であること、を見る
+            for p in posts:
+                if L.rect_gap(box, p) < 0.2:
+                    out.append(f"{f['ref']} が柱 {p} に {L.rect_gap(box, p):.2f}")
+            for c, r in feet + holes + cover:
+                if L.circle_rect_gap(c, r, box) < 0.2:
+                    out.append(f"{f['ref']} が足・ねじの穴 {c} に {L.circle_rect_gap(c, r, box):.2f}")
             continue
         if re.fullmatch(r"SW[AB]?\d+", f["ref"]):
             # スイッチは**ランド**で見る（コートヤードの余白 0.15 は決まりごとで、物ではない。本体はランドより 1.15 内側）

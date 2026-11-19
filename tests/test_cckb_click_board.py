@@ -40,7 +40,7 @@ UNROUTED = PCB / "unrouted" / "cckb-click_main.kicad_pcb"
 SHIELD = ROOT / "config" / "boards" / "shields" / "cckb_click"
 CCKB_SHIELD = ROOT / "config" / "boards" / "shields" / "cckb"
 FT_PLUGIN = Path.home() / "Documents/KiCad/10.0/3rdparty/plugins"
-N_JLC = 62 + 62 + 2 + 2 + 2 + 1 + 1 + 1          # スイッチ・ダイオード・595・パスコン・抵抗・D_PWR・電池クリップ・電源スイッチ
+N_JLC = 62 + 62 + 2 + 2 + 2 + 1 + 1 + 1 + 28     # スイッチ・ダイオード・595・パスコン・抵抗・D_PWR・電池クリップ・電源スイッチ・拡張キット（click_circuit.kits）
 # JLC が実装しない物（BOM・CPL に出さない）: 空きランド・XIAO・ねじの穴・試験用のランド・載せないコンデンサのランド。**名前を列挙する**
 NOT_JLC = r"SW[AB]\d+|U_MCU|H\d+|TP_VSW|C_BAT|C_3V3"
 DRY = r"SW[AB]\d+|U_MCU|TP_VSW|C_BAT|C_3V3"       # はんだを載せない物（穴はパッドが無い）
@@ -115,8 +115,40 @@ def drc_record(tmp_path_factory):
     return drc.run(board_copy(tmp_path_factory.mktemp("clickdrc")))
 
 
-def test_the_routed_board_has_no_drc_violation_nothing_unrouted_and_no_warning(drc_record):
-    assert (drc_record["violations"], drc_record["unconnected"]) == (0, 0), drc_record["details"]
+def unallowed_violations(record):
+    """DRC の違反のうち、spec.COURTYARD_OVERLAP_ALLOWED で名指しした組のコートヤードの重なり以外。"""
+    out = []
+    for d, items in zip(record["details"], record["detail_items"]):
+        refs = frozenset(i.split()[-1] for i in items if i.startswith("フットプリント"))
+        if not (d == "Courtyards overlap" and refs in S.COURTYARD_OVERLAP_ALLOWED):
+            out.append((d, items))
+    return out
+
+
+def body_gap(facts, port, site):
+    """口の受け（パッドと本体）と空きランドのスイッチの本体（click_layout.switch_body）の間の距離。"""
+    import kits_study as K
+    fp = next(f for f in facts["footprints"] if f["ref"] == port)
+    sx, sy = next((x, y) for ref, x, y, _ in LAY.switch_sites() if ref == site)
+    bx0, by0, bx1, by1 = LAY.switch_body(sx, sy)
+    boxes = [p["box"] for p in facts["pads"] if p["ref"] == port and p["net"]]
+    x, y = fp["pos"]
+    w, d = K.D_BODY[0], K.D_BODY[1]
+    inward = 1 if x < 0 else -1                                # 左の口は東へ、右の口は西へ本体が入る
+    boxes.append([min(x, x + inward * d), y - w / 2, max(x, x + inward * d), y + w / 2])
+    gap = lambda a0, a1, b0, b1: max(0.0, b0 - a1, a0 - b1)   # noqa: E731
+    return min((gap(b[0], b[2], bx0, bx1) ** 2 + gap(b[1], b[3], by0, by1) ** 2) ** 0.5 for b in boxes)
+
+
+def test_the_routed_board_has_no_drc_violation_nothing_unrouted_and_no_warning(drc_record, facts):
+    assert unallowed_violations(drc_record) == [] and drc_record["unconnected"] == 0, drc_record["details"]
+    # 認めた重なりは、本体どうしが離れている（空きランドにスイッチを付けても当たらない）
+    for pair in S.COURTYARD_OVERLAP_ALLOWED:
+        port, site = sorted(pair)
+        assert body_gap(facts, port, site) >= 0.5, (port, site, body_gap(facts, port, site))
+    bad = dict(drc_record, details=drc_record["details"] + ["Courtyards overlap"],
+               detail_items=drc_record["detail_items"] + [["フットプリント U_TCA", "フットプリント SW58"]])
+    assert unallowed_violations(bad), "名指ししていない組の重なりを見逃した"
     assert drc_record["warnings"] == 0, drc_record["warning_kinds"]
     committed = json.loads(drc.report_path(BOARD).read_text())
     for k in ("violations", "unconnected", "warnings", "warning_kinds"):
@@ -148,7 +180,7 @@ def test_the_hole_clearance_rule_is_jlcs_and_holes_are_round(facts):
     assert len(holes) >= 28 + 2 + 7 + 3 and not any(p["slot"] for p in holes)
     assert all(p["drill_wh"][0] == p["drill_wh"][1] for p in holes)
     npth = sorted({p["drill"] for p in holes if p["npth"]})
-    assert npth == [0.9, S.SCREW_HOLE_D]
+    assert npth == [0.7, 0.9, S.SCREW_HOLE_D]          # 0.7 = 口の受け（KZF04P03UFT1-R）の位置決めの突起（図面 2025.4.23 D.0）
 
 
 # ---------------------------------------------------------------------------
@@ -212,6 +244,9 @@ def cpl_misplacements(rows, lcsc_of, facts, ee, tol=0.15):
     板の同じ部品の**同じ番号の**パッド（はんだの載る物）のいちばん近い中心までを測る（番号を見ないと、180° 回った IC や
     逆向きのダイオードが、パッドの位置の集まりは同じなので通ってしまう）。[(参照名, 最大のずれ)]"""
     ox, oy = facts["origin"]
+    missing = sorted({lcsc_of[r["Designator"]] for r in rows} - set(ee))
+    assert not missing, (f"JLC の部品データ（外の事実・tests/fixtures/easyeda/footprints_click.json）が無い品番: {missing}。"
+                         "EasyEDA の API から取る（2026-11-19 はこの回線から 403 で取れなかった）")
     out = []
     for r in rows:
         ref = r["Designator"]
@@ -277,7 +312,9 @@ def test_jlc_places_every_part_of_the_cpl_on_its_pads(production, facts):
     count = {}
     for c in lcsc_of.values():
         count[c] = count.get(c, 0) + 1
-    assert count == {"C202383": 62, "C54110": 63, "C52287685": 2, "C49678": 2, "C17514": 2, "C20606805": 1, "C431540": 1}
+    assert count == {"C202383": 62, "C54110": 63, "C52287685": 2, "C49678": 2, "C17514": 2, "C20606805": 1, "C431540": 1,
+                     # 拡張キット: TCA・静電気対策 3・受け 3・パスコン・10k 5（上流の引き上げ 3・使わない口 2）・100Ω 6・1k 3・1nF 3・1M 3
+                     "C201653": 1, "C138714": 3, "C55342482": 3, "C1525": 1, "C25744": 5, "C25076": 6, "C11702": 3, "C1523": 3, "C26083": 3}
     assert cpl_misplacements(rows, lcsc_of, facts, ee_parts()) == []
     # ドリルのファイルに長円が無い（JLC へ行く物そのもの）
     drl = "".join(p.read_text(errors="ignore") for p in prod.rglob("*.drl")) if list(prod.rglob("*.drl")) else None
@@ -358,7 +395,7 @@ def keepout_problems(facts):
 def test_no_copper_where_the_antenna_the_xiao_pads_the_screw_heads_and_the_cell_are(facts):
     assert keepout_problems(facts) == []
     names = {z["name"] for z in facts["zones"] if z["rule"]}
-    assert names == {"ANTENNA_KEEPOUT", "XIAO_UNDERSIDE", "EDGE_KEEPOUT", "SCREW_HEAD_KEEPOUT", "CELL_KEEPOUT", "SW_BODY_KEEPOUT", "FANOUT_NO_FILL",
+    assert names == {"ANTENNA_KEEPOUT", "XIAO_UNDERSIDE", "EDGE_KEEPOUT", "SCREW_HEAD_KEEPOUT", "CELL_KEEPOUT", "SW_BODY_KEEPOUT", "FANOUT_NO_FILL", "ESD_NO_FILL",
                      "XIAO_BACK_NO_FILL", "ANT_FRONT_NO_FILL", "IC_BAND", "TP_VIA_KEEPOUT"}
     assert sum(1 for z in facts["zones"] if z["name"] == "SCREW_HEAD_KEEPOUT") == 32          # 外周 20 ＋ 中 8 ＋ 予備 2 ＋ 蓋 2
     assert sum(1 for z in facts["zones"] if z["name"] == "SW_BODY_KEEPOUT") == 84
@@ -418,10 +455,36 @@ def test_both_layers_are_poured_and_every_gnd_smd_pad_has_its_own_via(facts):
     vias = [v["pos"] for v in facts["vias"] if v["net"] == "GND"]
     stubs = [(t["a"], t["b"]) for t in facts["tracks"] if t["net"] == "GND"]
     gnd = [p for p in facts["pads"] if p["net"] == "GND" and p["smd"]]
-    assert len(gnd) == 2 + 1 + 4 + 1 + 4 + 2        # パスコン 2・R_LO・595 の GND と OE ×2・XIAO・電源スイッチの枠 4・載せないコンデンサのランド 2
+    # パスコン 2・R_LO・595 の GND と OE ×2・XIAO・電源スイッチの枠 4・載せないコンデンサのランド 2
+    # ＋ 拡張キット 17: TCA の A0〜A2 と GND 4・パスコン 1・INT の 1nF 3・静電気対策の GND 2 × 3・口の GND 3
+    assert len(gnd) == 2 + 1 + 4 + 1 + 4 + 2 + 17
+    at = {(p["ref"], p["num"]): p["pos"] for p in gnd}
+
+    def reach(p, through_pads=False):
+        """パッドから GND の線を端から端までたどって届く点（through_pads なら、ほかのパッドの中心を通り抜ける）。"""
+        seen, todo = set(), [tuple(p["pos"])]
+        while todo:
+            a = todo.pop()
+            for u, v in stubs:
+                for x, y in ((u, v), (v, u)):
+                    if math.dist(x, a) < 1e-3 and tuple(y) not in seen:
+                        seen.add(tuple(y))
+                        if through_pads or not any(math.dist(y, q["pos"]) < 1e-3 for q in gnd):
+                            todo.append(tuple(y))
+        return seen
+
+    def has_via(p):
+        """パッドから出る GND の線（曲がってもよい・ほかのパッドを通らない）の先にビアがある。"""
+        return any(min(math.dist(e, v) for v in vias) < 1e-3 for e in reach(p))
     for p in gnd:
-        ends = [b if math.dist(a, p["pos"]) < 1e-3 else a for a, b in stubs if min(math.dist(a, p["pos"]), math.dist(b, p["pos"])) < 1e-3]
-        assert any(min(math.dist(e, v) for v in vias) < 1e-3 for e in ends), f"{p['ref']}.{p['num']} にスタブとビアが無い"
+        if has_via(p):
+            continue
+        # 拡張キットの USON-10 の 3 番・8 番（本体の下で 0.77 で向かい合う GND）と、TCA の A0・A1（1・2 番。番地を決めるだけで電流の戻りではない）は、
+        # 同じ部品の GND のパッドへ線で結び、その相手がビアを持つ（spec.KIT_RUN）
+        seen = reach(p, through_pads=True)
+        sib = [q for q in gnd if q["ref"] == p["ref"] and q["num"] != p["num"] and any(math.dist(e, q["pos"]) < 1e-3 for e in seen)]
+        ok = re.fullmatch(r"U_ESD_[LFR]", p["ref"]) or (p["ref"] == "U_TCA" and p["num"] in ("1", "2"))
+        assert ok and any(has_via(q) for q in sib), f"{p['ref']}.{p['num']} にスタブとビアが無い"
     thermal = {(p["ref"], p["num"]) for p in facts["pads"] if p["thermal"]}
     assert thermal == {(r, n) for r, nums in S.THERMAL_PADS.items() for n in nums}
 
@@ -593,7 +656,8 @@ def gnd_return(facts, a, b, step=0.25, margin=25.0):
 # mm。パスコンの GND から、その 595 の GND のピン（8 番）まで、GND の銅の上の道のり。まっすぐなら 11.1（パッドの中心の間）。
 # 595 の Q0 の裏の線（595 の下を奥へ抜ける。ピンの並びで決まる）が裏のベタを切るので、その端を回る分は残る: 25 まで
 # （監査の時の板は U2 で 31.6・U1 で 23.7。**ベタに任せると、引くたびに 21〜32 と変わった** → GND の線で決まった形に引いた: 23.9 以下。
-# **まっすぐの 2 倍は構造として残っている**: open-gaps P4）。OE（13 番・GND へ落としてある）までは 20 まで（監査の時の板は U2 で 39.1）
+# 2026-11-19 にその裏の L 字の線をやめた（角の裏の横の線の通り道を塞いでいた）: 本体の下の表の GND の帯と両端のビアを通って U1 23.3・U2 21.6。
+# **まっすぐの 2 倍は構造として残っている**: open-gaps P4）。OE（13 番・GND へ落としてある）までは 20 まで（監査の時の板は U2 で 39.1・いま 12.8／11.4）
 DECOUPLING_RETURN_MAX = 25.0
 DECOUPLING_TO_OE_MAX = 20.0
 
@@ -605,12 +669,6 @@ def test_each_decoupling_capacitor_returns_to_its_ic_without_a_detour(facts):
         assert d >= math.dist(*[next(p["pos"] for p in facts["pads"] if (p["ref"], p["num"]) == k) for k in ((c, "2"), (u, "8"))]) - 0.5
         d = gnd_return(facts, (c, "2"), (u, "13"))
         assert d <= DECOUPLING_TO_OE_MAX, f"{c} の GND から {u} の 13 番まで {d} mm"
-    # 戻りは GND の**線**で引いてある（ベタの形に頼らない）: 595 ごとに、裏に GND の線が 3 区間・合わせて 15 mm 以上
-    for u in ("U1", "U2"):
-        x, y, _ = S.PART_AT[u]
-        back = [t for t in facts["tracks"] if t["net"] == "GND" and t["layer"] == "B.Cu"
-                and all(abs(p[0] - x) < 8 and abs(p[1] - y) < 8 for p in (t["a"], t["b"]))]
-        assert len(back) == 3 and sum(math.dist(t["a"], t["b"]) for t in back) > 15, (u, back)
 
 
 def test_the_return_check_notices_a_cut_ground(facts):
@@ -667,8 +725,12 @@ def test_the_rows_leave_the_xiao_on_the_back_and_nothing_else_is_on_top_under_it
     under = [t for t in facts["tracks"] if t["layer"] == "F.Cu"
              and any(b[0] < p[0] < b[2] and LAY.pcb[1] < p[1] < b[3] - S.XIAO_PAD_IN - 0.01 for p in (t["a"], t["b"]))]
     assert not under, under[:3]
-    for r in range(5):
+    # 行 0〜2・4 は裏（XIAO の下）。行 3 は奥の列の D17 のランドから表をまっすぐバスへ（spec.XIAO_ESCAPE の front）
+    for r in (0, 1, 2, 4):
         assert any(t["net"] == f"ROW{r}" and t["layer"] == "B.Cu" for t in facts["tracks"])
+    d17 = next(p for p in facts["pads"] if p["ref"] == "U_MCU" and p["num"] == "D17" and p["smd"])
+    assert any(t["net"] == "ROW3" and t["layer"] == "F.Cu" and t["a"][0] == t["b"][0] and abs(t["a"][0] - d17["pos"][0]) < 1e-3
+               for t in facts["tracks"])
 
 
 # ---------------------------------------------------------------------------
@@ -678,25 +740,50 @@ def test_the_rows_leave_the_xiao_on_the_back_and_nothing_else_is_on_top_under_it
 Q_PAD = {0: "15", 1: "1", 2: "2", 3: "3", 4: "4", 5: "5", 6: "6", 7: "7"}       # TI SCASE93A Table 4-1（QA = 15 番）
 
 
+# nRF のピン（port, pin）→ XIAO のパッド。D0〜D10: zmkfirmware/zephyr の boards/seeed/xiao_ble（写し foundry/upstream/xiao_ble-pinctrl.dtsi
+# の spi2 は SCK P1.13 = D8・MOSI P1.15 = D10・MISO P1.14 = D9・i2c1 は SDA P0.04 = D4・SCL P0.05 = D5）と XIAO の公式ピン配置
+# （D0 P0.02・D1 P0.03・D2 P0.28・D3 P0.29・D6 P1.11・D7 P1.12）。D11〜D19: Zephyr の boards/seeed/xiao_nrf52840_plus の文書の表
+NRF_TO_XIAO = {(0, 2): "D0", (0, 3): "D1", (0, 28): "D2", (0, 29): "D3", (0, 4): "D4", (0, 5): "D5", (1, 11): "D6",
+               (1, 12): "D7", (1, 13): "D8", (1, 14): "D9", (1, 15): "D10", (0, 15): "D11", (0, 19): "D12", (1, 1): "D13",
+               (1, 3): "D17", (1, 5): "D18", (1, 7): "D19"}
+
+
+def row_pins(overlay):
+    """kscan の row-gpios の XIAO のパッド（行 0 から）。&xiao_d N（D0〜D10）と &gpioP N（増えたピン）の両方を読む。"""
+    block = re.search(r"row-gpios(.*?);", overlay, re.S).group(1)
+    return [f"D{a}" if a else NRF_TO_XIAO[(int(p), int(n))]
+            for a, p, n in re.findall(r"<&(?:xiao_d (\d+)|gpio(\d) (\d+)) \(GPIO_ACTIVE_HIGH \| GPIO_PULL_DOWN\)>", block)]
+
+
+def spi_pins(overlay):
+    """overlay の末尾の spi2_default から {SCK|MOSI|MISO: XIAO のパッド}。"""
+    tail = overlay.split(CLICK_ONLY)[1]
+    return {k[5:]: NRF_TO_XIAO[(int(port), int(pin))] for k, port, pin in re.findall(r"NRF_PSEL\((SPIM_\w+),\s*(\d+),\s*(\d+)\)",
+                                                                                         tail.split("&spi2_sleep")[0])}
+
+
 def firmware_problems(facts, overlay):
     net = {(p["ref"], p["num"]): p["net"] for p in facts["pads"]}
     out = []
-    rows = [int(n) for n in re.findall(r"<&xiao_d (\d+) \(GPIO_ACTIVE_HIGH \| GPIO_PULL_DOWN\)>", overlay)]
+    spi = spi_pins(overlay)
+    rows = row_pins(overlay)
     for r, d in enumerate(rows):
-        if net[("U_MCU", f"D{d}")] != f"ROW{r}":
-            out.append(f"行 {r}: overlay は D{d}・板は {net[('U_MCU', f'D{d}')]}")
+        if net[("U_MCU", d)] != f"ROW{r}":
+            out.append(f"行 {r}: overlay は {d}・板は {net[('U_MCU', d)]}")
     cols = [int(n) for n in re.findall(r"<&shifter (\d+) GPIO_ACTIVE_HIGH>", overlay)]
-    chain = ["U1", "U2"]
-    if net[("U1", "14")] != net[("U_MCU", "D10")] or net[("U2", "14")] != net[("U1", "9")] or net[("U1", "9")] == "":
-        out.append("595 の鎖: U1 の SER が MOSI・U2 の SER が U1 の QH' でない")
+    # 数珠つなぎ: MOSI のピンに SER が繋がる 595 が &shifter 0..7（ZMK の gpio_595 のビット順）、その QH' に SER が繋がる物が 8..15
+    first = [u for u in ("U1", "U2") if net[(u, "14")] == net[("U_MCU", spi["MOSI"])] != ""]
+    chain = first + [u for u in ("U1", "U2") if u not in first]
+    if len(first) != 1 or net[(chain[1], "14")] != net[(chain[0], "9")] or net[(chain[0], "9")] == "":
+        out.append(f"595 の鎖: MOSI（{spi['MOSI']}）→ {chain[0]} の SER・{chain[0]} の QH' → {chain[1]} の SER になっていない")
     for c, n in enumerate(cols):
         ref, pad = chain[n // 8], Q_PAD[n % 8]
         if net[(ref, pad)] != f"COL{c}":
             out.append(f"列 {c}: overlay は &shifter {n}（{ref} の {pad} 番）・板は {net[(ref, pad)]}")
-    cs = int(re.search(r"cs-gpios = <&xiao_d (\d+)", overlay).group(1))
+    cs = NRF_TO_XIAO[tuple(int(v) for v in re.search(r"cs-gpios = <&gpio(\d) (\d+)", overlay).groups())]
     for ref in chain:
-        if net[(ref, "12")] != net[("U_MCU", f"D{cs}")] or net[(ref, "11")] != net[("U_MCU", "D8")]:
-            out.append(f"{ref}: RCLK・SRCLK が CS（D{cs}）・SCK（D8）でない")
+        if net[(ref, "12")] != net[("U_MCU", cs)] or net[(ref, "11")] != net[("U_MCU", spi["SCK"])] or net[(ref, "12")] == "":
+            out.append(f"{ref}: RCLK・SRCLK が CS（{cs}）・SCK（{spi['SCK']}）でない")
         if net[(ref, "13")] != "GND" or net[(ref, "10")] != net[("U_MCU", "3V3")] or net[(ref, "16")] != net[("U_MCU", "3V3")]:
             out.append(f"{ref}: OE が GND・SRCLR と VCC が 3V3 でない")
     adc = int(re.search(r"io-channels = <&adc (\d+)>", overlay).group(1))
@@ -717,8 +804,11 @@ def test_the_board_matches_the_firmware_pin_map(facts):
     assert not any(p["ref"] == "U_MCU" and p["num"] == "BAT" for p in facts["pads"])
 
 
-@pytest.mark.parametrize("old, new", [("<&xiao_d 2 (GPIO", "<&xiao_d 3 (GPIO"), ("<&shifter 8 GPIO", "<&shifter 15 GPIO"),
-                                      ("cs-gpios = <&xiao_d 7", "cs-gpios = <&xiao_d 9"), ("<&adc 0>", "<&adc 1>")])
+@pytest.mark.parametrize("old, new", [("<&xiao_d 1 (GPIO", "<&xiao_d 3 (GPIO"), ("<&gpio1 3 (GPIO", "<&gpio1 5 (GPIO"),
+                                      ("<&shifter 8 GPIO", "<&shifter 7 GPIO"),
+                                      ("cs-gpios = <&gpio1 5", "cs-gpios = <&gpio1 3"), ("<&adc 0>", "<&adc 1>"),
+                                      ("NRF_PSEL(SPIM_SCK, 1, 14)", "NRF_PSEL(SPIM_SCK, 1, 13)"),
+                                      ("NRF_PSEL(SPIM_MOSI, 1, 13)", "NRF_PSEL(SPIM_MOSI, 1, 15)")])
 def test_the_firmware_check_notices_a_changed_overlay(facts, old, new):
     overlay = (SHIELD / "cckb_click.overlay").read_text()
     assert old in overlay
@@ -726,10 +816,15 @@ def test_the_firmware_check_notices_a_changed_overlay(facts, old, new):
 
 
 def test_the_shield_is_cckbs_with_only_the_name_and_the_debounce_changed():
-    """回路が CCKB と同じなので、overlay・キーマップ・行列表は CCKB と同じ中身。違うのは名前と、タクトスイッチのデバウンスだけ。"""
+    """overlay・キーマップ・行列表は CCKB と同じ中身。違うのは名前と、タクトスイッチのデバウンスと、**行と SPI のピンと 595 の数珠つなぎの順**
+    （2026-11-19・XIAO Plus と拡張キット: 行のピン・CS の行・列の &shifter の番号。SCK・MOSI は末尾の pinctrl）。
+    ピンが基板の網と合うかは test_the_board_matches_the_firmware_pin_map が見る。"""
     def body(text):
-        return re.sub(r"/\*.*?\*/", "", text, count=1, flags=re.S).replace("cckb_click-transform", "cckb-transform").strip()
-    # overlay は「cckb-click だけ」の印より上が CCKB と同じ（下は SPI の MISO のプルダウン: 次の検査）
+        text = re.sub(r"/\*.*?\*/", "", text, flags=re.S).replace("cckb_click-transform", "cckb-transform")
+        text = re.sub(r"(row-gpios\s*=)[^;]*;", r"\1;", text)
+        text = re.sub(r"cs-gpios = [^;]*;|<&shifter \d+ GPIO_ACTIVE_HIGH>", "", text)
+        return re.sub(r"\s+", " ", text).strip()
+    # overlay は「cckb-click だけ」の印より上が CCKB と同じ（注釈・行のピン・CS と列の番号を除く。下は SPI のピンと MISO のプルダウン: 次の検査）
     ours_overlay = (SHIELD / "cckb_click.overlay").read_text()
     assert ours_overlay.count(CLICK_ONLY) == 1
     assert body(ours_overlay.split(CLICK_ONLY)[0]) == body((CCKB_SHIELD / "cckb.overlay").read_text())
@@ -774,31 +869,36 @@ def miso_problems(overlay, upstream, facts):
         if len(mine) != 2:
             out.append(f"{node}: overlay の組が {len(mine)} 個（SCK・MOSI の組と MISO の組の 2 つのはず）")
             continue
-        if set().union(*(p for p, _ in mine)) != set().union(*(p for p, _ in up)):
-            out.append(f"{node}: overlay のピン {sorted(set().union(*(p for p, _ in mine)))} がボードの定義と違う")
+        # 組の数とピンの種類はボードの定義と同じ（SCK・MOSI・MISO）。ピンは基板の網と合う: SCK・MOSI は 595 へ、MISO は空き
+        if {p[0] for p in set().union(*(p for p, _ in mine))} != {p[0] for p in set().union(*(p for p, _ in up))}:
+            out.append(f"{node}: overlay のピンの種類 {sorted(set().union(*(p for p, _ in mine)))} がボードの定義と違う")
+        net = {p["num"]: p["net"] for p in facts["pads"] if p["ref"] == "U_MCU"}
+        for kind, port, pin in set().union(*(p for p, _ in mine)):
+            pad = NRF_TO_XIAO.get((int(port), int(pin)))
+            want = {"SPIM_SCK": "SPI_SCK", "SPIM_MOSI": "SPI_MOSI", "SPIM_MISO": ""}[kind]
+            if pad is None or net.get(pad) != want:
+                out.append(f"{node}: {kind} の P{port}.{pin}（{pad}）の網が {net.get(pad)!r}（{want!r} のはず）")
         for pins, flags in mine:
             is_miso = {p[0] for p in pins} == {"SPIM_MISO"}
             if any(p[0] == "SPIM_MISO" for p in pins) and not is_miso:
                 out.append(f"{node}: MISO がほかのピンと同じ組（プルがほかのピンにも掛かる）")
             if flags != want_all | ({"bias-pull-down"} if is_miso else set()):
                 out.append(f"{node}: 組 {sorted(p[0] for p in pins)} の性質 {sorted(flags)}")
-    # D9（MISO = P1.14）は基板で何にも繋がっていない（だからプルが要る）
-    if any(p["ref"] == "U_MCU" and p["num"] == "D9" and p["net"] for p in facts["pads"]):
-        out.append("D9 に網がある（プルダウンを付ける前提が違う）")
     return out
 
 
 def test_the_unconnected_miso_pin_is_pulled_down(facts):
-    """A 軽微 1。外の事実 = ボードの pinctrl の写し（spi2 は SCK P1.13・MOSI P1.15・MISO P1.14）。"""
+    """A 軽微 1。外の事実 = ボードの pinctrl の写し（spi2 は SCK P1.13・MOSI P1.15・MISO P1.14）。2026-11-19 から、この基板は
+    SCK P1.14（D9）・MOSI P1.13（D8）・MISO P1.15（D10・空き）に置き直している（overlay の末尾）。"""
     overlay = (SHIELD / "cckb_click.overlay").read_text()
     upstream = UPSTREAM_PINCTRL.read_text()
     assert miso_problems(overlay, upstream, facts) == []
     assert pinctrl_groups(upstream, "spi2_default") == [({("SPIM_SCK", "1", "13"), ("SPIM_MOSI", "1", "15"), ("SPIM_MISO", "1", "14")}, set())]
     # 壊すと落ちる: ピンを取り違える・プルダウンを消す・MISO を SCK と同じ組に戻す
-    assert miso_problems(overlay.replace("NRF_PSEL(SPIM_MISO, 1, 14)", "NRF_PSEL(SPIM_MISO, 1, 12)"), upstream, facts)
+    assert miso_problems(overlay.replace("NRF_PSEL(SPIM_MISO, 1, 15)", "NRF_PSEL(SPIM_MISO, 1, 13)"), upstream, facts)   # D8 = MOSI の網
     assert miso_problems(overlay.replace("\t\tbias-pull-down;\n", "", 1), upstream, facts)
     f = copy.deepcopy(facts)
-    next(p for p in f["pads"] if p["ref"] == "U_MCU" and p["num"] == "D9")["net"] = "X"
+    next(p for p in f["pads"] if p["ref"] == "U_MCU" and p["num"] == "D10")["net"] = "X"
     assert miso_problems(overlay, upstream, f)
 
 
@@ -1166,43 +1266,25 @@ def test_the_edge_check_notices_a_moved_switch(facts, dx, words):
     assert ("枠の外面" in " ".join(bad)) == (dx == 1.0), bad
 
 
-def frozen_problems(facts, rec):
-    """SPI・595 どうし・電源の枝は、監査した板（rec["source_sha256"]）で Freerouting が引いた形のまま（pcb/freerouted.json）。
-    その網の線・ビアが、記録と過不足なく同じ（決まった形で引く区間は除く: 記録に無い線は、click_routes の計画に無ければ指摘）。"""
-    out = []
-    nets = {t["net"] for t in rec["tracks"]}
-    key = lambda n, layer, a, b: (n, layer) + tuple(sorted([(round(a[0], 3), round(a[1], 3)), (round(b[0], 3), round(b[1], 3))]))   # noqa: E731
-    have = {key(t["net"], t["layer"], t["a"], t["b"]) for t in facts["tracks"] if t["net"] in nets}
-    want = {key(t["net"], t["layer"], t["a"], t["b"]) for t in rec["tracks"]}
-    if want - have:
-        out.append(f"記録の線 {len(want - have)} 本が板に無い: {sorted(want - have)[:3]}")
-    vh = {(v["net"], round(v["pos"][0], 3), round(v["pos"][1], 3)) for v in facts["vias"] if v["net"] in nets}
-    vw = {(v["net"], round(v["at"][0], 3), round(v["at"][1], 3)) for v in rec["vias"]}
-    if vw - vh:
-        out.append(f"記録のビア {len(vw - vh)} 個が板に無い: {sorted(vw - vh)[:3]}")
-    for n in ("SPI_SCK", "SPI_MOSI", "CS", "U1_U2"):               # 決まった形で引く区間の無い網は、線の数まで同じ
-        if sum(1 for k in have if k[0] == n) != sum(1 for k in want if k[0] == n):
-            out.append(f"{n}: 板の線 {sum(1 for k in have if k[0] == n)} 本・記録 {sum(1 for k in want if k[0] == n)} 本")
-    return out
+def diagonal_tracks(facts):
+    """GND 以外の線で、縦でも横でもない物（2026-11-19 から全部の網を決まった形で引く: click_routes.plan。
+    前は SPI・電源の枝を Freerouting が引いて、595 の角で斜めの線とビアが絡んでいた。docs/kits-study.md §8.1）。
+    GND は除く（パッドから最寄りのビアへのスタブは斜めでよい）。"""
+    return [(t["net"], t["layer"], t["a"], t["b"]) for t in facts["tracks"]
+            if t["net"] != "GND" and abs(t["a"][0] - t["b"][0]) > 1e-3 and abs(t["a"][1] - t["b"][1]) > 1e-3]
 
 
-def test_the_freerouted_branches_are_the_audited_ones(facts):
-    rec = json.loads((PCB / "freerouted.json").read_text())
-    assert frozen_problems(facts, rec) == []
-    assert rec["source_sha256"].startswith("4dc68901") and {t["net"] for t in rec["tracks"]} == {"SPI_SCK", "SPI_MOSI", "CS", "U1_U2", "V3V3", "VBAT_SW"}
-    route = json.loads((PCB / "route.json").read_text())
-    assert route["freerouted"] == "replayed" and route["freerouted_from"] == rec["source_sha256"]
-    # 電池の＋は Freerouting の線ではなく、決まった形（直角の 8 区間・ビア 2 個）
+def test_every_signal_track_runs_straight_and_nothing_is_autorouted(facts):
+    assert diagonal_tracks(facts) == []
+    assert json.loads((PCB / "route.json").read_text())["routing"] == "planned"
+    # 電池の＋も決まった形（直角の 8 区間・ビア 2 個）
     vin = [t for t in facts["tracks"] if t["net"] == "VBAT_IN"]
     assert len(vin) == 8 and all(t["a"][0] == t["b"][0] or t["a"][1] == t["b"][1] for t in vin)
     assert sum(1 for v in facts["vias"] if v["net"] == "VBAT_IN") == 2
-    # 壊すと落ちる: 記録の線を 1 本動かす・板の SPI の線を 1 本足す
-    bad = copy.deepcopy(rec)
-    bad["tracks"][0]["a"][0] += 0.5
-    assert any("板に無い" in b for b in frozen_problems(facts, bad))
+    # 壊すと落ちる: 斜めの SPI の線を 1 本足す
     f = copy.deepcopy(facts)
-    f["tracks"].append(dict(net="CS", layer="F.Cu", a=[0.0, 0.0], b=[1.0, 0.0], w=0.2))
-    assert any("CS" in b for b in frozen_problems(f, rec))
+    f["tracks"].append(dict(net="SPI_SCK", layer="F.Cu", a=[0.0, 0.0], b=[1.0, 1.0], w=0.2))
+    assert diagonal_tracks(f)
 
 
 # ---------------------------------------------------------------------------
@@ -1217,7 +1299,7 @@ def test_the_committed_boards_and_records_are_fresh(tmp_path):
     # 板を作り直し、作るたびにバイト列は変わる（全検査を通しで回したときだけ、ここが偽の赤になった）
     before = boardhash.fingerprint(UNROUTED)
     assert rec["unrouted_fingerprint"] == before, "未配線の板を作り直した後、配線し直していない"
-    assert rec["unconnected"] == 0 and rec["freerouting"] == "freerouting-2.3.0.jar"
+    assert rec["unconnected"] == 0 and rec["routing"] == "planned"
     keep = UNROUTED.read_bytes()
     try:
         r = subprocess.run([paths.KICAD_PYTHON, "-m", "foundry.pcb", "cckb-click"], cwd=ROOT, capture_output=True, text=True)

@@ -65,8 +65,8 @@ TCA_AT = (-36.92, -40.77)    # 手前の段の 2.25u のキーの中（tca_candi
 TCA_ROT = 90                 # 90° 回す: 幅の広いキーの真ん中のランドと空きランドの間に、595 と同じように置く（ランドどうしを
                              # 結ぶ線は本体の下＝ピンの列の間をくぐる）。回さないと、どのキーの穴の中でもスイッチのコートヤードと重なった
 TCA_PITCH, TCA_ROW, TCA_PAD = 0.65, 2.8625, (1.475, 0.4)
-TCA_PINS = {"RESET": 3, "SD0": 4, "SC0": 5, "SD1": 6, "SC1": 7, "SD2": 9, "SC2": 10, "SCL": 14, "SDA": 15}   # TI SCPS205B §5
-CH = {"左": 0, "手前": 1, "右": 2}
+TCA_PINS = {"RESET": 3, "SD0": 4, "SC0": 5, "SD1": 6, "SC1": 7, "SD2": 9, "SC2": 10, "SD3": 11, "SC3": 12, "SCL": 14, "SDA": 15}   # TI SCPS205B §5
+CH = {"左": 3, "手前": 0, "右": 1}       # click_circuit.PORTS と同じ（2026-11-19 に基板の上の向きで選び直した）
 
 # --- 磁石コネクタ（SAMZO PR5W・図面 GA02103-P001）-------------------------------------------
 A_DEPTH, A_HALF, A_PITCH, A_LAND, A_DRILL, A_LEG_D = 4.0, 19.5 / 2, 2.5, 1.30, 0.85, 0.7
@@ -945,3 +945,68 @@ if __name__ == "__main__":
                 tt["gnd_pad_vias"].append([list(p), spot])
         (OUT / "trial.json").write_text(json.dumps(tt, ensure_ascii=False))
     draw_trial(m["g"], res, tp, lp, scan, OUT / "trial_routes.png", note="判定は DRC（kits_drc_trial.py）")
+
+
+# --- 本番の置き場所を探す（2026-11-19・案 D の本番化）---------------------------------------------
+# 足跡の大きさ（KiCad の標準・lib の物を pcbnew で読んで測った値。回さない向き）: (コートヤードの半幅・半高, [パッドの中心・大きさ])
+PART_FP = {
+    "0402": ((0.975, 0.515), [((-0.51, 0.0), (0.54, 0.64)), ((0.51, 0.0), (0.54, 0.64))]),
+    "uson10": ((0.955, 1.545), [((sx * 0.385, (k - 2) * 0.5), (0.3, 0.55)) for sx in (-1, 1) for k in range(5)]),
+}
+
+
+def _rot(fp, deg):
+    (hw, hh), pads = PART_FP[fp]
+    if deg % 180 == 0:
+        return (hw, hh), pads
+    return (hh, hw), [((-y, x), (h, w)) for (x, y), (w, h) in pads]
+
+
+def place_spots(d, want, taken=(), step=0.25, pad_clear=0.3):
+    """部品を 1 つずつ、目標の点にいちばん近い置ける所へ: tests の placement_problems と同じ条件（コートヤードがキーの穴の中・
+    柱・押さえの足・ねじの穴から 0.2 以上）＋ ほかのコートヤードと重ならない（置いた物も足していく）＋ パッドのまわり pad_clear に
+    表の銅が無い（GND のビアは配線の後で打ち直すので見ない）。want = [(参照名, 足跡, 目標の点)]。{参照名: (x, y, 度)}。"""
+    import click_layout as LY
+    from foundry.project import load
+    lay = LY.Layout(load("cckb-click"))
+    s = lay.s
+    posts = lay.post_rects()
+    circles = [(c, s.HOLDDOWN_D / 2) for _, c, kind in lay.screws() if kind == "holddown"] + \
+              [(c, s.SCREW_HOLE_D / 2 + 0.2) for _, c, kind in lay.screws()]
+    m = base_maps(without_gnd_vias(d))
+    g = m["g"]
+    dF = edt(m["cuF"])
+    boxes = [tuple(c["box"]) for c in d["courtyards"]] + list(taken)
+    holes = [lay.hole(k) for k in lay.keys]
+    out = {}
+
+    def copper_gap(b):
+        i0, j0 = g.ij((b[0], b[3]))
+        i1, j1 = g.ij((b[2], b[1]))
+        return dF[max(i0, 0):i1 + 1, max(j0, 0):j1 + 1].min()
+    for ref, fp, (tx, ty) in want:
+        best = None
+        for deg in (0, 90):
+            (hw, hh), pads = _rot(fp, deg)
+            for h in holes:
+                for x in np.arange(h[0] + hw, h[2] - hw + 1e-9, step):
+                    for y in np.arange(h[1] + hh, h[3] - hh + 1e-9, step):
+                        dist = np.hypot(x - tx, y - ty)
+                        if best is not None and dist >= best[0]:
+                            continue
+                        box = (x - hw, y - hh, x + hw, y + hh)
+                        if any(LY.rect_gap(box, p) < 0.2 for p in posts):
+                            continue
+                        if any(LY.circle_rect_gap(c, r, box) < 0.2 for c, r in circles):
+                            continue
+                        if any(LY.rect_gap(box, b) < 0.0 for b in boxes):
+                            continue
+                        if any(copper_gap((x + px - w / 2, y + py - hh2 / 2, x + px + w / 2, y + py + hh2 / 2)) < pad_clear + SAFE
+                               for (px, py), (w, hh2) in pads):
+                            continue
+                        best = (dist, round(float(x), 3), round(float(y), 3), deg, box)
+        if best is None:
+            raise SystemExit(f"{ref}: 置ける所が無い")
+        out[ref] = best[1:4]
+        boxes.append(best[4])
+    return out
