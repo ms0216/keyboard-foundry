@@ -2,12 +2,12 @@
   "board": "cckb-click_main.kicad_pcb",
   "unrouted": "cckb-click_main.kicad_pcb",
   "unrouted_fingerprint": "2cb1ecf4aefeb9d06fd08d4f4a29734bcad36f6321e58355c0450e4d876536cc",
-  "unrouted_sha256": "e6b1c5c4587e8e7f487b1ebf34fd1d7cd49d695205accefeec0f3bb53366bd22",
+  "unrouted_sha256": "f51379968f1c5868bb156fee752ab10727951a05322ed942863fb6fce2422364",
   "routing": "planned",
-  "matrix_segments": 825,
-  "matrix_vias": 126,
-  "power_segments": 50,
-  "gnd_fanout": 19,
+  "matrix_segments": 822,
+  "matrix_vias": 135,
+  "power_segments": 68,
+  "gnd_fanout": 16,
   "ring": {
     "奥": [
       4,
@@ -26,11 +26,11 @@
       11
     ]
   },
-  "fence": 248,
-  "grid": 694,
+  "fence": 247,
+  "grid": 693,
   "band_vias_removed": 31,
   "island_vias": 6,
-  "second_island_vias": 3,
+  "second_island_vias": 2,
   "declared_vias": 1,
   "single_via_islands": [
     {
@@ -52,11 +52,6 @@
       "layer": "F.Cu",
       "area_mm2": 2.64,
       "length_mm": 2.14
-    },
-    {
-      "layer": "F.Cu",
-      "area_mm2": 7.88,
-      "length_mm": 3.45
     },
     {
       "layer": "F.Cu",

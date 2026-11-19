@@ -2,13 +2,13 @@
 
     PART = (参照名, 種類, {ピン名: ネット名})      種類は foundry/pinmap.py の PINS のキー
 
-**電気の設計は CCKB と同じ**（projects/cckb/circuit.py。ピンも同じなので ZMK のシールドは同じ形）。違うのは部品だけ:
+**電気の設計は CCKB と同じ**（projects/cckb/circuit.py）。違うのは部品と、XIAO のピンの割り当て（2026-11-19・基板の上の行き先の向きで選んだ）と、拡張キット（kits）:
 
     CR1632 ＋（クリップ）→ 電源スイッチ MSK12C02（2 共通 → 3）→ VBAT_SW ┬ 1MΩ → VBAT_SENSE（D0）→ 1MΩ → GND
                                                                       └ D_PWR（BAT46W）A→K → V3V3（XIAO の 3V3）
     CR1632 − → 基板の裸の銅 → GND。**XIAO の BAT には何も繋がない**
     載せないコンデンサのランド: C_BAT（VBAT_SW–GND）・C_3V3（V3V3–GND）。JLC は実装しない
-    行 5 本 ROW0..4 → XIAO D2..D6。列 15 本 ← 74LVC595 ×2（SPI: SCK=D9・MOSI=D19・CS=D18。MOSI → U2 → U1。2026-11-19 に CCKB から変えた）
+    行 5 本 ROW0..4 → XIAO D1・D12・D2・D17・D19。列 15 本 ← 74LVC595 ×2（SPI: SCK=D9・MOSI=D8・CS=D18。MOSI → U2 → U1）
     キーごとに BAT46W（col2row: COL → スイッチ → A→K → ROW）
     幅の広いキー 11 個は、真ん中のスイッチと**並列の空きランド**が左右にある（SWA{i}・SWB{i}。JLC は実装しない）
     電源スイッチの枠（4）は GND（図面の回路図）
@@ -124,7 +124,7 @@ def kits():
             # 付けるときの接点の順番（GND より先に信号が触れうる）と静電気の後の電流を抑える直列（見直し 4 回目）
             ("R_SDA_" + x, "res_100", {"1": f"TCA_SDA_{x}", "2": f"PORT_SDA_{x}"}),
             ("R_SCL_" + x, "res_100", {"1": f"TCA_SCL_{x}", "2": f"PORT_SCL_{x}"}),
-            # INT: 口のそばで直列 1k（入口で絞る）・XIAO の近くで GND への 1nF（長い高インピーダンスの線の雑音と静電気。見直し 3 回目 重要 2・
+            # INT: 口のそばで直列 1k（入口で絞る）・XIAO の側で GND への 1nF（右と手前は XIAO から線で 27・21 mm。左は XIAO のまわりに置ける穴が無く、左の縁の線の途中・XIAO から 37.5 mm。長い高インピーダンスの線の雑音と静電気。見直し 3 回目 重要 2・
             # 利用者と確かめた置き方 2026-11-19）。引き上げ 1M（10k だと接点がまたがれた間ずっと 0.24 mA。kits-study §8）
             ("R_INT_" + x, "res_1k", {"1": f"INT_{x}", "2": f"PORT_INT_{x}"}),
             ("C_INT_" + x, "cap_1n", {"1": f"INT_{x}", "2": "GND"}),
