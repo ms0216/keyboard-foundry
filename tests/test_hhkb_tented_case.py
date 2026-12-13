@@ -202,3 +202,50 @@ def test_the_insert_holes_keep_clear_of_the_magnets():
         for hx, hy in g.db_holes(h):
             for mx, my in g.magnet_points(h):
                 assert ((hx - mx) ** 2 + (hy - my) ** 2) ** 0.5 > (S.M2_INSERT_D + S.MAGNET[0]) / 2 + 1.2, (h, hx, mx)
+
+
+def test_the_left_pod_is_off_the_stand():
+    """左の親指の島（床の窓あり）は台の上に載らない（窓の下が机まで空いている）。"""
+    x0, y0, x1, y1 = g.body_rect("left")
+    kx, ky = S.THUMB_POD["left"]["keys"]["dial"]
+    assert ky + 7.0 < y0, (ky, y0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", S.TENT_SET)
+@pytest.mark.parametrize("half", HALVES)
+def test_the_palm_rest_continues_the_plate(half, deg):
+    """手のひらの台の上面の外側の縁が、台に載せた体のプレートの面の延長（＋PALM_RISE）にある。"""
+    x0, _, x1, _ = g.body_rect(half)
+    edge = x0 if half == "left" else x1
+    L = g.body_to_desk(half, deg)
+    plate_edge = (L * g.Pos(edge, 0, 0)).position          # プレートの面（体の座標 z=0）の外側の縁
+    t = g.math.radians(deg)
+    want = plate_edge.Z - (plate_edge.X - edge) * g.math.tan(t) * (1 if half == "left" else -1) \
+        + S.PALM_RISE / g.math.cos(t)
+    palm = g.palm_part(half, deg)
+    # 外側の縁の真上を上から突いた高さ
+    bb = palm.bounding_box()
+    probe = g.Pos(edge + (0.5 if half == "left" else -0.5), (bb.min.Y + bb.max.Y) / 2, 0) * g.Box(0.2, 0.2, 400)
+    got = (palm & probe).bounding_box().max.Z
+    assert abs(got - want) < 0.5, (got, want)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", S.TENT_SET)
+def test_the_palm_rest_example_clears_the_cup(deg):
+    L = g.body_to_desk("right", deg)
+    assert (g.palm_part("right", deg) & (L * g.tb.body_cutout())).volume <= TOUCH
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("half", HALVES)
+def test_the_palm_rest_can_slide_up_to_the_body(half):
+    """手のひらの台を体の手前の縁まで寄せても、玉の受け・親指の島・体・台のどれにも当たらない。"""
+    deg = S.TENT_DEG
+    L = g.body_to_desk(half, deg)
+    palm = g.palm_part(half, deg)
+    gap = g.body_rect(half)[1] - palm.bounding_box().max.Y
+    palm = g.Pos(0, gap - 0.5, 0) * palm
+    others = [L * g.body_part(half), g.tent_part(half, deg)] + ([L * g.tb.body_cutout()] if half == "right" else [])
+    assert all((palm & o).volume <= TOUCH for o in others)

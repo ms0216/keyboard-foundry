@@ -55,7 +55,7 @@ def mocks(half):
 
 
 COLORS = {"body": "#3b3f46", "plate": "#9aa3ad", "lid": "#555b63", "tent": "#c8b38a", "pcb": "#2e7d32", "sockets": "#7cb342",
-          "caps": "#e8e4da", "battery": "#d84315", "db": "#1565c0", "ball": "#b0bec5", "cup": "#7e57c2"}
+          "caps": "#e8e4da", "battery": "#d84315", "db": "#1565c0", "ball": "#b0bec5", "cup": "#7e57c2", "palm": "#a1887f"}
 
 
 def tmesh(part, path):
@@ -76,6 +76,7 @@ def scene(deg, gap=40.0):
         for name, p in parts.items():
             meshes[f"{half}_{name}"] = tmesh(Pos(shift, 0, 0) * (L * p), tmp / f"{half}_{name}.stl")
         meshes[f"{half}_tent"] = tmesh(Pos(shift, 0, 0) * g.tent_part(half, deg), tmp / f"{half}_tent.stl")
+        meshes[f"{half}_palm"] = tmesh(Pos(shift, 0, 0) * g.palm_part(half, deg), tmp / f"{half}_palm.stl")
     return meshes
 
 
@@ -110,7 +111,7 @@ def section(meshes, y, path, title):
     for kind, c in COLORS.items():
         ax.plot([], [], color=c, lw=3, label={"body": "体", "plate": "プレート", "lid": "コブの蓋", "tent": "テントの台",
                                                "pcb": "本体基板", "sockets": "基板の裏の部品", "caps": "キーキャップ", "battery": "電池",
-                                               "db": "子基板", "ball": "玉", "cup": "玉の受け"}[kind])
+                                               "db": "子基板", "ball": "玉", "cup": "玉の受け", "palm": "手のひらの台"}[kind])
     ax.legend(loc="upper left", fontsize=8, ncol=9)
     ax.set_aspect("equal")
     ax.set_title(title)
@@ -135,7 +136,7 @@ def main():
     fig.savefig(p, dpi=100)
     plt.close(fig)
     print("描いた", p)
-    for y, what in ((0.0, "ホーム段"), (S.TB_BALL_CENTER[1], "玉の中心"), (70.0, "奥のコブ")):
+    for y, what in ((0.0, "ホーム段"), (S.TB_BALL_CENTER[1], "玉の中心"), (70.0, "奥のコブ"), (-150.0, "手のひらの台")):
         p = OUT / f"section_{int(deg)}_y{int(y)}.png"
         section(meshes, y, p, f"断面 y = {y:g}（{what}）・テント {deg:g}°")
         print("描いた", p)

@@ -235,6 +235,9 @@ def body_part(half):
         for name, (kx, ky) in S.THUMB_POD["left"]["keys"].items():
             if name == "dial":
                 body = body - cyl(kx, ky, -S.POD_TOP_T - 1, 1, S.EC11_HOLE_D)
+                # 床の窓: EC11 は天板の下へ本体と足で 10mm 余り出て、島の中の深さ（天板の下から床まで）を越える。
+                # 島の下は台の外（机まで空いている）なので、足の先と配線を床の下へ逃がす
+                body = body - box(kx - 7.0, ky - 7.0, BODY_BOTTOM - 1, kx + 7.0, ky + 7.0, FLOOR_TOP + EPS)
             else:
                 body = body - box(kx - SW.cutout / 2, ky - SW.cutout / 2, -S.POD_TOP_T - 1,
                                   kx + SW.cutout / 2, ky + SW.cutout / 2, 1)
@@ -339,6 +342,46 @@ def tent_part(half, deg):
     return part
 
 
+def home_x(half):
+    """ホーム段の手の中心の x（ホーム段のキーの x の平均。体の座標）。"""
+    keys = P.pieces()[half]
+    pos, _ = centered(keys)
+    home = [p[0] for p, k in zip(pos, keys) if abs(p[1]) < 1e-6]
+    return sum(home) / len(home)
+
+
+def palm_part(half, deg):
+    """手のひらの台（机の座標・体の外側の縁が x0/x1 にある姿。y は体の手前に置いた一例）。
+    上面 = プレートの面の延長 + PALM_RISE。外側の縁から手の中心を PALM_PAST_HAND 越えるまで。
+    中は壁 TENT_WALL でくり抜き、手前の端を閉じる（台と同じく端を下に立てて刷る）。"""
+    x0, y0, x1, _ = body_rect(half)
+    t = math.radians(deg)
+    lift = (0 - BODY_BOTTOM + S.PALM_RISE) / math.cos(t)       # 体の底の線からプレートの面まで（鉛直）
+
+    def top(u):
+        return S.TENT_EDGE_H + u * math.tan(t) + lift
+
+    W = (home_x(half) - x0 if half == "left" else x1 - home_x(half)) + S.PALM_PAST_HAND
+    # 内側の端は、体の手前へ出る物（右は体の下へ出るカップ、左は親指の島）の外 3mm で止める:
+    # 体の手前のどこへ滑らせても当たらない
+    ex0, ey0, ex1, ey1 = thumb_extension(half)
+    front = tb.body_cutout() if half == "right" else box(ex0, ey0, BODY_BOTTOM, ex1, ey1, 0)
+    low = (body_to_desk(half, deg) * front) & box(x0 - 50, -300, -1, x1 + 50, 300, top(W) + 1)
+    lb = low.bounding_box()
+    W = min(W, (lb.min.X - 3.0 - x0) if half == "left" else (x1 - (lb.max.X + 3.0)))
+    w = S.TENT_WALL
+    outline = [(0, 0), (W, 0), (W, top(W)), (0, top(0))]
+    hole = [(w, w), (W - w, w), (W - w, top(W - w) - w / math.cos(t)), (w, top(w) - w / math.cos(t))]
+    sgn, edge = (1.0, x0) if half == "left" else (-1.0, x1)
+    yb = y0 - 5.0 - S.PALM_D            # 体の手前 5mm に置いた一例（左は親指の島の外、右はカップの外なので当たらない）
+
+    def placed(pts, ya, d):
+        poly = Polygon(*[(edge + sgn * u, v) for u, v in pts], align=None)
+        return Pos(0, ya, 0) * extrude(Plane.XZ * poly, amount=d, dir=(0, 1, 0))
+
+    return placed(outline, yb, S.PALM_D) - placed(hole, yb + w, S.PALM_D)
+
+
 def body_to_desk(half, deg):
     """体の座標 → 机の座標の Location（外側の底の縁が机の外側の縁 (0, TENT_EDGE_H) に来る）。"""
     x0, y0, x1, y1 = body_rect(half)
@@ -378,7 +421,7 @@ PRINT_DIR = BUILD / "hhkb_tented"     # tools/kb hhkb_tented slice が読む場�
 def print_pose(name, part):
     """刷る向き。体・蓋は底を下（体の座標のまま）、プレートは上面を下。台は端（y の小さい側）を下に立てる:
     断面がそのまま床の形になり、張り出しが無い（くり抜きも縦の筒になる）。"""
-    if name.startswith("tent"):
+    if name.startswith(("tent", "palm")):
         part = Rot(90, 0, 0) * part
     elif name == "plate":
         part = Rot(180, 0, 0) * part        # 柱が下へ出るので、上面をベッドに
@@ -398,6 +441,7 @@ def main(argv=None):
         parts = {"plate": plate_part(half), "body": body_part(half), "lid": lid_part(half)}
         for deg in S.TENT_SET:
             parts[f"tent{int(deg)}"] = tent_part(half, deg)
+            parts[f"palm{int(deg)}"] = palm_part(half, deg)
         for name, part in parts.items():
             part = print_pose(name, part)
             path = PRINT_DIR / f"case_{half}_{name}.stl"
