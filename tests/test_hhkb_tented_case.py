@@ -25,6 +25,15 @@ FFC_SLACK = 2.0     # FFC 80mm は横へ 2mm 振れても撓んで届く（HHKB 
 TOUCH = 0.05        # 体積 mm³ 以下を「当たっていない」とみなす（面の接しの数値の揺れ）
 
 
+# 仮部品どうしでも当たってはいけない組（基板と裏の部品のように接して当然の組は入れない）
+MOCK_PAIRS = ({"battery", "db"}, {"ball", "cup"}, {"battery", "xiao"}, {"battery", "ffc"},
+              # 親指の島: 差し込む側・口とソケット・ネジの頭、エンコーダとスイッチの胴・柱、線と本体基板の裏
+              {"pod_plug", "pod_sockets"}, {"pod_plug", "pod_screws"}, {"pod_conn", "pod_sockets"},
+              {"pod_conn", "pod_screws"}, {"encoder", "pod_switches"}, {"encoder", "pod_screws"},
+              {"encoder", "pod_sockets"}, {"cable", "sockets"}, {"cable", "ffc"}, {"cable", "db"},
+              {"cable", "pcb"}, {"cable", "battery"}, {"pod_plug", "pcb"}, {"pod_plug", "sockets"})
+
+
 def overlaps(half):
     """{(a, b): 重なりの体積 mm³}。刷る部品と仮部品の組み合わせ全部（体の座標）。"""
     parts = {"body": g.body_part(half), "plate": g.plate_part(half), "lid": g.lid_part(half)}
@@ -35,7 +44,7 @@ def overlaps(half):
     solids = {**parts, **m}
     for i, a in enumerate(names):
         for b in names[i + 1:]:
-            if a in m and b in m and {a, b} not in ({"battery", "db"}, {"ball", "cup"}, {"battery", "xiao"}, {"battery", "ffc"}):
+            if a in m and b in m and {a, b} not in MOCK_PAIRS:
                 continue        # 仮部品どうし（基板と裏の部品は接して当然）
             try:
                 v = (solids[a] & solids[b]).volume
@@ -205,7 +214,7 @@ def test_the_insert_holes_keep_clear_of_the_magnets():
 
 
 def test_the_left_pod_is_off_the_stand():
-    """左の親指の島（床の窓あり）は台の上に載らない（窓の下が机まで空いている）。"""
+    """左の親指の島は台の上に載らない（島の床は体の底のまま台の外へ出る。台の天板を島の形に削らずに済む）。"""
     x0, y0, x1, y1 = g.body_rect("left")
     kx, ky = S.THUMB_POD["left"]["keys"]["dial"]
     assert ky + 7.0 < y0, (ky, y0)
@@ -340,7 +349,12 @@ def test_the_plate_ledge_runs_all_round(half):
     z = g.PLATE_BOTTOM - 0.5
     pts = [(x, sy * (hi - m)) for x in frange(-wi + 3, wi - 3, 5) for sy in (-1, 1)] \
         + [(sx * (wi - m), y) for y in frange(-hi + 3, hi - 3, 5) for sx in (-1, 1)]
-    missing = [(round(x, 1), round(y, 1)) for x, y in pts if not body.is_inside(g.Vector(x, y, z))]
+    # 左の手前の縁の、島の線の溝（幅 POD_SLOT_W）の所だけは棚が無い。そこはプレートが縁にならず、島の天板（舌）へ
+    # 続いている（プレートと 1 枚）ので、棚が無くても縁が落ちない
+    slot = g.pod_slot().bounding_box() if half == "left" else None
+    skip = [(x, y) for x, y in pts if slot and slot.min.X - 0.5 <= x <= slot.max.X + 0.5 and y < -hi + S.LEDGE_W]
+    assert len(skip) <= 3, skip
+    missing = [(round(x, 1), round(y, 1)) for x, y in pts if (x, y) not in skip and not body.is_inside(g.Vector(x, y, z))]
     assert not missing, missing
 
 
@@ -355,3 +369,91 @@ def test_the_palm_rest_reaches_past_the_hand_centre(half):
     want = g.home_x(half) + (S.PALM_PAST_HAND if half == "left" else -S.PALM_PAST_HAND)
     assert abs(inner - want) < 0.5, (inner, want)
     assert g.palm_notch(half, deg) >= 15.0
+
+
+# ---------------------------------------------------------------------------
+# 左の親指の島（決定記録 2026-12-14-thumb-pod）: 線の道・差し込む余地・エンコーダの窓・柱
+# ---------------------------------------------------------------------------
+
+def cable_hits():
+    c = g.pod_geom.cable()
+    m = r.mocks("left")
+    return {"body": (g.body_part("left") & c).volume, "plate": (g.plate_part("left") & c).volume,
+            **{k: (m[k] & c).volume for k in ("pcb", "sockets", "ffc", "db", "battery", "pod_pcb")}}
+
+
+@pytest.mark.slow
+def test_the_pod_cable_has_a_clear_route_to_the_daughterboard():
+    """島の口 → 体の手前の壁の溝 → 内側の壁ぎわの溝（本体基板の縁の外・棚の下）→ コブの床 → 子基板の口まで、
+    線の束（3.0 × 1.6 の角棒）を、体・プレート・本体基板と裏の部品・FFC・子基板・電池のどれも塞がない。
+    本体基板の下は床まで 1.0 しかないので、基板の下は通さない（道は基板の外形の外だけ）。"""
+    hits = cable_hits()
+    assert all(v <= TOUCH for v in hits.values()), hits
+
+
+@pytest.mark.slow
+def test_the_route_check_notices_a_missing_channel(monkeypatch):
+    monkeypatch.setattr(g, "side_channel", lambda: g.box(0, 0, 0, 0.1, 0.1, 0.1))
+    assert cable_hits()["body"] > TOUCH
+
+
+@pytest.mark.slow
+def test_the_cable_is_held_in_the_channel():
+    """線を溝に留める物がある: 内側の縁の低い堤（床から 0.9・本体基板の下のソケットの下端の 0.1 下）と、
+    溝の上に残した棚（45° の天井）。溝の真ん中の上（天井より上）と堤の中を、体の中身として突く。"""
+    body = g.body_part("left")
+    xa, wi = g.pod_geom.channel_x()
+    for y in (-40.0, 0.0, 40.0):
+        assert body.is_inside(g.Vector(xa - g.POD_RIB[0] / 2, y, g.FLOOR_TOP + 0.5)), ("堤", y)
+        assert body.is_inside(g.Vector(wi - 0.5, y, g.FLOOR_TOP + S.POD_CHANNEL_H[0] + 1.5)), ("棚", y)
+        assert not body.is_inside(g.Vector((xa + wi) / 2, y, g.FLOOR_TOP + 0.8)), ("溝", y)
+    assert g.FLOOR_TOP + g.POD_RIB[1] < g.SOCKET_BOTTOM
+
+
+@pytest.mark.slow
+def test_the_plug_slot_is_wide_enough(monkeypatch):
+    """差し込む側（幅 10.0）ごと、島の基板を上から体へ落とせる（溝が壁と棚を床から天板の下まで抜く）。
+    溝を差し込む側より狭くすると、体と差し込む側が当たる（検査が効いている）。"""
+    plug = g.pod_geom.plug()
+    assert (g.body_part("left") & plug).volume <= TOUCH
+    lowered = g.Pos(0, 0, 3.0) * plug      # 落とす途中（3mm 上）でも壁に当たらない
+    assert (g.body_part("left") & lowered).volume <= TOUCH
+    monkeypatch.setattr(S, "POD_SLOT_W", 8.0)
+    assert (g.body_part("left") & plug).volume > TOUCH
+
+
+@pytest.mark.slow
+def test_the_encoder_window_clears_the_encoder(monkeypatch):
+    """エンコーダは基板にはんだ付けした爪と足だけで留まり、天板の窓には触れない（窓を狭めると当たる）。"""
+    enc = r.mocks("left")["encoder"]
+    assert (g.plate_part("left") & enc).volume <= TOUCH
+    monkeypatch.setattr(S, "ENC_OPEN_GAP", -0.5)
+    assert (g.plate_part("left") & enc).volume > TOUCH
+
+
+@pytest.mark.slow
+def test_the_pod_posts_carry_inserts_and_meet_the_board():
+    """島の基板の取付穴の真上に柱があり、柱は基板の上面まで届き、インサートの下穴が天板の上面を抜けない。"""
+    plate = g.plate_part("left")
+    for x, y in S.POD_HOLES:
+        assert plate.is_inside(g.Vector(x + S.M2_INSERT_D / 2 + 0.6, y, g.PCB_TOP + 0.2)), (x, y, "柱が無い")
+        assert not plate.is_inside(g.Vector(x, y, g.PCB_TOP + S.POD_INSERT_DEPTH - 0.2)), (x, y, "下穴が浅い")
+        assert plate.is_inside(g.Vector(x, y, -0.3)), (x, y, "下穴が天板の上面を抜けた")
+    assert S.POD_SCREW_L - S.PCB_T <= S.POD_INSERT_DEPTH and S.POD_SCREW_L - S.PCB_T >= 1.5
+
+
+def test_the_pod_board_fits_inside_the_pod():
+    """島の基板は島の内側（壁の内面と体の手前の外面）に収まる（0.3 以上空く）。"""
+    ix0, iy0, ix1, iy1 = g.pod_inner()
+    x0, y0, x1, y1 = S.POD_PCB
+    assert x0 - ix0 >= 0.3 and ix1 - x1 >= 0.3 and y0 - iy0 >= 0.3 and iy1 - y1 >= 0.3
+
+
+def test_the_pod_fit_check_notices_a_big_board(monkeypatch):
+    monkeypatch.setattr(S, "POD_PCB", (17.0, -83.2, 76.0, -57.0))
+    ix0, iy0, ix1, iy1 = g.pod_inner()
+    assert ix1 - S.POD_PCB[2] < 0.3
+
+
+def test_the_spine_floor_in_the_route_is_the_case_value():
+    assert abs(g.pod_geom.spine_floor() - g.SPINE_FLOOR) < 1e-9

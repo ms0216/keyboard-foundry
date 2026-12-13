@@ -1,0 +1,12 @@
+{
+  "board": "pod.kicad_pcb",
+  "fingerprint": "a815f75029d1c2f4a9a01bdd4c42fef0190c8eb7cea9a0176c5134bbf5082461",
+  "violations": 0,
+  "unconnected": 0,
+  "warnings": 2,
+  "warning_kinds": {
+    "hole_to_hole": 2
+  },
+  "violation_kinds": [],
+  "details": []
+}
