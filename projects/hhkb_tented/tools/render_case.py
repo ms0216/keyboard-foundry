@@ -75,6 +75,7 @@ def mocks(half):
     if half == "right":
         out["ball"] = Pos(*S.TB_BALL_CENTER) * Sphere(S.TB_BALL_D / 2)
         out["cup"] = g.tb.to_body(g.tb.cup())
+        out["cable"] = g.tb_cable()      # センサーの線（体の中の、床に沿う区間）
     return out
 
 
@@ -182,7 +183,7 @@ def section(meshes, y, path, title):
                                                "xiao": "XIAO", "ffc": "FFC",
                                                "pod_pcb": "島の基板", "pod_sockets": "島のソケット", "pod_switches": "クリックの胴",
                                                "encoder": "ダイヤル", "knob": "つまみ", "pod_conn": "島の口", "pod_plug": "線の差し込み側",
-                                               "pod_screws": "島のネジ", "cable": "島の線", "plug": "付属品の線"}[kind])
+                                               "pod_screws": "島のネジ", "cable": "線（島・センサー）", "plug": "付属品の線"}[kind])
     ax.legend(loc="upper left", fontsize=8, ncol=9)
     ax.set_aspect("equal")
     ax.set_title(title)
@@ -208,7 +209,7 @@ def main():
     plt.close(fig)
     print("描いた", p)
     for y, what in ((0.0, "ホーム段"), (S.TB_BALL_CENTER[1], "玉の中心"), (70.0, "奥のコブ"), (-150.0, "手のひらの台"),
-                    (-67.0, "親指の島のキー"), (-59.0, "親指の島の口")):
+                    (-67.0, "親指の島のキー"), (-59.0, "親指の島の口"), (50.35, "本体基板の奥の縁と棚の間・線の道")):
         p = OUT / f"section_{int(deg)}_y{int(y)}.png"
         section(meshes, y, p, f"断面 y = {y:g}（{what}）・テント {deg:g}°")
         print("描いた", p)
