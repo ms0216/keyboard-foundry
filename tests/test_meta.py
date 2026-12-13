@@ -27,7 +27,9 @@ PY_FILES = sorted(p for d in ("foundry", "tests", "tools", "projects") for p in 
 
 # import 名 → 配布名（一致しないものだけ）
 DIST = {"PIL": "pillow", "yaml": "PyYAML", "mpl_toolkits": "matplotlib"}
-KICAD_ONLY = {"pcbnew"}
+# KiCad の Python の中だけにある。kikit は面付け（projects/hhkb_tented/tools/panelize.py）が使い、KiCad の Python へ
+# `python3.9 -m pip install --user kikit` で入れる（1.8.1・2026-12-14）。venv と CI には入れない
+KICAD_ONLY = {"pcbnew", "kikit"}
 # Blender の Python の中だけで動く（projects/*/tools/blend_assembly.py）。pip では入らない
 BLENDER_ONLY = {"bpy", "mathutils"}
 # listed の依存が連れてくるもの。**どれが連れてくるかを書く。**

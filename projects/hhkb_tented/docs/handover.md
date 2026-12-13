@@ -2,7 +2,7 @@
 
 > **2026-12-14 時点の要約。**HHKB 分割機の左右の本体基板をそのまま使い、傾けた（テントした）
 > ケースと右手の親指のトラックボール（55mm）、左手の親指のクリック 2 つとダイヤルを足した機種。
-> 新しく要る基板は 3 種類: **左右共通の子基板**（同じ板を 2 枚・決定記録 2026-12-14-daughterboard）・左の親指の島の基板（決定記録 2026-12-14-thumb-pod）・トラックボールのセンサー基板（siderakb pmw3610-pcb v2.1 から起こした自前の板 pcb/tb_sensor・trackball.md §8）。どれも JLC に実装込みで発注し（別々の注文を 1 つのカートで。子基板と島の面付けは見積もりを見て決める・決定記録 2026-12-14-co-order）、XIAO・ダイヤル・センサーは手ではんだ。センサー PMW3610 とレンズの手配は未決（trackball.md §4）。ケース・台・手のひらの台・玉の受けは刷る。どれもまだ現物は無い。
+> 新しく要る基板は 3 種類: **左右共通の子基板**（同じ板を 2 枚・決定記録 2026-12-14-daughterboard）・左の親指の島の基板（決定記録 2026-12-14-thumb-pod）・トラックボールのセンサー基板（siderakb pmw3610-pcb v2.1 から起こした自前の板 pcb/tb_sensor・trackball.md §8）。どれも JLC に実装込みで発注し（子基板と島は 1 枚に面付けした pcb/panel_db_pod、センサー基板は別の注文。同じカートで・決定記録 2026-12-14-co-order）、XIAO・ダイヤル・センサーは手ではんだ。センサー PMW3610 とレンズの手配は未決（trackball.md §4）。ケース・台・手のひらの台・玉の受けは刷る。どれもまだ現物は無い。
 
 ## いまの状態
 
@@ -27,6 +27,7 @@ K1 Max で 1 台ぶん（左右・角度 1 つ）の目安: 体 2h16＋2h40・�
     .venv/bin/python3 projects/hhkb_tented/study/tent_tradeoff.py   # 角度の判断材料の図
     "$KICAD_PYTHON" projects/hhkb_tented/tools/gen_db.py            # 左右共通の子基板（配線まで）
     "$KICAD_PYTHON" projects/hhkb_tented/tools/gen_pod.py           # 左の親指の島の基板（配線まで）
+    "$KICAD_PYTHON" projects/hhkb_tented/tools/panelize.py          # 子基板と島を 1 枚に面付け（発注するのはこれ。KiKit が要る）
     tools/kb hhkb_tented drc | render | parts | gate | slice
     .venv/bin/pytest tests -q -k hhkb_tented
 
