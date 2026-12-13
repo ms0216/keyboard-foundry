@@ -26,17 +26,21 @@ def test_every_config_cmake_reads_is_declared_in_kconfig():
 
 def test_every_source_cmake_adds_exists():
     srcs = re.findall(r"^\s+([\w/]+\.c)\)?\s*$", (FW / "CMakeLists.txt").read_text(), re.M)
-    assert len(srcs) == 3 and all((FW / s).exists() for s in srcs), srcs
+    assert len(srcs) == 4 and all((FW / s).exists() for s in srcs), srcs
 
 
 def test_the_driver_and_the_binding_agree_on_the_compatible():
-    binding = next((FW / "dts" / "bindings").rglob("*.yaml"))
-    compat = yaml.safe_load(binding.read_text())["compatible"]
-    drv = re.search(r"#define DT_DRV_COMPAT (\w+)", (FW / "drivers" / "battery_alkaline.c").read_text())
-    assert drv.group(1) == re.sub(r"[,-]", "_", compat)
-    assert binding.stem == compat
+    """定義（yaml）ごとに、同じ compatible を名乗るドライバが 1 つあり、Kconfig がそれを見ている。"""
+    bindings = sorted((FW / "dts" / "bindings").rglob("*.yaml"))
+    drivers = {re.search(r"#define DT_DRV_COMPAT (\w+)", p.read_text()).group(1): p
+               for p in (FW / "drivers").glob("*.c")}
+    assert len(bindings) == len(drivers) == 2, (bindings, drivers)
     kc = (FW / "Kconfig").read_text()
-    assert f"DT_HAS_{re.sub(r'[,-]', '_', compat).upper()}_ENABLED" in kc
+    for binding in bindings:
+        compat = yaml.safe_load(binding.read_text())["compatible"]
+        assert binding.stem == compat
+        assert re.sub(r"[,-]", "_", compat) in drivers, compat
+        assert f"DT_HAS_{re.sub(r'[,-]', '_', compat).upper()}_ENABLED" in kc
 
 
 def test_the_module_is_registered():

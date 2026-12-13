@@ -1,12 +1,14 @@
 /*
- * hhkb_tented 左半分。分割の中央側（セントラル）。HHKB の左の本体基板と子基板そのまま（XIAO nRF52840）。
+ * hhkb_tented 左半分。分割の中央側（セントラル）。本体基板は HHKB の左のまま、子基板は左右共通の新しい板
+ * （XIAO nRF52840 **Plus**・決定記録 docs/decisions/2026-12-14-daughterboard.md）。
  *
- * 27 キー＋手配線の 3 つ（左・右・中クリック）。列は 595 の出力 0..5（6・7 は空き）。
- * ダイヤル（A = D4・B = D9）。右から届くトラックボールの動きを、ここでマウスとして出す。
- * 行・列は HHKB の hhkb_split_left.overlay と同じ（spec.ZMK["pins"]["left"] が出所。tests/test_hhkb_tented_zmk.py が突き合わせる）。
+ * 27 キー（行列）＋親指の島の 3 つ（左・右・中クリック。XIAO の端子に直結）＋ダイヤル。
+ * 列は 595 の出力 0..5（6・7 は空き）。行・列は HHKB の hhkb_split_left.overlay と同じ
+ * （spec.ZMK["pins"]["left"] が出所。tests/test_hhkb_tented_zmk.py が突き合わせる）。
+ * 親指の島の端子は spec.ACC_PORT / POD_PINS / POD_KEYS が出所（子基板の 7 ピンの口の 5〜7 番）。
+ * 右から届くトラックボールの動きを、ここでマウスとして出す。
  */
 
-#include <dt-bindings/pinctrl/nrf-pinctrl.h>
 #include "hhkb_tented.dtsi"
 
 &kscan0 {
@@ -28,6 +30,48 @@
 		;
 };
 
+/ {
+	chosen {
+		zmk,kscan = &kscan_left;
+	};
+
+	/*
+	 * 親指の島のクリック 3 つ。押すと GND に落ちる。XIAO の内蔵のプルアップで引く（押していない間は電流 0）。
+	 * 並び順が列番号（spec.POD_KEYS の順）: 左クリック = 口の 6 番 = D19（P1.07）・右クリック = 7 番 = D18
+	 * （P1.05）・中クリック（ダイヤルの押し込み）= 5 番 = D13（P1.01）。割り込みで起きる（常時走査しない）。
+	 */
+	kscan_pod: kscan_pod {
+		compatible = "zmk,kscan-gpio-direct";
+		wakeup-source;
+		input-gpios
+			= <&gpio1 7 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>
+			, <&gpio1 5 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>
+			, <&gpio1 1 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>
+			;
+	};
+
+	/*
+	 * 行列（27 キー）と親指の島（3 つ）を 1 つの読み取りにまとめる（ZMK の zmk,kscan-composite）。
+	 * 島は行 5 の列 0..2（transform の最後の 3 つ）。寝かせるとき・起こすときは、まとめ役が子の
+	 * wakeup を入れ替える（zmk の app/module/drivers/kscan/kscan_composite.c）ので、子にも wakeup-source。
+	 */
+	kscan_left: kscan_left {
+		compatible = "zmk,kscan-composite";
+		wakeup-source;
+		rows = <6>;
+		columns = <6>;
+
+		matrix {
+			kscan = <&kscan0>;
+		};
+
+		pod {
+			kscan = <&kscan_pod>;
+			row-offset = <5>;
+		};
+	};
+};
+
 /* ダイヤルは左だけ（定義は hhkb_tented.dtsi）。 */
 &left_encoder {
 	status = "okay";
@@ -36,27 +80,6 @@
 /* 右のトラックボールの動きを受けてマウスとして出す（定義は hhkb_tented.dtsi・層ごとの上書きはキーマップ）。 */
 &trackball_listener {
 	status = "okay";
-};
-
-/*
- * D9（P1.14）を spi2 の MISO から外す（左だけ）。ボード定義（zmkfirmware/zephyr v4.1.0+zmk-fixes の
- * boards/seeed/xiao_ble/xiao_ble-pinctrl.dtsi の spi2_default / spi2_sleep）は P1.14 を MISO に掴み、
- * sleep では入力バッファを切る。ダイヤルの B 相を GPIO として読むので渡さない
- * （HHKB の hhkb_split_left.overlay と同じ形。595 は書くだけで MISO を使わない）。
- */
-&spi2_default {
-	group1 {
-		psels = <NRF_PSEL(SPIM_SCK, 1, 13)>,
-			<NRF_PSEL(SPIM_MOSI, 1, 15)>;
-	};
-};
-
-&spi2_sleep {
-	group1 {
-		psels = <NRF_PSEL(SPIM_SCK, 1, 13)>,
-			<NRF_PSEL(SPIM_MOSI, 1, 15)>;
-		low-power-enable;
-	};
 };
 
 /*

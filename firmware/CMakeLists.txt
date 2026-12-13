@@ -16,7 +16,7 @@
 zephyr_include_directories(${CMAKE_SOURCE_DIR}/include)
 
 if(CONFIG_FOUNDRY_BATTERY_ALKALINE OR CONFIG_FOUNDRY_LOW_BATTERY_SOFT_OFF
-   OR CONFIG_FOUNDRY_STATUS_LED)
+   OR CONFIG_FOUNDRY_STATUS_LED OR CONFIG_FOUNDRY_ENCODER_GATED)
   zephyr_library()
   zephyr_library_sources_ifdef(CONFIG_FOUNDRY_BATTERY_ALKALINE
                                drivers/battery_alkaline.c)
@@ -24,4 +24,6 @@ if(CONFIG_FOUNDRY_BATTERY_ALKALINE OR CONFIG_FOUNDRY_LOW_BATTERY_SOFT_OFF
                                src/low_battery_off.c)
   zephyr_library_sources_ifdef(CONFIG_FOUNDRY_STATUS_LED
                                src/status_led.c)
+  zephyr_library_sources_ifdef(CONFIG_FOUNDRY_ENCODER_GATED
+                               drivers/encoder_gated.c)
 endif()

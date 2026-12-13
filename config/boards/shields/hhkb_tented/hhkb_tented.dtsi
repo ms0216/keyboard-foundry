@@ -7,14 +7,15 @@
  * 足したのは 3 つ: 左のダイヤル（エンコーダ）、右のトラックボールを左へ送る口（input-split）、
  * 左でそれを受けてマウスとして出す口（input-listener）。
  *
- * ピン（XIAO nRF52840 の D0..D10。役目は左右とも HHKB と同じ。行の並びだけ左右で違う）
+ * ピン（XIAO nRF52840 Plus の D0..D10。役目は左右とも HHKB と同じ。行の並びだけ左右で違う）
  *   D0        電池電圧（1MΩ + 1MΩ の分圧・AIN0）
  *   D1,D2,D3,D5,D6  行 0..4（並びは左右の overlay の row-gpios が正。spec.ZMK["pins"] と同じ）
- *   D4        左: ダイヤルの A 相／右: トラックボールの MISO（P0.04。右の XIAO Plus・FFC へは出さない）
+ *   D4        子基板の 7 ピンの口の 3 番。左: ダイヤルの A 相／右: トラックボールの MISO（FFC へは出さない）
  *   D7        595 の CS（ラッチ）
  *   D8 / D10  595 の SPI の SCK / MOSI（xiao_spi = spi2）
- *   D9        左: ダイヤルの B 相（左の overlay が spi2 の MISO から外す）／右: 使わない（HHKB の SPARE2）
- * 右のトラックボールは**専用の SPI（spi0）**で、XIAO Plus の増えた端子を使う（右の overlay）。
+ *   D9        使わない（HHKB の SPARE2。FFC の 6 番へ出るが本体基板では露出ビアで終わる）
+ * **左右とも XIAO nRF52840 Plus**（同じ子基板。決定記録 2026-12-14-daughterboard）。増えた端子は子基板の
+ * 7 ピンの口へ出る（spec.ACC_PORT）: 右はトラックボールの専用の SPI（spi0）、左は親指の島（ダイヤル・クリック 3 つ）。
  */
 
 #include <dt-bindings/zmk/matrix_transform.h>
@@ -38,17 +39,18 @@
 	};
 
 	/*
-	 * 左のダイヤル: 秋月 105770（EC11 互換・24 クリック / 24 パルス）。A = D4・B = D9。
-	 * **内蔵のプルアップは使わない（外付け 100kΩ ×2）。**止まっているとき B 相が閉じたままになりうり、
-	 * 内蔵の約 13kΩ だと約 0.19mA が流れ続ける（HHKB の hhkb_split.dtsi の記録）。
-	 * steps は 1 回転のパルス × 4。値の出所は spec.ENCODER。右では status を okay にしない
-	 * （右の D4 はトラックボールの MISO）。
+	 * 左のダイヤル: 秋月 105770（EC12PL・24 クリック / 24 パルス）。親指の島の基板から子基板の 7 ピンの口へ:
+	 * A 相 = 口の 3 番 = D4（P0.04）・B 相 = 口の 4 番 = D11（P0.15）。値の出所は spec.ENCODER。
+	 * **止まっている間に電流を流さない読み方**（foundry,encoder-gated・firmware/drivers/encoder_gated.c。
+	 * HHKB の実機で動いた B 案）: A は内蔵のプルアップで引き（クリックで止まった位置で必ず開いている相）、
+	 * B は読む瞬間だけドライバが引く。ZMK 標準の alps,ec11 は B が閉じた位置で止まると約 29µA 流れ続ける。
+	 * 右では status を okay にしない（右の D4 はトラックボールの MISO・D11 は SCK）。
 	 */
 	left_encoder: left_encoder {
-		compatible = "alps,ec11";
-		a-gpios = <&xiao_d 4 GPIO_ACTIVE_HIGH>;
-		b-gpios = <&xiao_d 9 GPIO_ACTIVE_HIGH>;
-		steps = <96>;
+		compatible = "foundry,encoder-gated";
+		a-gpios = <&gpio0 4 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		b-gpios = <&gpio0 15 GPIO_ACTIVE_LOW>;
+		steps = <24>;
 		status = "disabled";
 	};
 
@@ -84,8 +86,9 @@
 	/*
 	 * 電池の残量（firmware/ の foundry,battery-alkaline）。分圧 1MΩ + 1MΩ を D0（AIN0）で読む。
 	 * 値は HHKB の hhkb_split.dtsi と同じ（empty 2400 = HHKB の tools/circuit.py の BATT_V_MIN・
-	 * full 3300 = 新品アルカリ 1.65V × 2）。本体基板・左の子基板が HHKB のまま、電源の部品も同じ前提。
-	 * ⚠️ 右の子基板は新しく起こす（XIAO Plus）。分圧が D0 にあり定数が同じことは、その回路で確かめる。
+	 * full 3300 = 新品アルカリ 1.65V × 2）。本体基板は HHKB のまま、子基板の電源の部品も HHKB と同じ。
+	 * 子基板は左右とも新しく起こした共通の板（XIAO Plus）。分圧 1MΩ + 1MΩ → D0 は HHKB の子基板と同じ部品・結線
+	 * （tests/test_hhkb_tented_db.py が HHKB の板と突き合わせる）。
 	 * ボードの vbatt（XIAO 内蔵の分圧・P0.14 で入れる）と合体するので power-gpios を消す
 	 * （残したままだと測るたびに P0.14 を叩いて 10ms 待つ。HHKB 2026-08-11）。
 	 */

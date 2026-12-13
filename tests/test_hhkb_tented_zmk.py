@@ -1,6 +1,6 @@
 """hhkb_tented の ZMK シールドが spec.py と同じことを言っているか。
 
-**ピンの出所は spec.py だけ**（ZMK["pins"]・EXTRA_KEYS・ENCODER・TRACKBALL）。シールドのファイルを
+**ピンの出所は spec.py だけ**（ZMK["pins"]・ACC_PORT・POD_PINS・POD_KEYS・ENCODER・TRACKBALL）。シールドのファイルを
 文字として読み、spec と突き合わせる。どれかが片方だけ直されると、ビルドは緑のまま、押したキーと
 違うキーが出る・玉が動かない、が起きる。
 
@@ -90,36 +90,112 @@ def disabled(text, label):
 
 # ---- 行列 ----
 
+def pod_rcs(project):
+    """親指の島のクリックの位置: 左の行列の行の数の次の行の、列 0..（spec.POD_KEYS の順）。"""
+    row = len(project.spec.ZMK["pins"]["left"]["rows"])
+    return [(row, i) for i in range(len(project.spec.POD_KEYS))]
+
+
 def check_transform(text, project):
     rcs = transform_rcs(text)
     generated = transform_rcs(zmk.transform_dtsi(project))
-    extras = list(project.spec.EXTRA_KEYS["left"])
     assert rcs[:len(generated)] == generated, "61 個が生成器の出すもの（＝HHKB の map）と違う"
-    assert rcs[len(generated):] == extras, f"手配線の 3 つは EXTRA_KEYS の順で最後に: {rcs[len(generated):]}"
+    assert rcs[len(generated):] == pod_rcs(project), f"親指の島の 3 つは POD_KEYS の順で最後に: {rcs[len(generated):]}"
     assert len(rcs) == 61 + 3
+    assert prop_int(text, "rows") == len(project.spec.ZMK["pins"]["left"]["rows"]) + 1
 
 
-def test_the_transform_is_the_generated_61_then_the_extra_keys(project):
+def test_the_transform_is_the_generated_61_then_the_pod_keys(project):
     check_transform(TRANSFORM, project)
-
-
-def test_the_extra_keys_sit_in_empty_cells_of_the_left_matrix(project):
-    """手配線のマスは、左の本体基板でキーの付いていないマス（同じマスを 2 つが取ると片方は読めない）。"""
-    _, used = project.matrix("left")
-    for rc in project.spec.EXTRA_KEYS["left"]:
-        assert rc not in used, rc
-        assert rc[0] < len(project.spec.ZMK["pins"]["left"]["rows"])
-        assert rc[1] < len(project.spec.ZMK["pins"]["left"]["cols"])
 
 
 def test_broken_transform_is_caught(project):
     text = TRANSFORM.read_text(encoding="utf-8")
-    for bad in (text.replace("RC(4,2) RC(4,4) RC(4,5)", "RC(4,4) RC(4,2) RC(4,5)"),   # 順番
-                text.replace("RC(4,2) RC(4,4) RC(4,5)", ""),                          # 生成し直して消えた
+    for bad in (text.replace("RC(5,0) RC(5,1) RC(5,2)", "RC(5,1) RC(5,0) RC(5,2)"),   # 順番
+                text.replace("RC(5,0) RC(5,1) RC(5,2)", ""),                          # 生成し直して消えた
+                text.replace("rows = <6>", "rows = <5>"),                             # 行 5 が表の外
                 text.replace("RC(4,6)", "RC(4,7)")):                                  # 61 個の側
         assert bad != text
         with pytest.raises(AssertionError):
             check_transform(bad, project)
+
+
+# ---- 親指の島（XIAO の端子に直結・子基板の 7 ピンの口） ----
+
+def check_pod(text, project):
+    S = project.spec
+    pin_of = {name: n for n, name in S.POD_PINS.items()}
+    want = [S.ACC_PORT[pin_of[name]] for _, name in S.POD_KEYS]
+    t = _text(text)
+    pod = _block(t, r"kscan_pod\s*:\s*kscan_pod")
+    assert re.search(r'compatible\s*=\s*"zmk,kscan-gpio-direct"', pod)
+    assert gpio_list(pod, "input-gpios") == want
+    for e in re.findall(r"<([^>]*)>", re.search(r"input-gpios\s*=(.*?);", pod, re.S).group(1)):
+        assert "GPIO_ACTIVE_LOW" in e and "GPIO_PULL_UP" in e, e      # 押すと GND・内蔵で引く
+    comp = _block(t, r"kscan_left\s*:\s*kscan_left")
+    assert re.search(r'compatible\s*=\s*"zmk,kscan-composite"', comp)
+    assert prop_int(comp, "rows") == len(S.ZMK["pins"]["left"]["rows"]) + 1
+    assert prop_int(comp, "columns") >= max(len(S.ZMK["pins"]["left"]["cols"]), len(S.POD_KEYS))
+    assert re.search(r"kscan\s*=\s*<&kscan0>", _block(comp, r"matrix"))
+    child = _block(comp, r"pod")
+    assert re.search(r"kscan\s*=\s*<&kscan_pod>", child)
+    assert prop_int(child, "row-offset") == len(S.ZMK["pins"]["left"]["rows"])
+    # 寝ている間も押せば起きる: まとめ役と、子の両方に wakeup-source
+    for body in (pod, comp):
+        assert "wakeup-source" in body
+    assert "wakeup-source" in _block(_text(DTSI), r"kscan0\s*:\s*kscan_0")
+    assert re.search(r"zmk,kscan\s*=\s*&kscan_left\s*;", t)
+
+
+def test_the_pod_keys_are_the_port_pins_in_spec_order(project):
+    check_pod(LEFT.read_text(encoding="utf-8"), project)
+    assert "kscan_pod" not in _text(RIGHT) and "kscan_left" not in _text(RIGHT)
+
+
+@pytest.mark.parametrize("old,new", [
+    ("<&gpio1 7 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>\n\t\t\t, <&gpio1 5", "<&gpio1 5 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>\n\t\t\t, <&gpio1 7"),
+    ("row-offset = <5>", "row-offset = <4>"),
+    ("rows = <6>", "rows = <5>"),
+    ("zmk,kscan = &kscan_left;", "zmk,kscan = &kscan0;"),
+    ("<&gpio1 1 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>", "<&gpio1 1 GPIO_ACTIVE_LOW>"),
+])
+def test_broken_pod_is_caught(project, old, new):
+    text = LEFT.read_text(encoding="utf-8")
+    bad = text.replace(old, new)
+    assert bad != text, old
+    with pytest.raises(AssertionError):
+        check_pod(bad, project)
+
+
+# XIAO nRF52840 の D0..D10 → nRF の端子（Seeed の図・Zephyr の xiao_ble の connector）
+XIAO_D = {0: "&gpio0 2", 1: "&gpio0 3", 2: "&gpio0 28", 3: "&gpio0 29", 4: "&gpio0 4", 5: "&gpio0 5",
+          6: "&gpio1 11", 7: "&gpio1 12", 8: "&gpio1 13", 9: "&gpio1 14", 10: "&gpio1 15"}
+
+
+def _nrf(pin):
+    m = re.fullmatch(r"&xiao_d (\d+)", pin)
+    return XIAO_D[int(m.group(1))] if m else pin
+
+
+def test_no_left_pin_is_used_twice(project):
+    """左の XIAO の端子の役目が重ならない: 電池 D0・行 5 本・595 の CS / SCK / MOSI（D7・D8・D10）・
+    ダイヤル 2 本・親指の島 3 本。重なると、どちらかが読めないか、出力どうしがぶつかる。"""
+    S = project.spec
+    pins = ["&xiao_d 0", "&xiao_d 7", "&xiao_d 8", "&xiao_d 10", S.ENCODER["a"], S.ENCODER["b"]]
+    pins += S.ZMK["pins"]["left"]["rows"]
+    pin_of = {name: n for n, name in S.POD_PINS.items()}
+    pins += [S.ACC_PORT[pin_of[name]] for _, name in S.POD_KEYS]
+    nrf = [_nrf(p) for p in pins]
+    assert len(nrf) == len(set(nrf)) == 14, nrf
+    # ダイヤルと親指の島は子基板の口の 3〜7 番のちょうど 5 本
+    assert set(S.ACC_PORT.values()) == {S.ENCODER["a"], S.ENCODER["b"]} | {S.ACC_PORT[pin_of[n]] for _, n in S.POD_KEYS}
+
+
+def test_the_port_pins_mean_the_same_on_both_sides(project):
+    """右のトラックボールの 5 本も、同じ口の同じ番号（同じ子基板を左右で使うので）。"""
+    S, tb = project.spec, project.spec.TRACKBALL
+    assert [S.ACC_PORT[n] for n in (3, 4, 5, 6, 7)] == [tb["miso"], tb["sck"], tb["ncs"], tb["motion"], tb["nreset"]]
+    assert [S.POD_PINS[n] for n in (3, 4)] == ["ENC_A", "ENC_B"]
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
@@ -146,34 +222,40 @@ def test_the_right_half_is_offset_and_chains_two_595s(project):
 
 # ---- ダイヤル ----
 
-def test_the_encoder_is_the_spec_encoder(project):
-    e = project.spec.ENCODER
-    text = DTSI.read_text(encoding="utf-8")
+def check_encoder(text, left, right, e):
     assert gpio_list(text, "a-gpios") == [e["a"]]
     assert gpio_list(text, "b-gpios") == [e["b"]]
-    assert prop_int(text, "steps") == e["steps"]
-    assert prop_int(text, "triggers-per-rotation") == e["triggers_per_rotation"]
-    # 外付けのプルアップを使う（内蔵は使わない）
     enc = _block(_text(text), r"left_encoder\s*:\s*left_encoder")
-    assert "PULL" not in enc
-    # 左だけで動かす。右の D4 はトラックボールの MISO
-    assert re.search(r"&left_encoder\s*\{[^}]*status\s*=\s*\"okay\"", _text(LEFT))
-    assert "&left_encoder" not in _text(RIGHT)
+    assert re.search(r'compatible\s*=\s*"foundry,encoder-gated"', enc)
+    assert prop_int(enc, "steps") == e["steps"]
+    # A は内蔵のプルアップで引く。B は引かない（読む瞬間だけドライバが引く＝止まっている間は電流 0）
+    a = re.search(r"a-gpios\s*=\s*<([^>]*)>", enc).group(1)
+    b = re.search(r"b-gpios\s*=\s*<([^>]*)>", enc).group(1)
+    assert "GPIO_PULL_UP" in a and "GPIO_ACTIVE_LOW" in a
+    assert "PULL" not in b and "GPIO_ACTIVE_LOW" in b
+    # 左だけで動かす。右の D4 はトラックボールの MISO・D11 は SCK
+    assert re.search(r"&left_encoder\s*\{[^}]*status\s*=\s*\"okay\"", _text(left))
+    assert "&left_encoder" not in _text(right)
 
 
-def test_d9_is_released_from_spi_miso_on_the_left_only():
-    """左は D9（P1.14）をダイヤルの B 相に使うので、spi2 の pinctrl から MISO を外す（default も sleep も）。"""
-    left = _text(LEFT)
-    for state in ("spi2_default", "spi2_sleep"):
-        body = _block(left, "&" + state)
-        assert body and "SPIM_SCK, 1, 13" in body and "SPIM_MOSI, 1, 15" in body
-        assert "SPIM_MISO" not in body
+def test_the_encoder_is_the_spec_encoder(project):
+    e = project.spec.ENCODER
+    check_encoder(DTSI.read_text(encoding="utf-8"), LEFT.read_text(), RIGHT.read_text(), e)
+    assert prop_int(DTSI.read_text(), "triggers-per-rotation") == e["triggers_per_rotation"]
 
 
-def test_broken_encoder_pins_are_caught(project):
+@pytest.mark.parametrize("old,new", [
+    ("b-gpios = <&gpio0 15 GPIO_ACTIVE_LOW>", "b-gpios = <&gpio0 14 GPIO_ACTIVE_LOW>"),
+    ("b-gpios = <&gpio0 15 GPIO_ACTIVE_LOW>", "b-gpios = <&gpio0 15 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>"),
+    ('compatible = "foundry,encoder-gated"', 'compatible = "alps,ec11"'),
+    ("steps = <24>", "steps = <96>"),
+])
+def test_broken_encoder_is_caught(project, old, new):
     text = DTSI.read_text(encoding="utf-8")
-    bad = text.replace("&xiao_d 9 GPIO_ACTIVE_HIGH", "&xiao_d 8 GPIO_ACTIVE_HIGH")
-    assert bad != text and gpio_list(bad, "b-gpios") != [project.spec.ENCODER["b"]]
+    bad = text.replace(old, new)
+    assert bad != text, old
+    with pytest.raises(AssertionError):
+        check_encoder(bad, LEFT.read_text(), RIGHT.read_text(), project.spec.ENCODER)
 
 
 # ---- トラックボール ----
@@ -253,10 +335,10 @@ def test_every_layer_has_one_binding_per_transform_entry():
     assert len(layers) == 10
 
 
-def test_the_extra_keys_click_in_spec_order(project):
-    """62〜64 個目は EXTRA_KEYS の順（左・右・中クリック）。ふだんの 2 面とも。"""
+def test_the_pod_keys_click_in_spec_order(project):
+    """62〜64 個目は POD_KEYS の順（左・右・中クリック）。ふだんの 2 面とも。"""
     want = {"左": "LCLK", "右": "RCLK", "中": "MCLK"}
-    order = [want[label[0]] for label in project.spec.EXTRA_KEYS["left"].values()]
+    order = [want[label[0]] for label, _ in project.spec.POD_KEYS]
     layers = keymap_layers(KEYMAP.read_text(encoding="utf-8"))
     for name in ("base_mac", "base_win"):
         tail = layers[name][-3:]

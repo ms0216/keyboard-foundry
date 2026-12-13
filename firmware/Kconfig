@@ -68,3 +68,13 @@ config FOUNDRY_LOW_BATTERY_SOFT_OFF_SAMPLES
 	  一時的に下がることがあり、そこで落ちると誤動作に見える。
 	  ZMK の測定間隔（ZMK_BATTERY_REPORT_INTERVAL・既定 60 秒）× この回数
 	  だけ続いたら本物とみなす。
+
+config FOUNDRY_ENCODER_GATED
+	bool "止まっている間に電流を流さないロータリーエンコーダ"
+	default y
+	depends on DT_HAS_FOUNDRY_ENCODER_GATED_ENABLED
+	select SENSOR
+	help
+	  firmware/drivers/encoder_gated.c（HHKB 分割機の同じドライバを名前だけ替えて写した。
+	  HHKB の実機で動いた）。ZMK 標準の alps,ec11 は 2 相とも外付けのプルアップで常に引くので、
+	  b 相が閉じた位置で止まると、寝ている間も約 29µA 流れ続ける。こちらは b を読む瞬間だけ引く。
