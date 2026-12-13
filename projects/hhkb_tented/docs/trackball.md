@@ -110,7 +110,7 @@
 | センサー基板 | 自前の `pcb/tb_sensor.kicad_pcb`（§8）。JLC に面実装の部品（U2・C1〜C9・R1・J1）込みで発注。2 層・1.6mm | 1（JLC は 5 枚から） | JLCPCB | 部品の在庫・区分は §8 の表（2026-12-14 `jlcpcb_lookup`）。Extended は 3 点（U2・C1・J1） |
 | センサー | **PixArt PMW3610DM-SUDU**（DIP-16・自分ではんだ付け） | 1 | **未決（利用者が決める）**。下の「センサーとレンズの手に入れ方」 | JLC/LCSC C42442560 は在庫 0（2026-12-14） |
 | レンズ | **PixArt LM18-LSI**（PMW3610 用・はめ込み） | 1 | 同上 | siderakb の資料「PMW3610 must be used with an LM18-LSI lens」 |
-| センサーの線 | JST SH（1.0mm）7 ピン・**両端にハウジング・1 番どうしがつながる（同じ向き）**。JST 純正の **A07SR07SR30K254B**（254mm。要る長さ約 204mm＋余り・検査 test_the_sensor_cable_is_long_enough_for_the_route。末尾 A は Digi-Key で「Reversed」＝逆並びなので買わない） | 1（予備 1） | Digi-Key | 子基板の J_ACC とセンサー基板の J1 は同じ並び（検査 test_the_connector_pins_are_the_daughterboards_one_to_one）。逆向き（1 番と 7 番がつながる）の線は使えない |
+| センサーの線 | JST SH（1.0mm）7 ピン・**両端にハウジング・1 番どうしがつながる（同じ向き）**。JST 純正の **A07SR07SR30K254B**（254mm。要る長さ約 211mm（壁ぎわの溝を通る道・#7）＋余り・検査 test_the_sensor_cable_is_long_enough_for_the_route。末尾 A は Digi-Key で「Reversed」＝逆並びなので買わない） | 1（予備 1） | Digi-Key | 子基板の J_ACC とセンサー基板の J1 は同じ並び（検査 test_the_connector_pins_are_the_daughterboards_one_to_one）。逆向き（1 番と 7 番がつながる）の線は使えない |
 | M2 熱圧入インサート | 外径 3.2・長さ 3.0（`TB_INSERT_L`・[暫定]） | 7（カップの底 4・体 3） | 体と同じ品 | 型番を決めて図面で長さを確かめる |
 | M2×6 ネジ | 六角穴付き（頭 φ3.8） | 7 | モノタロウ・ミスミ | — |
 | M2 平座金 | JIS 小形丸（外径 4.5・厚み 0.3） | 4 | モノタロウ | 基板の F 面のパッドに乗らないこと（基板の実物で検査） |

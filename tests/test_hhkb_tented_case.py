@@ -437,7 +437,7 @@ def cable_hits():
 
 @pytest.mark.slow
 def test_the_pod_cable_has_a_clear_route_to_the_daughterboard():
-    """島の口 → 体の手前の壁の溝 → 内側の壁ぎわの溝（本体基板の縁の外・棚の下）→ コブの床 → 子基板の口まで、
+    """島の口 → 体の手前の壁の溝 → 内側の壁ぎわの溝（本体基板の縁の外・棚の下）→ 本体基板の奥の縁と棚の間 → FFC の上 → 子基板の口まで、
     線の束（3.0 × 1.6 の角棒）を、体・プレート・本体基板と裏の部品・FFC・子基板・電池のどれも塞がない。
     本体基板の下は床まで 1.0 しかないので、基板の下は通さない（道は基板の外形の外だけ）。"""
     hits = cable_hits()
@@ -446,8 +446,38 @@ def test_the_pod_cable_has_a_clear_route_to_the_daughterboard():
 
 @pytest.mark.slow
 def test_the_route_check_notices_a_missing_channel(monkeypatch):
-    monkeypatch.setattr(g, "side_channel", lambda: g.box(0, 0, 0, 0.1, 0.1, 0.1))
+    monkeypatch.setattr(g, "side_channel", lambda half="left": g.box(0, 0, 0, 0.1, 0.1, 0.1))
     assert cable_hits()["body"] > TOUCH
+
+
+def sensor_cable_hits():
+    c = g.tb_cable()
+    m = r.mocks("right")
+    return {"body": (g.body_part("right") & c).volume, "plate": (g.plate_part("right") & c).volume,
+            **{k: (m[k] & c).volume for k in ("pcb", "sockets", "ffc", "plug", "db", "battery", "cup")}}
+
+
+@pytest.mark.slow
+def test_the_sensor_cable_has_a_clear_route():
+    """右のセンサーの線: カップの線の溝の下 → 手前の帯 → 内側の壁ぎわの溝 → 本体基板の奥の縁と棚の間 → J_ACC の
+    プラグの前まで、線の束（3.0 × 1.6）を体・プレート・本体基板と裏の部品・FFC・プラグ・子基板・電池・カップの
+    どれも塞がない。2026-12-14 まで長さだけ測って形に当てておらず、本体基板の下（床まで 1.0）と FFC を通っていた。"""
+    hits = sensor_cable_hits()
+    assert all(v <= TOUCH for v in hits.values()), hits
+
+
+@pytest.mark.slow
+def test_the_sensor_route_check_notices_a_blocking_boss(monkeypatch):
+    monkeypatch.setattr(S, "CASE_SCREW_X", {**S.CASE_SCREW_X, "right": (-70.0, 0.0, 70.0)})
+    assert sensor_cable_hits()["body"] > TOUCH
+
+
+@pytest.mark.slow
+def test_the_sensor_route_check_notices_the_old_route_under_the_board(monkeypatch):
+    bx, by, _ = S.TB_BALL_CENTER
+    old = [(bx, -50.35, g.FLOOR_TOP + 0.8), (bx, 50.35, g.FLOOR_TOP + 0.8)]
+    monkeypatch.setattr(g, "tb_route_points", lambda: [(0, 0, 0)] + old)
+    assert sensor_cable_hits()["sockets"] > TOUCH
 
 
 @pytest.mark.slow
@@ -508,17 +538,13 @@ def test_the_pod_fit_check_notices_a_big_board(monkeypatch):
     assert ix1 - S.POD_PCB[2] < 0.3
 
 
-def test_the_spine_floor_in_the_route_is_the_case_value():
-    assert abs(g.pod_geom.spine_floor() - g.SPINE_FLOOR) < 1e-9
-
-
 def test_the_sensor_cable_is_long_enough_for_the_route():
     """右のセンサーの線: 道の長さ（カップの溝の下 → 床 → 本体基板の下 → 子基板の J_ACC）＋カップの中＋余り 20 ≦ 買う長さ。
-    2026-12-14 まで長さを誰も見ておらず、152mm の線を買う記述だった（要るのは約 204mm）。"""
+    2026-12-14 まで長さを誰も見ておらず、152mm の線を買う記述だった（要るのは約 211mm）。"""
     need = g.tb_cable_length()
     assert need + 20.0 <= S.TB_CABLE_L, need
     # 売っている長さ（JST 純正の B 品: 51・152・254・305）のどれか
-    assert S.TB_CABLE_L in (51.0, 152.0, 254.0, 305.0) and S.POD_CABLE_L in (51.0, 152.0, 254.0, 305.0)
+    assert S.TB_CABLE_L in (51.0, 152.0, 203.0, 254.0, 305.0) and S.POD_CABLE_L in (51.0, 152.0, 203.0, 254.0, 305.0)
 
 
 def test_the_cable_length_check_notices_a_short_cable(monkeypatch):

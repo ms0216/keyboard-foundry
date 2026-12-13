@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 from build123d import (Align, Axis, Box, Cylinder, Location, Plane, Polygon, Pos, Rot, Vector, extrude,
-                       export_stl, fillet)  # noqa: F401
+                       export_stl, fillet, mirror)  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -158,10 +158,11 @@ def pod_slot():
     return box(x0, pod_inner()[3] - EPS, FLOOR_TOP, x1, -hi + S.LEDGE_W + EPS, PLATE_BOTTOM)
 
 
-def side_channel():
+def side_channel(half="left"):
     """体の内側の壁ぎわの線の溝（手前の棚の内面から奥の棚の内面まで）。本体基板の縁と壁の間の 1.0 に、
-    棚の下を削って幅 POD_CHANNEL_W にする。天井は 45°（壁ぎわが低い）で、支え無しで刷れる。"""
-    w, h = plate_dims("left")
+    棚の下を削って幅 POD_CHANNEL_W にする。天井は 45°（壁ぎわが低い）で、支え無しで刷れる。
+    左は島の線、右はセンサーの線が通る（右は左の鏡。内側の壁は左が +x・右が −x）。"""
+    w, h = plate_dims(half)
     wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
     hw, hin = S.POD_CHANNEL_H
     xa = wi - S.POD_CHANNEL_W
@@ -169,17 +170,21 @@ def side_channel():
            (wi - S.LEDGE_W, FLOOR_TOP + hin), (xa, FLOOR_TOP + hin)]
     y0, y1 = -hi + S.LEDGE_W - EPS, hi - S.LEDGE_W + EPS
     poly = Polygon(*pts, align=None)
-    return Pos(0, y0, 0) * extrude(Plane.XZ * poly, amount=y1 - y0, dir=(0, 1, 0))
+    out = Pos(0, y0, 0) * extrude(Plane.XZ * poly, amount=y1 - y0, dir=(0, 1, 0))
+    return out if half == "left" else mirror(out, Plane.YZ)
 
 
 POD_RIB = (0.5, 0.9)   # 溝の内側の縁の低い堤（幅・床からの高さ）。本体基板の下（ソケットの下端の 0.1 下まで）で線を溝に留める
 
 
-def channel_rib():
-    w, h = plate_dims("left")
+def channel_rib(half="left"):
+    w, h = plate_dims(half)
     wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
     xa = wi - S.POD_CHANNEL_W
-    return box(xa - POD_RIB[0], -hi + S.LEDGE_W + 3.0, FLOOR_TOP - EPS, xa, hi - S.LEDGE_W - 3.0, FLOOR_TOP + POD_RIB[1])
+    # 両端は本体基板の縁まで（その外で線が内側へ折れて、基板と棚の間の隙を通る。pod_geom.route_points・tb_route_points）
+    s = 1 if half == "left" else -1
+    x0, x1 = sorted((s * (xa - POD_RIB[0]), s * xa))
+    return box(x0, -h / 2 + S.PCB_INSET_Y, FLOOR_TOP - EPS, x1, h / 2 - S.PCB_INSET_Y, FLOOR_TOP + POD_RIB[1])
 
 
 # ---------------------------------------------------------------------------
@@ -362,18 +367,34 @@ def wire_slot():
 
 
 def tb_route_points():
-    """右のセンサーの線の芯の通り道（体の座標・折れ点）。溝のいちばん下 → 溝を上って体の床 → 床を奥へ（本体基板の
-    下）→ 奥の棚で上げた床へ → 子基板の口 J_ACC の差し込む側の後ろ。カップの中で J1 から溝の下までは
-    TB_CABLE_IN_CUP で足す（route の外）。島の線（pod_geom.route_points）と同じ考え。"""
+    """右のセンサーの線の芯の通り道（体の座標・折れ点）。溝のいちばん下 → 溝を上って体の床 → 手前の帯（本体基板の
+    手前の縁と手前の棚の間）を内側の壁へ → 壁ぎわの溝（side_channel("right")）を奥へ → 本体基板の奥の縁と奥の棚
+    の間の隙を J_ACC の前まで → プラグの前の、線を曲げる所（plug_boxes の 2 つめ）へ上がって入る。
+    カップの中で J1 から溝の下までは TB_CABLE_IN_CUP で足す（route の外）。島の線（pod_geom.route_points）と同じ考え。
+
+    2026-12-14 まで、本体基板の下（ソケットの下端と床の間 1.0）を真っすぐ奥へ通し、コブの床で FFC を横切る道
+    だった。長さしか測っておらず、形の検査に入っていなかった（左の島の線の道を直したときに気づいた）。
+    右の J_ACC は FFC と内側の壁の間にあるので、壁ぎわを通れば FFC を越えずに届く。"""
     bx, by, _ = S.TB_BALL_CENTER
     yb = by + tb.P().r_out + S.TB_BODY_GAP + TB_WIRE_SLOT[1] / 2
     low = tb.body_cutout().bounding_box().min.Z
-    zf = FLOOR_TOP + 0.5
-    zs = SPINE_FLOOR + 0.5
-    back = plate_dims("right")[1] / 2 + S.CASE_GAP - S.LEDGE_W
+    cw, ct = pod_geom.CABLE
+    zf = FLOOR_TOP + ct / 2
+    w, h = plate_dims("right")
+    wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
+    cx = -(wi - S.POD_CHANNEL_W / 2)                       # 壁ぎわの溝の真ん中
+    pcb_y = h / 2 - S.PCB_INSET_Y                          # 本体基板の手前・奥の縁
+    yf = -(pcb_y + hi - S.LEDGE_W) / 2                     # 手前の帯の真ん中
+    yo = (pcb_y + hi - S.LEDGE_W) / 2                      # 奥の隙の真ん中
     ax, _ = db_to_body("right", *db_board()["parts"]["J_ACC"])
-    y_end = spine_layout("right")["db"][1] - S.ACC_PLUG_OUT - S.SH_PLUG[1]
-    return [(bx, yb, low), (bx, yb, zf), (bx, back, zf), (bx, back + 1.0, zs), (ax, back + 1.0, zs), (ax, y_end, zs)]
+    a = plug_boxes("right")[1]
+    return [(bx, yb, low), (bx, yb, zf), (bx, yf, zf), (cx, yf, zf), (cx, yo, zf), (ax, yo, zf),
+            (ax, a[1], (a[2] + a[5]) / 2)]
+
+
+def tb_cable():
+    """右のセンサーの線の束（体の中の、床に沿う区間）。検査で体・本体基板・FFC・プラグなどと当てる。"""
+    return pod_geom.cable(tb_route_points()[1:])
 
 
 def tb_cable_length():
@@ -442,7 +463,8 @@ def body_part(half):
         body = body - pod_slot() - side_channel()
         body = body + channel_rib()
     if half == "right":
-        body = body - tb.body_cutout() - wire_slot()
+        body = body - tb.body_cutout() - wire_slot() - side_channel("right")
+        body = body + channel_rib("right")
     # プレートを留めるボス（棚から床まで）とインサートの下穴。くり抜きのあとに足す（島の通り道に削られない）
     for x, y in case_screws(half):
         body = body + cyl(x, y, FLOOR_TOP - EPS, PLATE_BOTTOM, S.CASE_BOSS_D)

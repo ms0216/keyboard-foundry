@@ -49,10 +49,6 @@ def knob_top():
     return PCB_TOP + S.ENC_SHAFT[1] + S.KNOB_OVER_SHAFT
 
 
-def spine_floor():
-    return FLOOR_TOP + 1.3      # gen_case.SPINE_RAISE（検査が gen_case の値と突き合わせる）
-
-
 def _plate_half():
     """左のプレートの (幅 / 2, 奥行 / 2)（foundry.plate.plate_size と同じ式。build123d を読まないために写す）。"""
     from foundry.layout import centered
@@ -76,19 +72,30 @@ def db_end():
 
 def route_points():
     """線の芯の通り道（体の座標・折れ点）。島の口の差し込む側の後ろ → 体の手前の帯の床 → 内側の壁ぎわの溝 →
-    コブの上げた床 → 子基板の口の差し込む側の後ろ。"""
+    本体基板の奥の縁と奥の棚の間の隙（幅 3.35）へ折れる → FFC の手前で上がり、FFC とプラグの上（子基板の裏の高さ）
+    を越える → 子基板の口のプラグの前の、線を曲げる所（gen_case.plug_boxes の 2 つめ）へ下りて入る。
+
+    コブの床の上は FFC（子基板の J_MAIN から本体基板へ）が塞いでいて、J_ACC は FFC の向こう（内側）にある。
+    だから床を這わずに、FFC の上を越える（2026-12-14。床を這わせた道は FFC とプラグに 30・16mm³ 食い込んでいた）。"""
+    import gen_case as g
     xa, wi = channel_x()
     cx = (xa + wi) / 2
     cw, ct = CABLE
     zf = FLOOR_TOP + ct / 2
-    zs = spine_floor() + ct / 2
-    back = _plate_half()[1] + S.CASE_GAP - S.LEDGE_W      # 奥の棚の内面（ここからコブの床が上がる）
+    back = _plate_half()[1] + S.CASE_GAP - S.LEDGE_W      # 奥の棚の内面
+    pcb_back = _plate_half()[1] - S.PCB_INSET_Y            # 本体基板の奥の縁（基板と裏の部品はここまで）
+    yo = (pcb_back + back) / 2                             # 隙の真ん中（線の束の幅 3.0 が両側に 0.18 ずつ残る）
+    d = g.spine_layout("left")["db"]
+    zo = d[2] + ct / 2 + 0.05                              # 子基板の裏の高さ（プラグの上・FFC の上）に線の下面
+    jx = S.MAIN_JDB_KICAD["left"][0] - 150.0
+    mx = g.db_jmain_x("left")
+    x_up = max(jx, mx) + 3.25 + cw / 2 + 0.3                # FFC（幅 6.5）の外側で上がる
+    a = g.plug_boxes("left")[1]                            # プラグの前の、線を曲げる所
     plug_back = mouth_y() + S.POD_PLUG_ROOM
-    dbx, dby = db_end()
+    dbx, _ = db_end()
     return [(S.POD_CONN_X, plug_back, PCB_BOTTOM - S.SH_HEADER[2] / 2), (S.POD_CONN_X, plug_back + 1.0, zf),
-            (cx, plug_back + 1.0, zf), (cx, back - cw / 2 - 0.05, zf), (cx, back + cw / 2 + 0.05, zs),
-            # 子基板の口の差し込む側の後ろ（手前の端）。棚の内面より手前なら、上げた床の上で折り返して届く
-            (dbx, max(dby - S.SH_PLUG[1], back + cw / 2 + 0.05), zs)]
+            (cx, plug_back + 1.0, zf), (cx, yo, zf), (x_up, yo, zf), (x_up, yo, zo), (dbx, yo, zo),
+            (dbx, a[1], (a[2] + a[5]) / 2)]
 
 
 def route_length():
@@ -145,13 +152,14 @@ def plug():
     return _box(S.POD_CONN_X - w / 2, m + 0.01, zc - t / 2, S.POD_CONN_X + w / 2, m + S.POD_PLUG_ROOM, zc + t / 2)
 
 
-def cable():
-    """線の束（CABLE の角棒）を route_points の折れ点ごとに箱でつないだもの（検査で通す）。最初の区間（差し込む側の
-    すぐ後ろ）は plug() が、床の段を上がる所は線が撓んで越えるので、箱にしない。"""
-    p = route_points()
+def cable(p=None):
+    """線の束（CABLE の角棒）を折れ点（既定は route_points）ごとに箱でつないだもの（検査で通す）。最初の区間（差し込む
+    側のすぐ後ろ）は plug() が、高さの変わる所は線が撓んで越えるので、箱にしない。p を渡すときは最初の区間を除いて渡す。"""
+    if p is None:
+        p = route_points()[1:]
     cw, ct = CABLE
     out = None
-    for a, b in zip(p[1:], p[2:]):
+    for a, b in zip(p, p[1:]):
         if a[2] != b[2]:
             continue
         seg = _box(min(a[0], b[0]) - cw / 2, min(a[1], b[1]) - cw / 2, a[2] - ct / 2,
