@@ -1,0 +1,12 @@
+{
+  "board": "tb_sensor.kicad_pcb",
+  "fingerprint": "eba4c244b7ac3d458135ef5e668cbfe6e46507b833f8998a4d9ed0289cb414fe",
+  "violations": 0,
+  "unconnected": 0,
+  "warnings": 3,
+  "warning_kinds": {
+    "silk_edge_clearance": 3
+  },
+  "violation_kinds": [],
+  "details": []
+}
