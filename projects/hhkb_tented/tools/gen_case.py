@@ -21,7 +21,7 @@ import re
 import sys
 from pathlib import Path
 
-from build123d import (Align, Axis, Box, Cylinder, Location, Plane, Polygon, Pos, Rot, extrude,
+from build123d import (Align, Axis, Box, Cylinder, Location, Plane, Polygon, Pos, Rot, Vector, extrude,
                        export_stl, fillet)  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -56,7 +56,8 @@ BODY_BOTTOM = FLOOR_TOP - S.FLOOR_T
 PLATE_BOTTOM = -SW.plate_t
 SPINE_RAISE = 1.3          # コブの床を上げる量（磁石の穴 2.1 の上に床を 1.2 残す＝0.4 ノズルで 6 層）
 SPINE_FLOOR = FLOOR_TOP + SPINE_RAISE
-LID_LAP = 3.0              # コブの開口の縁に残す天板の幅（蓋が載る）
+LID_LAP = 1.0              # コブの開口の縁に残す天板の幅（蓋が載る）。3.0 だと子基板のネジの真上に 1.3 かかり、
+                           # インサートもネジも真上から入らなかった（独立の見直し 2026-12-14）。蓋は 2 本のネジのボスでも受ける
 LID_T = 1.6
 
 
@@ -89,6 +90,12 @@ def rounded_box(x0, y0, z0, x1, y1, z1, r):
 # プレート: foundry のプレート ＋ 本体基板を締める柱 ＋ 体へ留めるネジ穴
 # ---------------------------------------------------------------------------
 
+def case_screws(half):
+    """プレートを体へ留める M2 の位置（手前の縁と奥の縁）。"""
+    return ([(x, -S.CASE_SCREW_Y) for x in S.CASE_SCREW_X[half]]
+            + [(x, S.CASE_SCREW_Y) for x in S.CASE_SCREW_X_BACK[half]])
+
+
 def plate_part(half):
     keys = P.pieces()[half]
     part, (w, h), _ = build_plate(S, keys, half)
@@ -97,9 +104,8 @@ def plate_part(half):
     for x, y in S.MOUNTS[half]:
         post = cyl(x, y, PCB_TOP + EPS, PLATE_BOTTOM + 0.5, S.PCB_POST_D)
         part = part + post - cyl(x, y, PCB_TOP - 1, PLATE_BOTTOM - 0.3, S.PCB_POST_PILOT_D)
-    for x in S.CASE_SCREW_X[half]:
-        for y in (-S.CASE_SCREW_Y, S.CASE_SCREW_Y):
-            part = part - cyl(x, y, -5, 1, S.M2_CLEAR_D)
+    for x, y in case_screws(half):
+        part = part - cyl(x, y, -5, 1, S.M2_CLEAR_D)
     return part
 
 
@@ -178,7 +184,19 @@ def thumb_extension(half):
 
 
 TB_BOSS_R = 4.5        # 体の側のインサート（φ3.2）の周りに残す肉の半径（壁 2.9）
-TB_WIRE_SLOT = (8.0, 4.0)   # センサーの線（JST SH 7 本）をカップの奥から体の中へ通す溝（幅・カップの外面から奥へ）
+TB_WIRE_SLOT = (10.0, 4.0)  # センサーの線（JST SH 7 本）をカップの奥から体の中へ通す溝（幅・カップの外面から奥へ）。
+                            # 幅は SH 7 ピンのハウジング（約 9）が通る 10
+
+
+def wire_slot():
+    """センサーの線の溝（体の座標）。カップの奥の外面に沿って、組んだカップのいちばん下から体の床の上まで。
+    体と**台の両方**から引く（体にだけ開けていて、台の天板が線を 0.3mm の隙で挟んでいた。独立の見直し 2026-12-14）。"""
+    bx, by, _ = S.TB_BALL_CENTER
+    sw, sd = TB_WIRE_SLOT
+    yb = by + tb.P().r_out + S.TB_BODY_GAP
+    low = tb.body_cutout().bounding_box().min.Z
+    hi = plate_dims("right")[1] / 2 + S.CASE_GAP
+    return box(bx - sw / 2, yb - 1.0, low, bx + sw / 2, max(yb + sd, -hi + S.LEDGE_W + 1), FLOOR_TOP + 2.0)
 
 
 def tb_seat_z():
@@ -211,11 +229,6 @@ def body_part(half):
     body = body + box(sp[0] - EPS, hi - S.LEDGE_W - 2 * EPS, FLOOR_TOP - EPS, sp[3] + EPS, sp[4] + EPS, SPINE_FLOOR)
     for lx, ly in L["lid_screws"]:
         body = body + cyl(lx, ly, SPINE_FLOOR - EPS, sp[5] + EPS, 5.2) - cyl(lx, ly, sp[5] - 6.0, sp[5] + S.FLOOR_T + 1, S.M2_INSERT_D)
-    # プレートを留めるボス（棚から床まで）とインサートの下穴
-    for x in S.CASE_SCREW_X[half]:
-        for y in (-S.CASE_SCREW_Y, S.CASE_SCREW_Y):
-            body = body + cyl(x, y, FLOOR_TOP - EPS, PLATE_BOTTOM, S.CASE_BOSS_D)
-            body = body - cyl(x, y, PLATE_BOTTOM - 5.0, PLATE_BOTTOM + 1, S.M2_INSERT_D)
     # 子基板のボス（板の M2 の穴の真下。インサートを上から）
     d = L["db"]
     for cx, cy in db_holes(half):
@@ -231,7 +244,11 @@ def body_part(half):
     body = body - box(sw_x - 2.2, y1 - S.CASE_WALL - 1, 1.0, sw_x + 2.2, y1 + 1, 5.0)
     # 親指の張り出しの中（体の中とつなぐ線の通り道を含む）
     if half == "left":
-        body = body - box(ex0 + S.CASE_WALL, ey0 + S.CASE_WALL, FLOOR_TOP, ex1 - S.CASE_WALL, -hi + S.LEDGE_W, -S.POD_TOP_T)
+        # 島の中は体の手前の外面まで。体の中とは基板より下の高さだけでつなぐ（線の通り道。棚とボスを残す。
+        # 天井まで抜くとプレートの前の縁の棚 57mm とボス 1 本の半分を削っていた。独立の見直し 2026-12-14）
+        body = body - box(ex0 + S.CASE_WALL, ey0 + S.CASE_WALL, FLOOR_TOP, ex1 - S.CASE_WALL, y0 + EPS, -S.POD_TOP_T)
+        body = body - box(ex0 + S.CASE_WALL, y0 - EPS, FLOOR_TOP, ex1 - S.CASE_WALL, -hi + S.LEDGE_W + EPS,
+                          PCB_TOP - S.PCB_T)
         for name, (kx, ky) in S.THUMB_POD["left"]["keys"].items():
             if name == "dial":
                 body = body - cyl(kx, ky, -S.POD_TOP_T - 1, 1, S.EC11_HOLE_D)
@@ -242,12 +259,11 @@ def body_part(half):
                 body = body - box(kx - SW.cutout / 2, ky - SW.cutout / 2, -S.POD_TOP_T - 1,
                                   kx + SW.cutout / 2, ky + SW.cutout / 2, 1)
     if half == "right":
-        body = body - tb.body_cutout()
-        # 線の溝: カップの奥の外面に沿って座面の下から上がり、体の中（床の上）へ抜ける
-        bx, by, _ = S.TB_BALL_CENTER
-        sw, sd = TB_WIRE_SLOT
-        yb = by + tb.P().r_out + S.TB_BODY_GAP
-        body = body - box(bx - sw / 2, yb - sd, tb_seat_z() - 1, bx + sw / 2, -hi + S.LEDGE_W + 1, FLOOR_TOP + 2.0)
+        body = body - tb.body_cutout() - wire_slot()
+    # プレートを留めるボス（棚から床まで）とインサートの下穴。くり抜きのあとに足す（島の通り道に削られない）
+    for x, y in case_screws(half):
+        body = body + cyl(x, y, FLOOR_TOP - EPS, PLATE_BOTTOM, S.CASE_BOSS_D)
+        body = body - cyl(x, y, PLATE_BOTTOM - 5.0, PLATE_BOTTOM + 1, S.M2_INSERT_D)
     # 台と合わせる磁石の穴（底から）。電池の下と手前の縁の帯（基板の外）
     for mx, my in magnet_points(half):
         body = body - cyl(mx, my, BODY_BOTTOM - 1, BODY_BOTTOM + S.MAGNET[1] + 0.1, S.MAGNET[0] + 0.2)
@@ -334,7 +350,7 @@ def tent_part(half, deg):
             amount=y1 - y0 - S.TENT_WALL + 5, dir=(0, 1, 0))
     L = body_to_desk(half, deg)
     if half == "right":
-        part = part - L * tb.body_cutout()      # 体の下へ出るカップの逃げ（隙 TB_BODY_GAP）
+        part = part - L * (tb.body_cutout() + wire_slot())      # 体の下へ出るカップと線の逃げ
     # 磁石の穴（体の底の穴と向かい合う）
     for mx, my in magnet_points(half):
         part = part - L * Pos(mx, my, BODY_BOTTOM - (S.MAGNET[1] + 0.1) / 2 + EPS) * Cylinder(
@@ -351,9 +367,10 @@ def home_x(half):
 
 
 def palm_part(half, deg):
-    """手のひらの台（机の座標・体の外側の縁が x0/x1 にある姿。y は体の手前に置いた一例）。
-    上面 = プレートの面の延長 + PALM_RISE。外側の縁から手の中心を PALM_PAST_HAND 越えるまで。
-    中は壁 TENT_WALL でくり抜き、手前の端を閉じる（台と同じく端を下に立てて刷る）。"""
+    """手のひらの台（机の座標・体の外側の縁が x0/x1 にある姿。y は体の手前 5mm に置いた一例）。
+    上面 = プレートの面の延長 + PALM_RISE。幅は外側の縁から手の中心を PALM_PAST_HAND 越えるまで。
+    体に寄せたときに玉の受け（右）・親指の島（左）が来る**奥の内側の角だけ**を欠く（幅を切ると手の中心まで
+    届かなかった。独立の見直し 2026-12-14）。中身ありの形にし、中の密度はスライサーの充填に任せる。"""
     x0, y0, x1, _ = body_rect(half)
     t = math.radians(deg)
     lift = (0 - BODY_BOTTOM + S.PALM_RISE) / math.cos(t)       # 体の底の線からプレートの面まで（鉛直）
@@ -362,24 +379,32 @@ def palm_part(half, deg):
         return S.TENT_EDGE_H + u * math.tan(t) + lift
 
     W = (home_x(half) - x0 if half == "left" else x1 - home_x(half)) + S.PALM_PAST_HAND
-    # 内側の端は、体の手前へ出る物（右は体の下へ出るカップ、左は親指の島）の外 3mm で止める:
-    # 体の手前のどこへ滑らせても当たらない
+    sgn, edge = (1.0, x0) if half == "left" else (-1.0, x1)
+    gap = 5.0
+    yb = y0 - gap - S.PALM_D
+    poly = Polygon(*[(edge + sgn * u, v) for u, v in [(0, 0), (W, 0), (W, top(W)), (0, top(0))]], align=None)
+    part = Pos(0, yb, 0) * extrude(Plane.XZ * poly, amount=S.PALM_D, dir=(0, 1, 0))
+    # 欠き: 体の手前へ出る物の、台の高さより下の部分の外 3mm。台を体まで（gap → 0.5）寄せても当たらない
     ex0, ey0, ex1, ey1 = thumb_extension(half)
     front = tb.body_cutout() if half == "right" else box(ex0, ey0, BODY_BOTTOM, ex1, ey1, 0)
-    low = (body_to_desk(half, deg) * front) & box(x0 - 50, -300, -1, x1 + 50, 300, top(W) + 1)
-    lb = low.bounding_box()
-    W = min(W, (lb.min.X - 3.0 - x0) if half == "left" else (x1 - (lb.max.X + 3.0)))
-    w = S.TENT_WALL
-    outline = [(0, 0), (W, 0), (W, top(W)), (0, top(0))]
-    hole = [(w, w), (W - w, w), (W - w, top(W - w) - w / math.cos(t)), (w, top(w) - w / math.cos(t))]
-    sgn, edge = (1.0, x0) if half == "left" else (-1.0, x1)
-    yb = y0 - 5.0 - S.PALM_D            # 体の手前 5mm に置いた一例（左は親指の島の外、右はカップの外なので当たらない）
+    lb = ((body_to_desk(half, deg) * front) & box(x0 - 50, -300, -1, x1 + 50, 300, top(W) + 1)).bounding_box()
+    ny = lb.min.Y - 3.0 - (gap - 0.5)
+    if half == "left":
+        part = part - box(lb.min.X - 3.0, ny, -1, x1 + 50, y0 + 1, 300)
+    else:
+        part = part - box(x0 - 50, ny, -1, lb.max.X + 3.0, y0 + 1, 300)
+    return part
 
-    def placed(pts, ya, d):
-        poly = Polygon(*[(edge + sgn * u, v) for u, v in pts], align=None)
-        return Pos(0, ya, 0) * extrude(Plane.XZ * poly, amount=d, dir=(0, 1, 0))
 
-    return placed(outline, yb, S.PALM_D) - placed(hole, yb + w, S.PALM_D)
+def palm_notch(half, deg):
+    """欠いたあとに残る内側の部分の奥行（mm）。薄すぎると折れる（検査が 15 以上を見る）。"""
+    bb = palm_part(half, deg).bounding_box()
+    x0, y0, x1, _ = body_rect(half)
+    W = (home_x(half) - x0 if half == "left" else x1 - home_x(half)) + S.PALM_PAST_HAND
+    inner = x0 + W - 1.0 if half == "left" else x1 - W + 1.0
+    probe = Pos(inner, (bb.min.Y + bb.max.Y) / 2, 0) * Box(0.5, 1000, 0.5)
+    sl = palm_part(half, deg) & (Pos(0, 0, 1.0) * probe)
+    return round(sl.bounding_box().max.Y - sl.bounding_box().min.Y, 1)
 
 
 def body_to_desk(half, deg):
@@ -412,7 +437,7 @@ def facts(half, deg=S.TENT_DEG):
                 inner_edge_height=round(S.TENT_EDGE_H + B * math.sin(t), 1),
                 ffc_x=round(xiao_x(half), 2),
                 home_plate_height=round(plate_h, 1), antenna_to_battery=round(antenna_to_battery(half), 2),
-                spine=spine_layout(half))
+                spine=spine_layout(half), palm_inner_depth=palm_notch(half, deg))
 
 
 PRINT_DIR = BUILD / "hhkb_tented"     # tools/kb hhkb_tented slice が読む場所（刷る向きに置く）

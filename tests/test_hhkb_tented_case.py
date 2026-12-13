@@ -35,7 +35,7 @@ def overlaps(half):
     solids = {**parts, **m}
     for i, a in enumerate(names):
         for b in names[i + 1:]:
-            if a in m and b in m and {a, b} not in ({"battery", "db"}, {"ball", "cup"}):
+            if a in m and b in m and {a, b} not in ({"battery", "db"}, {"ball", "cup"}, {"battery", "xiao"}, {"battery", "ffc"}):
                 continue        # 仮部品どうし（基板と裏の部品は接して当然）
             try:
                 v = (solids[a] & solids[b]).volume
@@ -249,3 +249,109 @@ def test_the_palm_rest_can_slide_up_to_the_body(half):
     palm = g.Pos(0, gap - 0.5, 0) * palm
     others = [L * g.body_part(half), g.tent_part(half, deg)] + ([L * g.tb.body_cutout()] if half == "right" else [])
     assert all((palm & o).volume <= TOUCH for o in others)
+
+
+def test_the_ffc_mock_starts_at_the_ordered_connector():
+    for h in HALVES:
+        x, y = r.FFC_FROM[h]
+        assert abs(x - (JDB[h]["x"] - 150.0)) < 1e-3 and abs(y + (JDB[h]["y"] - 100.0)) < 1e-3, h
+
+
+def cable_path():
+    """センサーの線の仮部品（体の座標・3mm 角）: カップの奥の外面のすぐ後ろを、組んだカップのいちばん下から
+    体の床の上まで。"""
+    bx, by, _ = S.TB_BALL_CENTER
+    yb = by + g.tb.P().r_out + S.TB_BODY_GAP
+    low = g.tb.body_cutout().bounding_box().min.Z
+    return g.box(bx - 1.5, yb + 0.2, low + 0.5, bx + 1.5, yb + 3.2, g.FLOOR_TOP + 1.0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", S.TENT_SET)
+def test_the_sensor_cable_has_a_way_into_the_body(deg):
+    """線が通る 3mm 角の道を、体・台・カップのどれも塞がない（体にだけ溝を開け、台の天板が線を挟んでいた）。"""
+    c = cable_path()
+    L = g.body_to_desk("right", deg)
+    hits = {"body": (g.body_part("right") & c).volume,
+            "tent": (g.tent_part("right", deg) & (L * c)).volume,
+            "cup": (r.mocks("right")["cup"] & c).volume}
+    assert all(v <= TOUCH for v in hits.values()), hits
+
+
+@pytest.mark.slow
+def test_the_cable_check_notices_a_stand_without_the_slot(monkeypatch):
+    monkeypatch.setattr(g, "wire_slot", lambda: g.box(0, 0, 0, 0.1, 0.1, 0.1))
+    L = g.body_to_desk("right", S.TENT_DEG)
+    assert (g.tent_part("right", S.TENT_DEG) & (L * cable_path())).volume > TOUCH
+
+
+def support_shares(deg, az=None):
+    """傾けた右の体で、玉の重さを 3 つの支持球が受け持つ割合（静的なつり合い）。"""
+    import numpy as np
+    p = g.math.radians(S.TB_SUPPORT_POLAR_DEG)
+    az = az or S.TB_SUPPORT_AZ_DEG
+    n = np.array([[g.math.sin(p) * g.math.cos(g.math.radians(a)), g.math.sin(p) * g.math.sin(g.math.radians(a)),
+                   -g.math.cos(p)] for a in az]).T
+    d = g.math.radians(deg)
+    # 右の体は内側（−x）が上がる。体の座標で見た重力は +x へ傾く（body_to_desk の向きと同じ）
+    down = (g.body_to_desk("right", deg).inverse() * g.Pos(0, 0, -1)).position \
+        - (g.body_to_desk("right", deg).inverse() * g.Pos(0, 0, 0)).position
+    gvec = np.array([down.X, down.Y, down.Z])
+    assert abs(gvec[0] - g.math.sin(d)) < 1e-6
+    f = np.linalg.solve(n, gvec)
+    return f / f.sum()
+
+
+@pytest.mark.parametrize("deg", S.TENT_SET)
+def test_every_support_carries_the_ball_when_tilted(deg):
+    """傾けても 3 点とも玉を受ける（1 点が浮くと玉がカップの内面に寄りかかり、レンズとの距離が押し方で変わる）。"""
+    # 下限 8%: 0 で玉が浮く。親指で押す力の揺れのぶん余裕を取る（35° で 10.0%・22° で 19.9%）
+    assert min(support_shares(deg)) >= 0.08, support_shares(deg)
+
+
+def test_the_support_check_notices_the_old_directions():
+    assert min(support_shares(35.0, az=(90.0, 210.0, 330.0))) < 0.08
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("half", HALVES)
+def test_every_plate_boss_is_whole(half):
+    """プレートを留めるボスの肉が全部ある（左の島のくり抜きが 1 本を半分削っていた）。"""
+    body = g.body_part(half)
+    for x, y in g.case_screws(half):
+        ring = g.cyl(x, y, g.FLOOR_TOP + 0.1, g.PLATE_BOTTOM - 0.1, S.CASE_BOSS_D) \
+            - g.cyl(x, y, g.FLOOR_TOP, g.PLATE_BOTTOM, S.M2_INSERT_D + 0.2)
+        assert (body & ring).volume >= 0.98 * ring.volume, (half, x, y)
+
+
+def frange(a, b, step):
+    n = int((b - a) // step)
+    return [a + i * step for i in range(n + 1)]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("half", HALVES)
+def test_the_plate_ledge_runs_all_round(half):
+    """プレートの縁を受ける棚が手前・奥・左右で途切れない（棚の幅の真ん中を 5mm おきに突く）。"""
+    body = g.body_part(half)
+    w, h = g.plate_dims(half)
+    wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
+    m = S.LEDGE_W / 2
+    z = g.PLATE_BOTTOM - 0.5
+    pts = [(x, sy * (hi - m)) for x in frange(-wi + 3, wi - 3, 5) for sy in (-1, 1)] \
+        + [(sx * (wi - m), y) for y in frange(-hi + 3, hi - 3, 5) for sx in (-1, 1)]
+    missing = [(round(x, 1), round(y, 1)) for x, y in pts if not body.is_inside(g.Vector(x, y, z))]
+    assert not missing, missing
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("half", HALVES)
+def test_the_palm_rest_reaches_past_the_hand_centre(half):
+    """幅は手の中心を PALM_PAST_HAND 越えるまで（幅を切って届かなかった）。欠いた内側も 15mm 以上の奥行が残る。"""
+    deg = S.TENT_DEG
+    x0, _, x1, _ = g.body_rect(half)
+    bb = g.palm_part(half, deg).bounding_box()
+    inner = bb.max.X if half == "left" else bb.min.X
+    want = g.home_x(half) + (S.PALM_PAST_HAND if half == "left" else -S.PALM_PAST_HAND)
+    assert abs(inner - want) < 0.5, (inner, want)
+    assert g.palm_notch(half, deg) >= 15.0

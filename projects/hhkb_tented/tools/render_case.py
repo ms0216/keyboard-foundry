@@ -26,6 +26,11 @@ S = g.S
 OUT = g.OUT
 
 
+# 本体基板の J_DB（体の座標）。tests/fixtures/hhkb_jdb.json（HHKB の発注した板）の KiCad の座標から:
+# x − 150・−(y − 100)。検査 test_the_ffc_mock_starts_at_the_ordered_connector が写しと突き合わせる
+FFC_FROM = {"left": (59.88125, 16.475), "right": (-75.150001, 11.54)}
+
+
 def mocks(half):
     """仮部品（体の座標）。"""
     w, h = g.plate_dims(half)
@@ -48,6 +53,16 @@ def mocks(half):
     out["battery"] = g.box(*L["battery"])
     d = L["db"]
     out["db"] = g.box(d[0], d[1], d[2], d[3], d[4], d[5])
+    # XIAO（USB の出 2.0 まで・奥の壁の内面の手前 0.05 で止める）。左は HHKB と同じくソケットで浮かせる:
+    # 板の上 8.5＋ヘッダ 2.0＋XIAO と USB 4.5。右は面実装: 板の上 1.2＋USB 3.3
+    xx = g.xiao_x(half)
+    xh = 8.5 + 2.0 + 4.5 if half == "left" else 1.2 + 3.3
+    out["xiao"] = g.box(xx - 8.9, d[4] - 21.0, d[5] + 0.01, xx + 8.9, d[4] + 2.0 - 0.05, d[5] + xh)
+    # FFC（12 芯・0.5mm ピッチで幅 6.5）: 本体基板の J_DB から子基板の J_MAIN まで、床（コブでは上げた床）の上から
+    # 基板の裏まで。x は両端の間を全部見込む（大きい側）
+    jx, jy = FFC_FROM[half]
+    mx, my = xx, d[4] - (111.0 - S.DB_CORNER_KICAD[half][1])
+    out["ffc"] = g.box(min(jx, mx) - 3.25, jy, g.SPINE_FLOOR + 0.05, max(jx, mx) + 3.25, my, g.PCB_TOP - S.PCB_T - 0.05)
     if half == "right":
         out["ball"] = Pos(*S.TB_BALL_CENTER) * Sphere(S.TB_BALL_D / 2)
         out["cup"] = g.tb.to_body(g.tb.cup())
@@ -55,7 +70,8 @@ def mocks(half):
 
 
 COLORS = {"body": "#3b3f46", "plate": "#9aa3ad", "lid": "#555b63", "tent": "#c8b38a", "pcb": "#2e7d32", "sockets": "#7cb342",
-          "caps": "#e8e4da", "battery": "#d84315", "db": "#1565c0", "ball": "#b0bec5", "cup": "#7e57c2", "palm": "#a1887f"}
+          "caps": "#e8e4da", "battery": "#d84315", "db": "#1565c0", "ball": "#b0bec5", "cup": "#7e57c2", "palm": "#a1887f", "xiao": "#0d47a1",
+          "ffc": "#ff8f00"}
 
 
 def tmesh(part, path):
@@ -111,7 +127,8 @@ def section(meshes, y, path, title):
     for kind, c in COLORS.items():
         ax.plot([], [], color=c, lw=3, label={"body": "体", "plate": "プレート", "lid": "コブの蓋", "tent": "テントの台",
                                                "pcb": "本体基板", "sockets": "基板の裏の部品", "caps": "キーキャップ", "battery": "電池",
-                                               "db": "子基板", "ball": "玉", "cup": "玉の受け", "palm": "手のひらの台"}[kind])
+                                               "db": "子基板", "ball": "玉", "cup": "玉の受け", "palm": "手のひらの台",
+                                               "xiao": "XIAO", "ffc": "FFC"}[kind])
     ax.legend(loc="upper left", fontsize=8, ncol=9)
     ax.set_aspect("equal")
     ax.set_title(title)
