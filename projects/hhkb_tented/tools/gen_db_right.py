@@ -34,8 +34,8 @@ import pcbnew
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from foundry import fab_fields, paths                  # noqa: E402
-from foundry.pcb import ORIGIN, _apply_rules, npth_too_close_to_edge, thicken_silk   # noqa: E402
-from foundry.pcb_rules import JLC, sync_project_rules        # noqa: E402
+from foundry.pcb import _apply_rules, thicken_silk   # noqa: E402
+from foundry.pcb_rules import JLC, NPTH_EDGE_MIN, sync_project_rules        # noqa: E402
 from foundry.project import load                        # noqa: E402
 
 SPEC = load("hhkb_tented").spec
@@ -48,8 +48,7 @@ XIAO_LIB = PROJ / "lib" / "hhkb_tented.pretty"           # Seeed の XIAO-nRF528
 MM = pcbnew.FromMM
 
 # 外形（KiCad の座標・mm・Y 下向き）。上端 84.0 は HHKB の子基板と同じ（USB の端をそろえる）
-X0, X1, Y0, Y1 = 135.0, 165.0, 84.0, 116.0   # 上端・下端は HHKB の子基板と同じ
-assert ((X0 + X1) / 2, (Y0 + Y1) / 2) == ORIGIN   # npth_too_close_to_edge は ORIGIN を中心とした矩形を仮定する
+X0, X1, Y0, Y1 = 135.0, 167.4, 84.0, 116.0   # 上端・下端は HHKB の子基板と同じ。右だけ 2.4 広い（J_TB）
 XIAO_AT = (150.0, 94.478)       # 中心。USB の端（局所 +x）を上へ。モジュール長 20.955 の半分だけ上端から下げる
 XIAO_ROT = 90
 # アンテナのチップ（足跡の座標・mm）。**Seeed の XIAO nRF52840 Plus v1.1 の基板の ANT1 から読んだ**
@@ -66,8 +65,13 @@ PWR_W = 0.4
 # 見ると繋がっていない・片面にしか繋がらないビアが残る回があった**（2026-12-14）。だから回ごとに
 # KiCad の接続で確かめ、駄目なら回数を変えてやり直す。どの回数で通ったかは db_right_route.json に残す
 PASSES_TRIED = (100, 150, 200, 60, 80, 120, 250, 300)
+# J_MAIN は HHKB と同じ位置・向き（裏・180°・口が下端）。ケースの中で子基板を内側の壁ぎわに置くと、口の x が
+# 右の本体基板の J_DB と 1.9mm でそろう（HHKB の左は 1.2mm。gen_case.spine_layout）。3mm 左へ寄せる案は
+# 1・2 番（GND・V3V3）がアンテナの禁止域の真下に入り、引けなかった（2026-12-14）
 J_MAIN_AT = (150.0, 111.0, 180, "B")
-J_TB_AT = (138.4, 110.5, 90, "B")
+# J_TB は口を下端（手前）へ。センサーへの線は FFC と並んで本体基板の下を手前へ走る。左の縁に口を向けると
+# 内側の壁まで 0.8mm しかなく、プラグが入らなかった（2026-12-14）。J_MAIN の右に置くために板を右へ 2.4mm 広げた
+J_TB_AT = (161.85, 112.9, 180, "B")
 HEAD_R = 2.3                    # M2 なべ頭 φ3.8 の半径 1.9 + 0.4
 
 # HHKB の子基板と同じ位置・向き（参照名 → (x, y, 角度, 面)）。上端が同じ 84.0 なので座標もそのまま
@@ -120,7 +124,7 @@ PARTS = [
     # HHKB で動いている FFC の向き（どの芯がどのピンに来るか）がそのまま成り立つ
     ("J_MAIN", (FP / "Connector_FFC-FPC.pretty", "Hirose_FH12-12S-0.5SH_1x12-1MP_P0.50mm_Horizontal"),
      J_MAIN_AT, J_MAIN_NETS, "FFC 12P 0.5mm"),
-    # 裏・口が左の縁（右手の内側＝親指の玉の側）。JLC で組む部品を全部裏に揃える（片面実装）
+    # 裏・口が下端。JLC で組む部品を全部裏に揃える（片面実装）
     ("J_TB", (FP / "Connector_JST.pretty", "JST_SH_SM07B-SRSS-TB_1x07-1MP_P1.00mm_Horizontal"),
      J_TB_AT, J_TB_NETS, "SM07B-SRSS-TB"),
     ("R_SDIO", (FP / "Resistor_SMD.pretty", "R_0805_2012Metric"), (145.0, 97.5, 90, "B"),
@@ -136,11 +140,11 @@ PARTS = [
     ("BT1_-", (FP / "TestPoint.pretty", "TestPoint_Pad_2.0x2.0mm"), POWER["BT1_-"], {"1": "GND"}, "BAT-"),
     ("SW_PWR_1", (FP / "TestPoint.pretty", "TestPoint_Pad_2.0x2.0mm"), POWER["SW_PWR_1"], {"1": "VBATT_SW"},
      "SW"),
-    # 上の 2 つは USB の端の両脇（この板にかかる一番大きな力は USB の抜き差し）。下の 1 つは空いている右下
-    # （FFC とセンサーのケーブルを挿す力を受ける）。どれも線の通り道（左の縁・下の口の間）を塞がない
+    # 上の 2 つは USB の端の両脇（この板にかかる一番大きな力は USB の抜き差し）。3 つ目は右の XIAO の脇
+    # （下端は 2 つの口で埋まっている）。どれも左の縁の線の通り道を塞がない
     ("H1", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (137.6, 86.6, 0, "F"), {}, "M2"),
-    ("H2", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (162.4, 86.6, 0, "F"), {}, "M2"),
-    ("H3", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (162.0, 112.6, 0, "F"), {}, "M2"),
+    ("H2", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (163.0, 86.6, 0, "F"), {}, "M2"),
+    ("H3", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (163.0, 104.0, 0, "F"), {}, "M2"),
 ]
 POWER_NETS = {"V3V3", "GND", "VBATT_SW"}
 
@@ -369,11 +373,13 @@ def _collides(board, via):
             if bb.Contains(pos):
                 return True
     for t in board.GetTracks():
-        if t is via or t.GetNetname() == "GND":
+        if t is via:
             continue
-        if isinstance(t, pcbnew.PCB_VIA):
+        if isinstance(t, pcbnew.PCB_VIA):       # GND どうしでも穴の間隔は要る（hole_to_hole）
             if (t.GetPosition() - pos).EuclideanNorm() < t.GetWidth(pcbnew.F_Cu) / 2 + r:
                 return True
+        elif t.GetNetname() == "GND":
+            continue
         elif t.HitTest(pos, int(r + t.GetWidth() / 2)):
             return True
     return False
@@ -475,7 +481,17 @@ def main():
     if unknown:
         raise SystemExit(f"種類の決まっていない部品（spec.FAB_KINDS）: {unknown}")
     info["fab_fields"] = n
-    bad = npth_too_close_to_edge(board, X1 - X0, Y1 - Y0)
+    # foundry の npth_too_close_to_edge は ORIGIN を中心とした板を仮定する。この板は右だけ広いので、
+    # 同じ判定（穴の縁から外形まで NPTH_EDGE_MIN）をこの外形で行う
+    bad = []
+    for fp in board.GetFootprints():
+        for pad in fp.Pads():
+            if pad.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH:
+                continue
+            x, y = pcbnew.ToMM(pad.GetPosition().x), pcbnew.ToMM(pad.GetPosition().y)
+            gap = min(x - X0, X1 - x, y - Y0, Y1 - y) - pcbnew.ToMM(pad.GetDrillSize().x) / 2
+            if gap < NPTH_EDGE_MIN:
+                bad.append(f"{fp.GetReference()} が外形まで {gap:.2f}mm")
     if bad:
         raise SystemExit("穴が外形に近すぎる: " + "; ".join(bad))
     info["unconnected"] = board.GetConnectivity().GetUnconnectedCount(True)
