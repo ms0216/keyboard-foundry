@@ -259,14 +259,14 @@ def place(board):
             raise SystemExit(f"{ref}: 足跡に無いパッド {sorted(missing)}")
 
 
-def freeroute(board, passes):
+def freeroute(board, passes, work=WORK, stem="db_right"):
     jar = paths.FREEROUTING_JAR
     if not jar.exists():
         raise SystemExit(f"Freerouting が無い: {jar}")
     with zipfile.ZipFile(jar) as z:
         rev = [l for l in z.read("META-INF/MANIFEST.MF").decode().splitlines() if l.startswith("Build-Revision")]
-    WORK.mkdir(parents=True, exist_ok=True)
-    dsn, ses, log = WORK / "db_right.dsn", WORK / "db_right.ses", WORK / "freerouting.log"
+    work.mkdir(parents=True, exist_ok=True)
+    dsn, ses, log = work / f"{stem}.dsn", work / f"{stem}.ses", work / "freerouting.log"
     for f in (dsn, ses):
         if f.exists():
             f.unlink()

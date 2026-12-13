@@ -33,9 +33,11 @@ from foundry.plate import build_plate, plate_size   # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_trackball as tb                   # noqa: E402
+import pod_geom                              # noqa: E402
 
 P = tb.PROJ          # 玉の受けと同じ spec を読む（別々に load すると、片方を書き換えた検査がもう片方に効かない）
 S = P.spec
+pod_geom.share(P)
 OUT = BUILD / "hhkb_tented" / "case"
 SW = switch_of(S)
 EPS = 0.01
@@ -106,7 +108,76 @@ def plate_part(half):
         part = part + post - cyl(x, y, PCB_TOP - 1, PLATE_BOTTOM - 0.3, S.PCB_POST_PILOT_D)
     for x, y in case_screws(half):
         part = part - cyl(x, y, -5, 1, S.M2_CLEAR_D)
+    if half == "left":
+        part = part + pod_tab()
     return part
+
+
+# ---------------------------------------------------------------------------
+# 左手の親指の島: プレートから続く舌（天板）・島の基板の柱・線の通り道
+# 決定記録 docs/decisions/2026-12-14-thumb-pod.md。寸法は spec.py の「左手の親指の島の基板」の節
+# ---------------------------------------------------------------------------
+
+def pod_inner():
+    """島の内側（壁の内面）(x0, y0, x1, y1)。奥の端は体の手前の外面。"""
+    ex0, ey0, ex1, _ = S.THUMB_POD["left"]["rect"]
+    return ex0 + S.CASE_WALL, ey0 + S.CASE_WALL, ex1 - S.CASE_WALL, body_rect("left")[1]
+
+
+def pod_tab():
+    """島の天板（プレートと 1 枚）。島の壁の段（POD_LAP）に載り、体の手前の壁の上を渡ってプレートへつながる。
+    下に島の基板を吊る柱（熱圧入インサート）を持つ。開口: クリック 2 個の MX の穴・ダイヤルの本体の窓。"""
+    ix0, iy0, ix1, iy1 = pod_inner()
+    w, h = plate_dims("left")
+    L = S.POD_LAP - S.CASE_GAP
+    z0 = -S.POD_TOP_T
+    tab = box(ix0 - L, iy0 - L, z0, ix1 + L, iy1, 0.0)
+    tab = tab + box(ix0 - L, iy1 - 1.0, z0, w / 2, -h / 2 + 1.0, 0.0)   # 壁の上を渡る所（プレートに 1.0 重ねる）
+    keys = S.THUMB_POD["left"]["keys"]
+    for name, (kx, ky) in keys.items():
+        if name == "dial":
+            ww, dd = S.ENC_BODY[0] + 2 * S.ENC_OPEN_GAP, S.ENC_BODY[1] + 2 * S.ENC_OPEN_GAP
+        else:
+            ww = dd = SW.cutout
+        tab = tab - box(kx - ww / 2, ky - dd / 2, PLATE_BOTTOM - 1, kx + ww / 2, ky + dd / 2, 1)
+    for x, y in S.POD_HOLES:
+        tab = tab + cyl(x, y, PCB_TOP + EPS, PLATE_BOTTOM + 0.5, S.POD_POST_D)
+        tab = tab - cyl(x, y, PCB_TOP - 1, PCB_TOP + S.POD_INSERT_DEPTH, S.M2_INSERT_D)
+    return tab
+
+
+def pod_slot():
+    """島から体の中へ線を通す溝（体の手前の壁と棚を床から天板の下まで抜く。上は舌がふさぐ）。
+    差し込む側（SH_PLUG の幅 10.0）ごと上から落とせる幅。"""
+    w, h = plate_dims("left")
+    wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
+    x0 = S.POD_CONN_X - S.POD_SLOT_W / 2
+    x1 = min(S.POD_CONN_X + S.POD_SLOT_W / 2, wi)
+    return box(x0, pod_inner()[3] - EPS, FLOOR_TOP, x1, -hi + S.LEDGE_W + EPS, PLATE_BOTTOM)
+
+
+def side_channel():
+    """体の内側の壁ぎわの線の溝（手前の棚の内面から奥の棚の内面まで）。本体基板の縁と壁の間の 1.0 に、
+    棚の下を削って幅 POD_CHANNEL_W にする。天井は 45°（壁ぎわが低い）で、支え無しで刷れる。"""
+    w, h = plate_dims("left")
+    wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
+    hw, hin = S.POD_CHANNEL_H
+    xa = wi - S.POD_CHANNEL_W
+    pts = [(xa, FLOOR_TOP), (wi + EPS, FLOOR_TOP), (wi + EPS, FLOOR_TOP + hw),
+           (wi - S.LEDGE_W, FLOOR_TOP + hin), (xa, FLOOR_TOP + hin)]
+    y0, y1 = -hi + S.LEDGE_W - EPS, hi - S.LEDGE_W + EPS
+    poly = Polygon(*pts, align=None)
+    return Pos(0, y0, 0) * extrude(Plane.XZ * poly, amount=y1 - y0, dir=(0, 1, 0))
+
+
+POD_RIB = (0.5, 0.9)   # 溝の内側の縁の低い堤（幅・床からの高さ）。本体基板の下（ソケットの下端の 0.1 下まで）で線を溝に留める
+
+
+def channel_rib():
+    w, h = plate_dims("left")
+    wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
+    xa = wi - S.POD_CHANNEL_W
+    return box(xa - POD_RIB[0], -hi + S.LEDGE_W + 3.0, FLOOR_TOP - EPS, xa, hi - S.LEDGE_W - 3.0, FLOOR_TOP + POD_RIB[1])
 
 
 # ---------------------------------------------------------------------------
@@ -215,7 +286,8 @@ def body_part(half):
     body = body + rounded_box(x0, sp[1] - S.CASE_WALL, BODY_BOTTOM, x1, y1, sp[5] + S.FLOOR_T, 4.0)
     # 親指の張り出し
     ex0, ey0, ex1, ey1 = thumb_extension(half)
-    body = body + rounded_box(ex0, ey0, BODY_BOTTOM, ex1, ey1 + 3.0, top, 12.0 if half == "right" else 6.0)
+    # 左の角は 2.0: 天板の段（壁の内側 1.0）の角が 6.0 の丸みから外へ抜けないように（壁が 1.15 残る）
+    body = body + rounded_box(ex0, ey0, BODY_BOTTOM, ex1, ey1 + 3.0, top, 12.0 if half == "right" else 2.0)
     # 中をくり抜く: プレートの下（棚を残す）
     wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
     body = body - box(-wi, -hi, PLATE_BOTTOM, wi, hi, top + 1)                      # プレートが入る
@@ -244,20 +316,15 @@ def body_part(half):
     body = body - box(sw_x - 2.2, y1 - S.CASE_WALL - 1, 1.0, sw_x + 2.2, y1 + 1, 5.0)
     # 親指の張り出しの中（体の中とつなぐ線の通り道を含む）
     if half == "left":
-        # 島の中は体の手前の外面まで。体の中とは基板より下の高さだけでつなぐ（線の通り道。棚とボスを残す。
-        # 天井まで抜くとプレートの前の縁の棚 57mm とボス 1 本の半分を削っていた。独立の見直し 2026-12-14）
-        body = body - box(ex0 + S.CASE_WALL, ey0 + S.CASE_WALL, FLOOR_TOP, ex1 - S.CASE_WALL, y0 + EPS, -S.POD_TOP_T)
-        body = body - box(ex0 + S.CASE_WALL, y0 - EPS, FLOOR_TOP, ex1 - S.CASE_WALL, -hi + S.LEDGE_W + EPS,
-                          PCB_TOP - S.PCB_T)
-        for name, (kx, ky) in S.THUMB_POD["left"]["keys"].items():
-            if name == "dial":
-                body = body - cyl(kx, ky, -S.POD_TOP_T - 1, 1, S.EC11_HOLE_D)
-                # 床の窓: EC11 は天板の下へ本体と足で 10mm 余り出て、島の中の深さ（天板の下から床まで）を越える。
-                # 島の下は台の外（机まで空いている）なので、足の先と配線を床の下へ逃がす
-                body = body - box(kx - 7.0, ky - 7.0, BODY_BOTTOM - 1, kx + 7.0, ky + 7.0, FLOOR_TOP + EPS)
-            else:
-                body = body - box(kx - SW.cutout / 2, ky - SW.cutout / 2, -S.POD_TOP_T - 1,
-                                  kx + SW.cutout / 2, ky + SW.cutout / 2, 1)
+        # 島は上が開いた箱。天板はプレートから続く舌（pod_tab）で、島の壁の内側の段（POD_LAP）と体の手前の壁の
+        # 上に載る。体の中とは線の溝（pod_slot）だけでつなぐ（棚とボスを残す。独立の見直し 2026-12-14）
+        ix0, iy0, ix1, iy1 = pod_inner()
+        Lp = S.POD_LAP
+        body = body - box(ix0, iy0, FLOOR_TOP, ix1, iy1 + EPS, top + 1)
+        body = body - box(ix0 - Lp, iy0 - Lp, -S.POD_TOP_T, ix1 + Lp, iy1 + EPS, top + 1)
+        body = body - box(ix0 - Lp, iy1 - EPS, -S.POD_TOP_T, wi, -hi + EPS, top + 1)
+        body = body - pod_slot() - side_channel()
+        body = body + channel_rib()
     if half == "right":
         body = body - tb.body_cutout() - wire_slot()
     # プレートを留めるボス（棚から床まで）とインサートの下穴。くり抜きのあとに足す（島の通り道に削られない）
