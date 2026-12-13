@@ -252,7 +252,7 @@ def test_the_cable_is_long_enough_for_the_route():
 
 
 def test_the_length_check_notices_a_far_daughterboard(monkeypatch):
-    monkeypatch.setattr(S, "POD_CABLE_DB_END", (68.0, 100.0))
+    monkeypatch.setattr(pg, "db_end", lambda: (68.0, 100.0))
     assert pg.route_length() + 20.0 > 120.0
 
 
@@ -266,3 +266,23 @@ def test_the_fixed_connector_table_is_what_the_firmware_reads():
     """この検査が独立に持つ口の並び（CONNECTOR）と、ファームが読む spec.POD_PINS が同じ。片方だけ直すと、
     基板は正しくてもクリックが別の端子で読まれる。"""
     assert {k: v for k, v in CONNECTOR.items() if k not in ("1", "2")} == {str(n): v for n, v in S.POD_PINS.items()}
+
+
+def test_the_daughterboard_port_reaches_the_firmware_pins():
+    """子基板の J_ACC の 3〜7 番 → 板の配線 → XIAO のパッド → nRF の端子 が spec.ACC_PORT（ファームが読む表）と同じ。
+    左はこの表でダイヤルとクリックを読むので、ここがずれると押したのと別のクリックが出る。"""
+    import test_hhkb_tented_sensor as ts
+    db = ts.daughterboard()
+    mcu = dict(db["U_MCU"]["pads"])
+    for n, net in db["J_ACC"]["pads"]:
+        if n.isdigit() and int(n) in S.ACC_PORT:
+            pads = {p for p, pn in mcu.items() if pn == net and p in ts.XIAO_PAD_GPIO}
+            assert {ts.XIAO_PAD_GPIO[p] for p in pads} == {S.ACC_PORT[int(n)]}, (n, net, pads)
+
+
+def test_the_port_trace_notices_a_swap(monkeypatch):
+    port = dict(S.ACC_PORT)
+    port[6], port[7] = port[7], port[6]
+    monkeypatch.setattr(S, "ACC_PORT", port)
+    with pytest.raises(AssertionError):
+        test_the_daughterboard_port_reaches_the_firmware_pins()

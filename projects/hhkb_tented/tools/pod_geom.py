@@ -66,6 +66,14 @@ def channel_x():
     return wi - S.POD_CHANNEL_W, wi
 
 
+def db_end():
+    """左の子基板の口 J_ACC の口の真ん中（体の座標・口の面の y）。**子基板のファイルから**（gen_case.db_board・
+    db_to_body）。仮の値を spec に持たない（2026-12-14 に共通の子基板の位置が決まり、[暫定] を外した）。"""
+    import gen_case as g      # gen_case が先にこのモジュールを読むので、呼ばれる時には読み終わっている
+    ax, _ = g.db_to_body("left", *g.db_board()["parts"]["J_ACC"])
+    return ax, g.spine_layout("left")["db"][1]
+
+
 def route_points():
     """線の芯の通り道（体の座標・折れ点）。島の口の差し込む側の後ろ → 体の手前の帯の床 → 内側の壁ぎわの溝 →
     コブの上げた床 → 子基板の口の差し込む側の後ろ。"""
@@ -76,7 +84,7 @@ def route_points():
     zs = spine_floor() + ct / 2
     back = _plate_half()[1] + S.CASE_GAP - S.LEDGE_W      # 奥の棚の内面（ここからコブの床が上がる）
     plug_back = mouth_y() + S.POD_PLUG_ROOM
-    dbx, dby = S.POD_CABLE_DB_END
+    dbx, dby = db_end()
     return [(S.POD_CONN_X, plug_back, PCB_BOTTOM - S.SH_HEADER[2] / 2), (S.POD_CONN_X, plug_back + 1.0, zf),
             (cx, plug_back + 1.0, zf), (cx, back - cw / 2 - 0.05, zf), (cx, back + cw / 2 + 0.05, zs),
             # 子基板の口の差し込む側の後ろ（手前の端）。棚の内面より手前なら、上げた床の上で折り返して届く

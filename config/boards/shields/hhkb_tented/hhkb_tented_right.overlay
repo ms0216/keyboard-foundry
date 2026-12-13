@@ -1,11 +1,13 @@
 /*
- * hhkb_tented 右半分。分割の周辺側（ペリフェラル）。本体基板は HHKB の右のまま、子基板は新しく起こし
- * XIAO nRF52840 **Plus** を載せる（決定記録 2026-12-13-right-daughterboard）。
+ * hhkb_tented 右半分。分割の周辺側（ペリフェラル）。本体基板は HHKB の右のまま、子基板は左右共通の新しい板
+ * （XIAO nRF52840 **Plus**・決定記録 docs/decisions/2026-12-14-daughterboard.md）。トラックボールは子基板の
+ * 7 ピンの口 J_ACC の 3〜7 番（spec.ACC_PORT）。
  *
  * ビルドは xiao_ble//zmk のまま（ZMK の Zephyr に Plus のボード定義が無い。チップは同じ nRF52840）。
  * Plus で増えた端子は D 番号でなく &gpio0 / &gpio1 で直接書く。対応は Zephyr 本体の
  * boards/seeed/xiao_nrf52840_plus/seeed_xiao_plus_connector.dtsi（D11 = P0.15・D12 = P0.19・D13 = P1.01・
- * D18 = P1.05・D19 = P1.07）。ピンの出所は spec.TRACKBALL（tests/test_hhkb_tented_zmk.py が突き合わせる）。
+ * D18 = P1.05・D19 = P1.07）。ピンの出所は spec.TRACKBALL（＝spec.ACC_PORT。tests/test_hhkb_tented_zmk.py と、板の配線から
+ * たどる tests/test_hhkb_tented_sensor.py が突き合わせる）。
  *
  * 34 キー。列は 595 ×2 の数珠つなぎの出力 0..8（最上段が 9 キー）。行・列は HHKB の hhkb_split_right.overlay と同じ。
  */

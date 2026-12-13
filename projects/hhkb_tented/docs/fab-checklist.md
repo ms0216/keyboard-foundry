@@ -27,9 +27,12 @@
     tools/kb hhkb_tented fab-fields
     "$KICAD_PYTHON" -m com_github_bennymeg_JLC-Plugin-for-KiCad.cli -p <板> -t -nI
 
+Fabrication Toolkit は `PYTHONPATH=~/Documents/KiCad/10.0/3rdparty/plugins` を付けて走らせる（無いとモジュールが見つからない）。
+
 | 見たもの | 期待 | 結果（日付） |
 |---|---|---|
-| BOM の LCSC Part # | 全行に番号 | 5 行すべてに番号（2026-12-14・右の子基板） |
+| **左右共通の子基板（pcb/db.kicad_pcb）** | BOM 全行に番号・CPL は全部 bottom・XIAO と手で付けるパッドと穴が無い | **BOM 5 行すべてに番号（D_PWR C8598・J_ACC C160406・J_MAIN C88360・R_HI/R_LO C17514・R_SDIO C17513）。CPL 6 部品すべて bottom。XIAO・パッド 2・穴 3・ジャンパは無い。D_PWR・J_MAIN・R_HI・R_LO の座標と回転は下の旧い板と同じ（2026-12-14）** |
+| BOM の LCSC Part # | 全行に番号 | 5 行すべてに番号（2026-12-14・右だけの旧い板） |
 | CPL の Layer | 裏実装の部品が bottom | 6 部品すべて bottom（同） |
 | 手で挿す部品（XIAO など） | BOM・CPL に無い | XIAO・テストパッド 2・穴 3・はんだジャンパが無い（同） |
 | TSSOP の回転 | `-t` で補正が入っている | この板に TSSOP は無い。D_PWR・J_MAIN・R_HI・R_LO の座標と回転は HHKB の発注済みの子基板を同じ道具に通した値と一致（同） |
@@ -42,7 +45,7 @@ KiCad と JLC ライブラリの回転は一致しない。プレビューの Bo
 
 | 部品 | 面 | KiCad の板 | JLC のプレビュー | 判定（日付） |
 |---|---|---|---|---|
-| J_TB（SM07B-SRSS-TB） | 裏 | 180°・口が板の下端（KiCad の y 大） | **発注の画面で見る**: 口が板の下端を向くか。HHKB に同じ部品が無いので比べる相手が無い | まだ |
+| J_ACC（SM07B-SRSS-TB・付属品の口） | 裏 | 180°・口が板の下端（KiCad の y 大・J_MAIN の手前の左） | **発注の画面で見る**: 口が板の下端を向くか。HHKB に同じ部品が無いので比べる相手が無い | まだ |
 | D_PWR・J_MAIN・R_HI・R_LO | 裏 | HHKB と同じ | HHKB で発注して組めた板と CPL が同じ | 同じなので HHKB の判定を使う（2026-12-14） |
 | R_SDIO（0805 の抵抗） | 裏 | 90° | 向きの無い部品 | 見なくてよい |
 

@@ -52,7 +52,7 @@ MATRIX_OVERRIDE = {"left": {26: (4, 3)}, "right": {32: (4, 3), 33: (4, 4)}}
 
 # ZMK。**本体基板の行・列は HHKB のシールド（hhkb_split_{left,right}.overlay）と同じ。**
 # 行の並び順が行番号（1 本目が行 0）。左右で FFC の向きが違うので並びも違う（HHKB #41）。
-# 右の XIAO は Plus に替える（決定記録 2026-12-13-right-daughterboard）。D0〜D10 の役目は HHKB と同じ。
+# XIAO は左右とも Plus に替える（決定記録 2026-12-14-daughterboard）。D0〜D10 の役目は HHKB と同じ。
 ZMK = {
     "shield": "hhkb_tented",
     "board": "xiao_ble//zmk",   # ZMK に Plus のボード定義が無い（Zephyr 本体に入ったのは v4.5 の後）。中身は同じ nRF52840
@@ -137,29 +137,32 @@ CASE_SCREW_Y = 51.6          # プレートを体へ留める M2 の y（±）�
 CASE_SCREW_X = {"left": (-55.0, 0.0, 55.0), "right": (-70.0, 0.0, 70.0)}            # 手前の縁
 # 奥の縁は FFC（本体基板の口から奥の子基板へ・幅 6.5）を避ける。手前と同じ x だと左 55・右 −70 のボスが FFC に
 # かかった（FFC の仮部品を入れた干渉の検査で見つけた。2026-12-14）
-CASE_SCREW_X_BACK = {"left": (-55.0, 0.0, 45.0), "right": (-85.0, 0.0, 70.0)}
+# 2026-12-14: 共通の子基板の J_ACC（付属品の口）のプラグと線も避ける（左 45・右 −85 のボスがプラグに当たった。
+# test_the_accessory_plug_has_room）。左は 40（プラグの左端 46.3 からボスの縁まで 3.7）、右は FFC の右へ −65（FFC から 2.9）
+CASE_SCREW_X_BACK = {"left": (-55.0, 0.0, 40.0), "right": (-65.0, 0.0, 70.0)}
 M2_INSERT_D = 3.2            # 熱圧入インサートの下穴（HHKB で刷って決めた値）
 M2_CLEAR_D = 2.4             # M2 のバカ穴
 CASE_BOSS_D = 5.2            # プレートを受けるボス（上の CASE_SCREW_Y の注記）
 PCB_POST_D = 4.0             # プレート裏の柱（基板を下からネジで締める。HHKB の PCB_POST_D）
 PCB_POST_PILOT_D = 1.6       # 柱の下穴（M2 のタッピング。HHKB の PCB_POST_PILOT_D）
-# 奥のコブ（電池と子基板）。子基板は USB を奥へ向けて縦（長さ 32）に置く
-SPINE_D = 35.0               # コブの内側の奥行: 子基板 32 ＋ USB の出 2.0 ＋ 手前 1.0
-SPINE_TOP_IN = 12.0          # コブの天井の内面の高さ。左の XIAO（HHKB と同じくソケットで浮かせる: 板の上 8.5＋ヘッダ 2.0
-                             # ＋XIAO と USB 4.5）の頂が +10.6（render_case の仮部品 xiao）。10.5 だと当たり、USB の穴の上に 0.1 の皮が残った
+# 奥のコブ（電池と子基板）。子基板（左右共通・pcb/db.kicad_pcb）は USB を奥へ向けて縦に置く。**子基板の外形・
+# FFC の口・XIAO・穴・アンテナの禁止域は板のファイルから読む**（gen_case.db_board。ここに写さない）
+DB_USB_OUT = 2.0             # XIAO の USB の口が子基板の奥の縁から出る量（コブの奥の壁の内面まで）
+SPINE_FRONT_ROOM = 1.0       # 子基板の手前の縁とコブの手前の壁の間。コブの奥行 = 子基板の長さ＋DB_USB_OUT＋これ
+SPINE_TOP_IN = 8.5           # コブの天井の内面の高さ。いちばん背が高いのは電池の箱（コブの床 −9.5 ＋ 16.8 = +7.3）。
+                             # 箱の公差と蓋の撓みに 1.2。XIAO は左右とも面実装になり頂は +0.1（子基板の上面 −4.4 ＋ 板 1.2 ＋ USB 3.3）。
+                             # 以前の 12.0 は左の XIAO をソケットで浮かせていた（頂 +10.6）ため
+ACC_PLUG_OUT = 1.5           # [暫定] 子基板の J_ACC（JST SH）に挿したプラグが口から出る長さ。現物で測る
+ACC_CABLE_BEND = 4.5         # [暫定] プラグの先で線（7 本）を床へ曲げるのに要る長さ。線を付けて測る
 BATT_BOX = (109.0, 16.6, 16.8)   # 単3×2 の箱 BH-325-1A150（L は利用者の実測。W・H はデータシート）
 BATT_WIRE_ROOM = 2.0         # 箱の端と壁の間（リード線。HHKB で利用者が実測 1.5 → 2.0）
-DB_SIZE = {"left": (21.0, 32.0), "right": (32.4, 32.0)}   # 子基板（左は HHKB のまま・右は新しい板）
-# 子基板の内側の縁から XIAO の中心（＝ FFC の口 J_MAIN の中心）まで。右の板は内側（板の左端 x 135）から 15.0
-DB_XIAO_FROM_INNER = {"left": 10.5, "right": 15.0}
-# 子基板の左上の角（KiCad・USB の端）。ケースでは USB を奥（+y）へ向け、裏返さずに置く
-DB_CORNER_KICAD = {"left": (139.5, 84.0), "right": (135.0, 84.0)}
-# 左の子基板（HHKB のまま）の M2 の穴（KiCad）。HHKB の発注した板から読んだ（tests/fixtures/hhkb_daughterboard.json と
-# 検査が突き合わせる）。右の板の穴は gen_case が pcb/db_right.kicad_pcb から読む
-DB_HOLES_LEFT_KICAD = ((142.0, 113.5), (158.0, 113.5))
-DB_BOSS_H = 3.5              # 子基板の下の部品の逃げ（右の JST SH の口が高さ 2.95・FFC の口 2.0）
-DB_FROM_INNER_WALL = 0.8     # HHKB の値（内側の角丸に当たらない）
-ANTENNA_TO_BATTERY_MIN = 10.0   # XIAO のアンテナと電池の箱の間（HHKB で決めた要件）
+# 本体基板の J_DB（子基板への FFC の口）の KiCad の座標。HHKB の発注した板（e7a35cd）から読んだ値で、
+# tests/fixtures/hhkb_jdb.json と検査が突き合わせる。子基板はこの x に J_MAIN をそろえて置く（gen_case.spine_layout）
+MAIN_JDB_KICAD = {"left": (209.88125, 83.525), "right": (74.849999, 88.46)}
+FFC_SLACK = 2.0              # FFC（80mm）の口どうしの x のずれの上限。撓んで届く（HHKB の左が 1.2 ずれて組めている）
+DB_BOSS_H = 3.5              # 子基板の下の部品の逃げ（JST SH の口が高さ 2.95・FFC の口 2.0）
+DB_FROM_INNER_WALL = 0.8     # 子基板と内側の壁の間の下限（HHKB の値。刷った壁の太りと角に当たらない）
+ANTENNA_TO_BATTERY_MIN = 10.0   # XIAO のアンテナ（禁止域の縁＝チップ＋2.0）と電池の箱の間（HHKB で決めた要件）
 # テント（差し替えの台）。角度は利用者が試して決める（判断材料: build/hhkb_tented/tent_tradeoff.png）
 TENT_DEG = 28.0              # [暫定] 既定。前腕のねじれ 45°（手首の管の圧が最小）に届くのが約 24°。自分で選んだ角度の平均は左 27.8・右 32.8
 TENT_SET = (22.0, 28.0, 35.0)   # 刷る台の組（Marklin 1999 の自分で選んだ範囲 19〜42° の中）。右のカップの下端と机の隙は
@@ -201,15 +204,16 @@ TB_SENSOR_PARTS = {
 }
 TB_SENSOR_NOT_ASSEMBLED = {"pmw3610"}
 
-# --- 右の新しい子基板（projects/hhkb_tented/tools/gen_db_right.py が作る pcb/db_right.kicad_pcb）---
+# --- 左右共通の子基板（projects/hhkb_tented/tools/gen_db.py が作る pcb/db.kicad_pcb・2 枚組む）---
 # 参照名 → 部品の種類（foundry/fab_fields.py が発注の道具に LCSC の番号を焼き込む）。fullmatch
-FAB_KINDS = {"U_MCU": "xiao_nrf52840_plus", "J_MAIN": "ffc_12p", "J_TB": "jst_sh_7p",
+FAB_KINDS = {"U_MCU": "xiao_nrf52840_plus", "J_MAIN": "ffc_12p", "J_ACC": "jst_sh_7p",
              "R_SDIO": "res_1k", "JP_SDIO": "solder_jumper", "D_PWR": "schottky",
              r"R_(HI|LO)": "res_1M", r"BT1_-|SW_PWR_1": "wire_pads",
              # 親指の島の基板（gen_pod.py）
              r"SW_CLICK_[LR]": "keyswitch", "ENC1": "encoder_ec12pl", "J_POD": "jst_sh_7p",
              "R_ENC_A": "res_100k", "R_ENC_B": "res_100k_dnp", **TB_SENSOR_FAB_KINDS}
-# JLC に実装させない物: 利用者が面実装する XIAO Plus・はんだで閉じるジャンパ（部品ではない）・線を付けるパッド
+# JLC に実装させない物: XIAO Plus（表。ほかの部品は全部裏で、JLC の Economic は片面だけ。表も組ませるなら
+# Standard の両面＝段取り費とステンシルが倍。利用者の判断: open-gaps #25）・はんだで閉じるジャンパ・線を付けるパッド
 # 島の基板: エンコーダは利用者の手持ち（秋月 105770）を手ではんだ。R_ENC_B は既定で付けない（HHKB の B 案）
 NOT_ASSEMBLED = {"xiao_nrf52840_plus", "solder_jumper", "wire_pads", "encoder_ec12pl", "res_100k_dnp",
                  *TB_SENSOR_NOT_ASSEMBLED}
@@ -221,7 +225,9 @@ PARTS = {
     # JST SH 7 ピン横向き。Extended・在庫 20,863・$0.32（2026-12-13）。もう 1 つの番号 C20089329 と
     # C5306076 は在庫 0。センサー基板（pcb/tb_sensor）の J1 と同じ品・同じ並びで、1 番どうしの SH のケーブル 1 本で繋ぐ
     "jst_sh_7p": {"lcsc": "C160406", "desc": "JST SM07B-SRSS-TB(LF)(SN) 1.0mm 7P 横"},
-    "xiao_nrf52840_plus": {"lcsc": "", "desc": "Seeed XIAO nRF52840 Plus（利用者が面実装・BOM に出さない）"},
+    # Seeed 102010672（Seeed の商品ページの SKU）。JLC にある: C48405120・Extended・在庫 161・$11.25（2026-12-14 の API。
+    # 部品名 "Seeed Studio XIAO nRF52840 Plus"）。いまは NOT_ASSEMBLED（上の注記）なので BOM に出ない
+    "xiao_nrf52840_plus": {"lcsc": "C48405120", "desc": "Seeed XIAO nRF52840 Plus 102010672"},
     "solder_jumper": {"lcsc": "", "desc": "はんだジャンパ（部品ではない）"},
     # 100kΩ 0805 1%。Basic・在庫 315 万（2026-12-14 tools/kb の API）。エンコーダの A 相のプルアップ（HHKB の B 案）
     "res_100k": {"lcsc": "C149504", "desc": "100kOhm 0805 1% (0805W8F1003T5E)"},
@@ -263,10 +269,11 @@ POD_PLUG_ROOM = 6.0          # 口の前に空ける長さ: 差し込む側の�
 POD_SLOT_W = 12.0            # 島から体の中へ線を通す溝の幅（差し込む側 10.0 ＋ 片側 1.0。組むとき差し込む側ごと上から落とす）
 POD_CHANNEL_W = 3.0          # 体の内側の壁ぎわの線の溝の幅（本体基板の縁の隙 1.0 ＋ 棚を 2.0 削る）
 POD_CHANNEL_H = (1.8, 4.0)   # 溝の高さ（壁ぎわ・棚の内側の縁）。天井を 45° にして支え無しで刷れるようにする
-# 子基板の側の口（体の座標・差し込む口の真ん中）。**左の新しい子基板（別の作業）の配置で決まる。**それまでは
-# 子基板の手前の縁の、内側の壁ぎわ（FFC より内側）に置いて道を確かめる
-POD_CABLE_DB_END = (68.0, 57.6)   # [暫定] 新しい子基板の J の口の位置が決まったら直す
-POD_CABLE_L = 150.0          # [暫定] 線の長さ。道の長さ（検査が測る）＋余り 20 以上の、売っている長さ（50/100/150/200）
+# 線の長さ。道の長さ（検査が測る）＋余り 20 以上の、売っている長さ。JST 純正の両端ハウジングの線
+# A07SR07SR30K○○○B（末尾 B = 1 番どうし。A は逆並び）の長さは 51・152・254・305mm（Digi-Key の品名）
+POD_CABLE_L = 152.0          # 島 → 左の子基板。道 131（2026-12-14・共通の子基板の J_ACC の位置で測った）＋余り 21
+TB_CABLE_L = 254.0           # 右のセンサー → 右の子基板（gen_case.tb_cable_length が測る）
+TB_CABLE_IN_CUP = 25.0       # [暫定] カップの中で、センサー基板の J1 から線の溝のいちばん下まで（基板の半分 16 ＋曲げ）
 
 # --- トラックボールの受け（gen_trackball.py）---
 # 方式の比較・買う物・組み立て・調整は docs/trackball.md。座標は「体の座標」（上の節と同じ）。

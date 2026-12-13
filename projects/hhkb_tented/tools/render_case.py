@@ -14,7 +14,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt                        # noqa: E402
 import numpy as np                                     # noqa: E402
 import trimesh                                         # noqa: E402
-from build123d import Pos, Sphere, export_stl         # noqa: E402
+from build123d import Plane, Polygon, Pos, Sphere, export_stl, extrude   # noqa: E402
 from matplotlib.collections import LineCollection     # noqa: E402
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection   # noqa: E402
 
@@ -26,9 +26,9 @@ S = g.S
 OUT = g.OUT
 
 
-# 本体基板の J_DB（体の座標）。tests/fixtures/hhkb_jdb.json（HHKB の発注した板）の KiCad の座標から:
-# x − 150・−(y − 100)。検査 test_the_ffc_mock_starts_at_the_ordered_connector が写しと突き合わせる
-FFC_FROM = {"left": (59.88125, 16.475), "right": (-75.150001, 11.54)}
+# 本体基板の J_DB（体の座標）。spec.MAIN_JDB_KICAD（HHKB の発注した板の KiCad の座標）から: x − 150・−(y − 100)。
+# 検査 test_the_ffc_mock_starts_at_the_ordered_connector が tests/fixtures/hhkb_jdb.json と突き合わせる
+FFC_FROM = {h: (x - 150.0, -(y - 100.0)) for h, (x, y) in S.MAIN_JDB_KICAD.items()}
 
 
 def mocks(half):
@@ -55,16 +55,21 @@ def mocks(half):
     out["battery"] = g.box(*L["battery"])
     d = L["db"]
     out["db"] = g.box(d[0], d[1], d[2], d[3], d[4], d[5])
-    # XIAO（USB の出 2.0 まで・奥の壁の内面の手前 0.05 で止める）。左は HHKB と同じくソケットで浮かせる:
-    # 板の上 8.5＋ヘッダ 2.0＋XIAO と USB 4.5。右は面実装: 板の上 1.2＋USB 3.3
+    # XIAO（USB の出まで・奥の壁の内面の手前 0.05 で止める）。左右とも面実装: 板の上 1.2＋USB 3.3
     xx = g.xiao_x(half)
-    xh = 8.5 + 2.0 + 4.5 if half == "left" else 1.2 + 3.3
-    out["xiao"] = g.box(xx - 8.9, d[4] - 21.0, d[5] + 0.01, xx + 8.9, d[4] + 2.0 - 0.05, d[5] + xh)
-    # FFC（12 芯・0.5mm ピッチで幅 6.5）: 本体基板の J_DB から子基板の J_MAIN まで、床（コブでは上げた床）の上から
-    # 基板の裏まで。x は両端の間を全部見込む（大きい側）
+    out["xiao"] = g.box(xx - 8.9, d[4] - 21.0, d[5] + 0.01, xx + 8.9, d[4] + S.DB_USB_OUT - 0.05, d[5] + 1.2 + 3.3)
+    # FFC（12 芯・0.5mm ピッチで幅 6.5）: 子基板の J_MAIN から子基板の手前の縁までは真っすぐ、そこから本体基板の
+    # J_DB までは斜めに（x のずれは長さ全体で吸う）。高さは床（コブでは上げた床）の上から基板の裏まで（大きい側）
     jx, jy = FFC_FROM[half]
-    mx, my = xx, d[4] - (111.0 - S.DB_CORNER_KICAD[half][1])
-    out["ffc"] = g.box(min(jx, mx) - 3.25, jy, g.SPINE_FLOOR + 0.05, max(jx, mx) + 3.25, my, g.PCB_TOP - S.PCB_T - 0.05)
+    B = g.db_board()
+    mx, my = g.db_to_body(half, *B["parts"]["J_MAIN"])
+    z0, z1 = g.SPINE_FLOOR + 0.05, g.PCB_TOP - S.PCB_T - 0.05
+    under = g.box(mx - 3.25, d[1], z0, mx + 3.25, my, z1)
+    slant = Polygon((mx - 3.25, d[1]), (mx + 3.25, d[1]), (jx + 3.25, jy), (jx - 3.25, jy), align=None)
+    # 向きを明示する（多角形の回り方で押し出しが下へ伸び、床に 435mm³ めり込んだ）
+    out["ffc"] = under + Pos(0, 0, z0) * extrude(Plane.XY * slant, amount=z1 - z0, dir=(0, 0, 1))
+    # J_ACC に挿したプラグと線の逃げ（gen_case.plug_boxes）
+    out["plug"] = g.plug_part(half)
     if half == "left":
         out.update(pod_mocks())
     if half == "right":
@@ -117,7 +122,7 @@ COLORS = {"body": "#3b3f46", "plate": "#9aa3ad", "lid": "#555b63", "tent": "#c8b
           "caps": "#e8e4da", "battery": "#d84315", "db": "#1565c0", "ball": "#b0bec5", "cup": "#7e57c2", "palm": "#a1887f", "xiao": "#0d47a1",
           "ffc": "#ff8f00", "pod_pcb": "#2e7d32", "pod_sockets": "#7cb342", "pod_switches": "#bdbdbd",
           "encoder": "#455a64", "knob": "#212121", "pod_conn": "#fafafa", "pod_plug": "#fff176", "pod_screws": "#9e9e9e",
-          "cable": "#e53935"}
+          "cable": "#e53935", "plug": "#f06292"}
 
 
 def tmesh(part, path):
@@ -177,7 +182,7 @@ def section(meshes, y, path, title):
                                                "xiao": "XIAO", "ffc": "FFC",
                                                "pod_pcb": "島の基板", "pod_sockets": "島のソケット", "pod_switches": "クリックの胴",
                                                "encoder": "ダイヤル", "knob": "つまみ", "pod_conn": "島の口", "pod_plug": "線の差し込み側",
-                                               "pod_screws": "島のネジ", "cable": "島の線"}[kind])
+                                               "pod_screws": "島のネジ", "cable": "島の線", "plug": "付属品の線"}[kind])
     ax.legend(loc="upper left", fontsize=8, ncol=9)
     ax.set_aspect("equal")
     ax.set_title(title)

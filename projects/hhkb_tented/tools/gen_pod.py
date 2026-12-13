@@ -25,7 +25,7 @@ from pathlib import Path
 import pcbnew
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gen_db_right as db                     # noqa: E402  配線・ビアの道具を共有する（Freerouting の確かめ方も同じ）
+import gen_db as db                     # noqa: E402  配線・ビアの道具を共有する（Freerouting の確かめ方も同じ）
 import pod_geom                               # noqa: E402  J_POD の位置（ケースと同じ式）
 
 from foundry import fab_fields, paths          # noqa: E402
@@ -179,7 +179,7 @@ def _outline(board):
 
 
 def _hole_keepouts(board):
-    """ねじの頭（裏・M2 なべ φ3.8）の円の中に線・ビアを通さない（右の子基板と同じ作法）。"""
+    """ねじの頭（裏・M2 なべ φ3.8）の円の中に線・ビアを通さない（子基板と同じ作法）。"""
     import math
     for ref, _, (x, y, _r, _s), _n, _v in parts():
         if not re.fullmatch(r"H\d", ref):

@@ -38,8 +38,12 @@ REMOVED = {"J2", "JP2", "JP1", "C10"}
 # PMW3610 の足の名前（siderakb の回路図のネット名 = データシートの端子名）→ 役目。VDDIO は VIN へ直結した
 U1_ROLE = {"2": "sdio", "3": "sclk", "5": "ncs", "6": "vin", "7": "nreset", "8": "motion", "11": "gnd"}
 # 右の子基板の J_TB のネット → 役目（そのネットが XIAO のどの端子へ行くかは test_hhkb_tented_db が見る）
-DB_ROLE = {"V3V3": "vin", "GND": "gnd", "SDIO": "sdio", "TB_SCK": "sclk", "TB_NCS": "ncs",
-           "TB_MOTION": "motion", "TB_NRESET": "nreset"}
+# XIAO nRF52840 Plus の SMD の足跡のパッド番号 → nRF の端子（Seeed の Plus v1.1 の基板。gen_db.XIAO_NETS の注記と同じ:
+# 5 = D4・15 = D11・16 = D12・17 = D13・22 = D18・23 = D19。D → P は右の overlay の冒頭の出典）
+XIAO_PAD_GPIO = {"5": "&gpio0 4", "15": "&gpio0 15", "16": "&gpio0 19", "17": "&gpio1 1", "22": "&gpio1 5",
+                 "23": "&gpio1 7"}
+# ファームの役目（spec.TRACKBALL の鍵）→ センサーの足の役目
+FW_ROLE = {"miso": "sdio", "sck": "sclk", "ncs": "ncs", "motion": "motion", "nreset": "nreset"}
 DS_OPT_ALONG, DS_OPT_ACROSS = 3.18, 5.35      # PMW3610 データシート Figure 5
 JST_SH_H = 2.95                               # JST eSH.pdf: SM□B-SRSS-TB の高さ
 
@@ -69,8 +73,8 @@ def theirs():
 
 
 def daughterboard():
-    """右の子基板（名前が変わっても拾えるように pcb/db*.kicad_pcb から J_TB を持つ板を探す）。"""
-    found = [f for f in sorted((PROJ / "pcb").glob("db*.kicad_pcb")) if '"J_TB"' in f.read_text()]
+    """子基板（左右共通・pcb/db*.kicad_pcb から付属品の口 J_ACC を持つ板を探す）。"""
+    found = [f for f in sorted((PROJ / "pcb").glob("db*.kicad_pcb")) if '"J_ACC"' in f.read_text()]
     assert len(found) == 1, found
     return parts(found[0].read_text())
 
@@ -88,7 +92,20 @@ def j1_roles(b):
 
 
 def db_roles(db):
-    return {n: DB_ROLE.get(net, "?") for n, net in db["J_TB"]["pads"] if n.isdigit()}
+    """子基板の J_ACC のピン → 役目。**板の配線 → XIAO のパッド → nRF の端子 → ファームの設定**とたどって決める
+    （名前ではなく、ファームがその端子を何として使うかで）。"""
+    gpio_role = {SPEC.TRACKBALL[k]: r for k, r in FW_ROLE.items()}
+    mcu = dict(db["U_MCU"]["pads"])
+    out = {}
+    for n, net in db["J_ACC"]["pads"]:
+        if not n.isdigit():
+            continue
+        if net in ("V3V3", "GND"):
+            out[n] = {"V3V3": "vin", "GND": "gnd"}[net]
+            continue
+        roles = {gpio_role.get(XIAO_PAD_GPIO.get(pad), "?") for pad, pnet in mcu.items() if pnet == net}
+        out[n] = "/".join(sorted(roles)) if roles else "?"
+    return out
 
 
 def test_the_connector_pins_are_the_daughterboards_one_to_one(ours):
@@ -316,3 +333,11 @@ def test_the_drc_notices_a_connector_pushed_onto_the_sensor(tmp_path_factory, ou
     assert text != BOARD.read_text()
     r = _drc(tmp_path_factory, text)
     assert r["violations"] > 0
+
+
+def test_the_pin_trace_notices_a_firmware_swap(ours, monkeypatch):
+    """ファームの SCK と NCS を入れ替えると、板 → XIAO → ファームのたどりで食い違いが出る。"""
+    tb = dict(SPEC.TRACKBALL)
+    tb["sck"], tb["ncs"] = tb["ncs"], tb["sck"]
+    monkeypatch.setattr(SPEC, "TRACKBALL", tb)
+    assert j1_roles(ours) != db_roles(daughterboard())

@@ -3,6 +3,7 @@
   "Build-Revision: 2d4de019aa89e9fa3dc1dc44e09bf509760cafc1"
  ],
  "log_unrouted": 0,
+ "prewire_trimmed": 1,
  "one_sided_vias_dropped": [],
  "one_sided_vias_left": [],
  "passes": 100,
@@ -17,7 +18,7 @@
  "gnd_vias": {
   "ring": 23,
   "ring_spots": 26,
-  "grid": 76
+  "grid": 61
  },
  "ring_skipped": [
   [

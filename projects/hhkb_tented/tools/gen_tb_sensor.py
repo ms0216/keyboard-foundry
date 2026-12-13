@@ -15,7 +15,7 @@ siderakb v2.1 と**同じにするもの**（どれも siderakb の実物から�
   - 部品を全部 表 F（センサー本体の側・球と反対）に置く。裏 B（球の側）に出るのは U1 の足のはんだだけ
 変えるもの（理由は docs/trackball.md §8）:
   - 取付穴 φ3.2（M3）→ **φ2.2（M2）**。M2 で留めるので 0.6 ずれていた
-  - J1: 2.54mm の穴（線を手ではんだ付け）→ **JST SH 7 ピン横 SM07B-SRSS-TB**（右の子基板の J_TB と同じ品・
+  - J1: 2.54mm の穴（線を手ではんだ付け）→ **JST SH 7 ピン横 SM07B-SRSS-TB**（子基板の J_ACC と同じ品・
     同じ並び。まっすぐな SH のケーブルでつながる）。口は −x の縁（カップの座標の +y＝線の溝の側）
   - 外形の左の辺を 1.75 外へ（138.25 → 136.5）。J1 の固定の金具と外形の間を 0.4 以上、J1 の信号のパッドと
     U1 の足の間を 1.55 取るため
@@ -66,7 +66,7 @@ PASSES_TRIED = (100, 150, 200, 60, 80, 120, 250, 300)
 U1_NETS = {"1": "+VCSEL", "2": "SDIO", "3": "SCLK", "5": "nCS", "6": "VIN", "7": "nRESET", "8": "MOTION",
            "9": "VCP", "10": "+VCSEL", "11": "GND", "12": "CP", "13": "CN", "14": "+1V8",
            "15": "-VCSEL", "16": "-VCSEL"}
-# J1 の並びは右の子基板の J_TB と 1:1（1 VIN・2 GND・3 SDIO・4 SCLK・5 nCS・6 MOTION・7 nRESET）。
+# J1 の並びは子基板の J_ACC と 1:1（1 VIN・2 GND・3 SDIO・4 SCLK・5 nCS・6 MOTION・7 nRESET）。
 # siderakb の J1（2.54mm）の並びとも同じ
 J1_NETS = {"1": "VIN", "2": "GND", "3": "SDIO", "4": "SCLK", "5": "nCS", "6": "MOTION", "7": "nRESET",
            "MP": "GND"}
@@ -253,7 +253,7 @@ def place(board):
             raise SystemExit(f"{ref}: 足跡に無いパッド {sorted(missing)}")
 
 
-# --- 配線・ビアの後始末: gen_db_right.py と同じ手順（右の子基板の生成器の改名が済んだら foundry へ抜き出す）---
+# --- 配線・ビアの後始末: gen_db.py と同じ手順（3 枚目で共通になった。foundry へ抜き出すのは open-gaps に残す）---
 def freeroute(board, passes):
     jar = paths.FREEROUTING_JAR
     if not jar.exists():
