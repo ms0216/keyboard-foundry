@@ -1,23 +1,24 @@
 # ファーム（ZMK）
 
-左右の本体基板・左の子基板は HHKB 分割機のまま。だから**キーの読み取り・電池・眠り方・BLE の設定は
-HHKB の `hhkb_split` シールドを写した**（HHKB で実機確認済み）。足したのは、左のダイヤルとクリック 3 つ、
-右のトラックボール（XIAO nRF52840 **Plus** の増えた端子）、それを左でマウスとして出す仕組み。
+左右の本体基板は HHKB 分割機のまま。だから**キーの読み取り・電池・眠り方・BLE の設定は
+HHKB の `hhkb_split` シールドを写した**（HHKB で実機確認済み）。子基板は左右共通の新しい板（XIAO nRF52840
+**Plus**・7 ピンの口）。足したのは、左の親指の島（ダイヤルとクリック 3 つ・XIAO の端子に直結）、
+右のトラックボール、それを左でマウスとして出す仕組み。
 
-**ピンの出所は `projects/hhkb_tented/spec.py` だけ**（`ZMK["pins"]`・`EXTRA_KEYS`・`ENCODER`・
-`TRACKBALL`）。シールドの文面と食い違うと `tests/test_hhkb_tented_zmk.py` が赤になる。
+**ピンの出所は `projects/hhkb_tented/spec.py` だけ**（`ZMK["pins"]`・`ACC_PORT`・`POD_PINS`・
+`POD_KEYS`・`ENCODER`・`TRACKBALL`）。シールドの文面と食い違うと `tests/test_hhkb_tented_zmk.py` が赤になる。
 
 ## ファイル（`config/boards/shields/hhkb_tented/`）
 
 | ファイル | 中身 |
 |---|---|
 | `Kconfig.shield` | シールド名 `hhkb_tented_left` / `hhkb_tented_right` |
-| `hhkb_tented-transform.dtsi` | 行列表。**61 個は生成物（`python -m foundry.zmk hhkb_tented` と 1 字違わない＝HHKB の map と同じ）＋最後に手配線の 3 個**（下の「注意」） |
-| `hhkb_tented.dtsi` | 左右共通: キーの行列（595 を spi2 で駆動・4MHz）、電池（`foundry,battery-alkaline`・D0）、ダイヤルの定義（左だけ okay）、右→左の `zmk,input-split` と左の `zmk,input-listener`（既定は止めておく） |
-| `hhkb_tented_left.overlay` | 左（セントラル）: 行・列のピン、ダイヤルを okay、listener を okay、D9 を spi2 の MISO から外す、i2c1 を止める |
+| `hhkb_tented-transform.dtsi` | 行列表。**61 個は生成物（`python -m foundry.zmk hhkb_tented` と 1 字違わない＝HHKB の map と同じ）＋最後に親指の島の 3 個（行 5）**（下の「注意」） |
+| `hhkb_tented.dtsi` | 左右共通: キーの行列（595 を spi2 で駆動・4MHz）、電池（`foundry,battery-alkaline`・D0）、ダイヤルの定義（`foundry,encoder-gated`・左だけ okay）、右→左の `zmk,input-split` と左の `zmk,input-listener`（既定は止めておく） |
+| `hhkb_tented_left.overlay` | 左（セントラル）: 行・列のピン、親指の島のクリック 3 つ（`zmk,kscan-gpio-direct`）と行列を `zmk,kscan-composite` でまとめる、ダイヤルを okay、listener を okay、i2c1 を止める |
 | `hhkb_tented_right.overlay` | 右（ペリフェラル）: 行・列のピン、595 を 2 個（16 出力）、`col-offset = 6`、**spi0 とトラックボール（`pixart,pmw3610`）**、input-split にセンサーをつなぐ、i2c1 を止める |
-| `hhkb_tented_left.conf` / `_right.conf` | HHKB の .conf ＋ `CONFIG_ZMK_POINTING`・ダイヤル（左） |
-| `hhkb_tented.keymap` | HHKB のキーマップ（Mac / Windows / Fn / SYS / ペアリング / 低速）＋手配線 3 つ＋SCROLL 層。末尾で listener の層ごとの上書き |
+| `hhkb_tented_left.conf` / `_right.conf` | HHKB の .conf ＋ `CONFIG_ZMK_POINTING` |
+| `hhkb_tented.keymap` | HHKB のキーマップ（Mac / Windows / Fn / SYS / ペアリング / 低速）＋親指の島 3 つ＋SCROLL 層。末尾で listener の層ごとの上書き |
 | `hhkb_tented-behaviors.dtsi` | キーマップだけが読む自前の behavior とマクロ（ダイヤルのホイール・ペアリング・右クリック兼スクロール） |
 
 ## ピン
@@ -26,20 +27,20 @@ D 番号 ↔ P 番号は、D0〜D10 が zmkfirmware/zephyr v4.1.0+zmk-fixes の
 `boards/seeed/xiao_ble/seeed_xiao_connector.dtsi`、D11 以降が Zephyr 本体の
 `boards/seeed/xiao_nrf52840_plus/seeed_xiao_plus_connector.dtsi`（commit 8fab581）で確かめた。
 
-| 端子 | 左（XIAO nRF52840） | 右（XIAO nRF52840 Plus） |
+| 端子 | 左（XIAO nRF52840 Plus） | 右（XIAO nRF52840 Plus） |
 |---|---|---|
 | D0（P0.02） | 電池電圧 | 電池電圧 |
 | D1・D2・D3・D5・D6 | 行（行 0..4 = D3, D1, D2, D6, D5） | 行（行 0..4 = D3, D5, D6, D2, D1） |
-| D4（P0.04） | ダイヤル A 相（外付け 100kΩ） | トラックボール MISO（SDIO に直接）。FFC へは出さない |
+| D4（P0.04）・口 3 | ダイヤル A 相（内蔵のプルアップ） | トラックボール MISO（SDIO に直接）。FFC へは出さない |
 | D7 / D8 / D10 | 595 の CS / SCK / MOSI（spi2） | 同じ |
-| D9（P1.14） | ダイヤル B 相（spi2 の MISO から外す） | 使わない（HHKB の SPARE2。spi2 の MISO のまま） |
-| D11（P0.15） | — | トラックボール SCK（spi0） |
-| D12（P0.19） | — | トラックボール MOSI（1kΩ → SDIO） |
-| D13（P1.01） | — | トラックボール NCS |
-| D18（P1.05） | — | トラックボール NRESET（Low で初期化） |
-| D19（P1.07） | — | トラックボール MOTION（動くと Low・内蔵プルアップ） |
+| D9（P1.14） | 使わない（HHKB の SPARE2。spi2 の MISO のまま） | 同じ |
+| D11（P0.15）・口 4 | ダイヤル B 相（読む瞬間だけドライバが引く） | トラックボール SCK（spi0） |
+| D12（P0.19） | 使わない（入力のまま。口 3 と 1kΩ でつながる） | トラックボール MOSI（1kΩ → SDIO） |
+| D13（P1.01）・口 5 | 中クリック（ダイヤルの押し込み） | トラックボール NCS |
+| D18（P1.05）・口 7 | 右クリック | トラックボール NRESET（Low で初期化） |
+| D19（P1.07）・口 6 | 左クリック | トラックボール MOTION（動くと Low・内蔵プルアップ） |
 | 列 | 595 の出力 0..5 | 595 ×2 の出力 0..8 |
-| 手配線 | (4,2) 左クリック・(4,4) 右クリック・(4,5) 中クリック（ダイヤルの押し込み） | — |
+| 親指の島 | 行 5 の列 0..2 = 左・右・中クリック（`zmk,kscan-gpio-direct`・内蔵プルアップ・押すと GND） | — |
 
 ## 決めたこと（理由と、何で確かめたか）
 
@@ -65,7 +66,14 @@ D 番号 ↔ P 番号は、D0〜D10 が zmkfirmware/zephyr v4.1.0+zmk-fixes の
   いちばん使われない。代わりに、右クリックは 200ms より短く押す必要があり、右ドラッグはできない
 - **自動でマウス層に入る仕組み（temp-layer）は入れない。**クリックに専用のキーがあり層を替える必要が無い。
   入れると、玉に触れた直後の打鍵が別の層で解釈される危険だけが増える
-- **ダイヤル**は HHKB の encoder-trial のまま（回す＝ホイール、Fn＋回す＝Ctrl＋ホイール、Mac の面は 1 刻み 4 段）
+- **ダイヤル**の割り当ては HHKB の encoder-trial のまま（回す＝ホイール、Fn＋回す＝Ctrl＋ホイール、Mac の面は 1 刻み 4 段）
+- **ダイヤルの読み方は止まっている間に電流を流さない方式**（`foundry,encoder-gated`・`firmware/drivers/encoder_gated.c`）。
+  HHKB 分割機で実機で動いた B 案を、名前だけ替えて foundry の firmware/ へ移した（数える部分の模擬は
+  `tests/test_encoder_gated.py`・11 件）。ZMK 標準の `alps,ec11` は 2 相を常に引くので、B 相が閉じた位置で
+  止まると寝ている間も約 29µA 流れ続ける（HHKB の BUILD.md 3-3）。**B 相に外付けのプルアップを付けない**
+- **親指の島のクリックは XIAO の端子に直結**（行列・ダイオードなし）。押していない間は電流 0（内蔵のプルアップは
+  開いた接点では流れない）。`zmk,kscan-composite` は寝かせるときに子の wakeup を入れ替える（ZMK main の
+  `app/module/drivers/kscan/kscan_composite.c`）ので、まとめ役と子の両方に `wakeup-source` を付けた
 - **外したもの**: 右のスティック関係（押し込み・中心の取り直し・左 Ctrl の低速）。この機種にスティックは無い。
   HHKB の「広告名に登録先の番号を付ける」（`CONFIG_HHKB_PROFILE_NAME`）は foundry の firmware/ に移していない
 
@@ -73,8 +81,8 @@ D 番号 ↔ P 番号は、D0〜D10 が zmkfirmware/zephyr v4.1.0+zmk-fixes の
 
 | 何を | どうやって | 結果 |
 |---|---|---|
-| シールドと spec の一致（行・列・col-offset・595 の本数・ダイヤルのピンと steps・手配線の 3 マスと順番・トラックボールの 6 本・周波数・CPI・input-split・listener・SCROLL 層・復旧キー） | `tests/test_hhkb_tented_zmk.py`（23 件） | 緑。**シールドの文面を 17 通りに 1 か所ずつ壊して、17 通りとも赤になる**ことを確かめた（写しを戻した後に __pycache__ を消して再実行して緑） |
-| キーマップの各レイヤーの数＝transform の数（64） | `python -m foundry.check_zmk_config` と上の検査 | 問題なし。`foundry.zmk` で transform を作り直す（手配線の 3 つが消える）と、両方が赤になることを確かめた |
+| シールドと spec の一致（行・列・col-offset・595 の本数・ダイヤルのピンと読み方・親指の島の 3 本と順番と composite・左の端子の重なり 0・口の番号が左右で同じ・トラックボールの 6 本・周波数・CPI・input-split・listener・SCROLL 層・復旧キー） | `tests/test_hhkb_tented_zmk.py`（32 件。2026-12-14 に親指の島の直結へ書き換えた） | 緑。**シールドの文面を 17 通りに 1 か所ずつ壊して、17 通りとも赤になる**ことを確かめた（写しを戻した後に __pycache__ を消して再実行して緑） |
+| キーマップの各レイヤーの数＝transform の数（64） | `python -m foundry.check_zmk_config` と上の検査 | 問題なし。`foundry.zmk` で transform を作り直す（親指の島の 3 つが消える）と、両方が赤になることを確かめた（手配線の頃に確かめた。直結に替えた後は検査の側で同じ壊し方を持っている） |
 | devicetree として正しいか | ローカルで、ZMK のボード `xiao_ble//zmk` の dts ＋ overlay ＋ keymap を Zephyr と同じ順で前処理し、Zephyr の edtlib（v4.1.0+zmk-fixes）で zephyr・zmk・foundry の bindings に照らして読んだ（左右とも） | 通った（未宣言のプロパティ・型の違い・無いラベルが無い）。わざと `cpi` という無いプロパティを足すと edtlib が止まることも確かめた |
 | ピンの取り合い | 上の結果から、有効なノードの pinctrl と gpio を全部数えた | 左右とも重なり 0。右の `&xiao_i2c` の停止を消すと P0.04・P0.05 の重なりが出ることを確かめた |
 
@@ -89,17 +97,15 @@ D 番号 ↔ P 番号は、D0〜D10 が zmkfirmware/zephyr v4.1.0+zmk-fixes の
   - MOTION のプルアップ（センサー側の出力の形式をデータシートで確かめていない。安全側で付けた）
   - 玉の向き（X/Y の反転・入れ替え）。取り付けが決まったら右の overlay の invert-x / invert-y で合わせる
   - スクロールの量（1/20）・右クリックの 200ms・カーソルの速さ（CPI 800）
-- 右の子基板（Plus）の電池の分圧が D0 に 1MΩ + 1MΩ で付いていること（HHKB の左右と同じ前提で書いた）
 - 広告名 `SSKB-T` は仮（HHKB が商標を避けて SSKB にしたのに倣った）。利用者の確認待ち
 - Plus を `xiao_ble//zmk` として焼いたとき、ボード定義の pwm0（P0.17）・LED（P0.26/P0.30/P0.06）が Plus の
   同じピンで害が無いか（LED は Zephyr の Plus のボード定義と同じピン。P0.17 は使われない限り動かない）
 
 ## 注意: transform の最後の 3 つ
 
-生成器（`foundry/zmk.py`）は `EXTRA_KEYS` をまだ読まない。`python -m foundry.zmk hhkb_tented` を走らせると
-transform が 61 個に戻る。そのときは検査が赤になるので、`hhkb_tented-transform.dtsi` の最後の行
-`RC(4,2) RC(4,4) RC(4,5)` を戻す。直すなら生成器に「EXTRA_KEYS を最後に足す」を入れる（核の変更なので
-HHKB の再現検査も通す）。
+生成器（`foundry/zmk.py`）は親指の島（`POD_KEYS`）をまだ読まない。`python -m foundry.zmk hhkb_tented` を走らせると
+transform が 61 個・5 行に戻る。そのときは検査が赤になるので、`hhkb_tented-transform.dtsi` の `rows = <6>` と
+最後の行 `RC(5,0) RC(5,1) RC(5,2)` を戻す。
 
 ## 注意: foundry の検査器のずれ
 
