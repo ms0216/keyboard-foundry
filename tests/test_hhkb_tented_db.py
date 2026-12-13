@@ -245,3 +245,18 @@ def test_every_part_has_a_kind_for_ordering(board):
     left = [r for r in board if not re.fullmatch(r"H\d+", r)
             and not any(re.fullmatch(p, r) for p in kinds)]
     assert left == []
+
+
+
+def test_the_antenna_ring_and_the_stitching_vias_are_on_the_board():
+    """アンテナの禁止域の縁と板全体に GND のビアが実際にある。生成器の衝突判定が自分自身を数えて
+    0 個になっていたのを、記録（db_right_route.json）も板も 0 のまま誰も気づかなかった（2026-12-14）。
+    記録の縁の点に、板のファイルのビアが本当にあるかを見る。"""
+    pcb = paths.PROJECTS / "hhkb_tented" / "pcb"
+    vias = {(round(float(x), 2), round(float(y), 2))
+            for x, y in re.findall(r"\(via\s*\(at ([\d.]+) ([\d.]+)\)", (pcb / "db_right.kicad_pcb").read_text())}
+    route = json.loads((pcb / "db_right_route.json").read_text())
+    ring = {tuple(p) for p in route["ring_points"]}
+    assert len(ring) >= 0.75 * route["gnd_vias"]["ring_spots"], (len(ring), route["gnd_vias"])
+    assert ring <= vias, sorted(ring - vias)
+    assert len(vias) >= 60, len(vias)

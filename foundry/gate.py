@@ -27,9 +27,11 @@ def blockers(doc):
         first = row.split("|")[0].strip()
         if first.startswith("~~") or set(first) <= set("-: "):
             continue
+        if first == "#":            # 見出しの行
+            continue
         n = re.search(r"#(\d+[a-z]?)", first)
-        if n:
-            out.append(n.group(1))
+        # 番号を #N の形で書いていない行も止める（「1」と書いた行が素通りして門が開いた。2026-12-14）
+        out.append(n.group(1) if n else f"?{first}")
     return out
 
 

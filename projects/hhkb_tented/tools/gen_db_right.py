@@ -373,7 +373,9 @@ def _collides(board, via):
             if bb.Contains(pos):
                 return True
     for t in board.GetTracks():
-        if t is via:
+        # 自分自身は UUID で除く。`t is via` は KiCad の Python が毎回別の包みを返すので常に偽になり、
+        # 新しいビアが自分と衝突して全部消えていた（縁 0 / 26・格子 0。2026-12-14 に気づいた）
+        if t.m_Uuid.AsString() == via.m_Uuid.AsString():
             continue
         if isinstance(t, pcbnew.PCB_VIA):       # GND どうしでも穴の間隔は要る（hole_to_hole）
             if (t.GetPosition() - pos).EuclideanNorm() < t.GetWidth(pcbnew.F_Cu) / 2 + r:
@@ -452,6 +454,35 @@ def _routed_board(passes):
     return board, info
 
 
+# 手ではんだ付けするパッドにだけ文字を残す（参照名は隠す。CPL と BOM に載る）。位置は空いている所（DRC で確かめた）
+HAND_LABELS = {"BAT-": (154.4, 88.6), "SW": (146.6, 87.8)}
+
+
+def tidy_silk(board):
+    """シルクの警告 54 件（2026-12-14）を消す。HHKB の子基板は 0 件だった:
+    - 参照名を全部隠す（板の端からはみ出し、互いに重なっていた）
+    - Seeed の XIAO の足跡の外形の線を消す（パッドと板の端にかかる。置き場所はパッドで分かる）
+    - 電池の − と電源スイッチのパッドにだけ短い文字を裏に置く"""
+    for fp in board.GetFootprints():
+        for f in fp.GetFields():
+            if f.IsReference():
+                f.SetVisible(False)
+        if fp.GetReference() == "U_MCU":
+            for g in list(fp.GraphicalItems()):
+                if g.GetLayer() == pcbnew.F_SilkS:
+                    fp.Remove(g)
+    h = JLC["text_height_min"]
+    for text, (x, y) in HAND_LABELS.items():
+        t = pcbnew.PCB_TEXT(board)
+        t.SetText(text)
+        t.SetLayer(pcbnew.B_SilkS)
+        t.SetMirrored(True)
+        t.SetPosition(pcbnew.VECTOR2I_MM(x, y))
+        t.SetTextSize(pcbnew.VECTOR2I_MM(h, h))
+        t.SetTextThickness(pcbnew.FromMM(0.15))
+        board.Add(t)
+
+
 def main():
     tries = []
     for passes in PASSES_TRIED:
@@ -468,6 +499,7 @@ def main():
     have = {(round(pcbnew.ToMM(v.GetPosition().x), 2), round(pcbnew.ToMM(v.GetPosition().y), 2))
             for v in board.GetTracks() if isinstance(v, pcbnew.PCB_VIA) and v.GetNetname() == "GND"}
     info["ring_skipped"] = [(round(x, 2), round(y, 2)) for x, y in _ring() if (round(x, 2), round(y, 2)) not in have]
+    info["ring_points"] = [(round(x, 2), round(y, 2)) for x, y in _ring() if (round(x, 2), round(y, 2)) in have]
     pour(board)
     thicken_silk(board)
     # 参照名は JLC の文字の下限（1.0mm）まで縮める。HHKB の子基板は 0.8 にしていたが、JLC の下限を割っていた
@@ -477,6 +509,7 @@ def main():
         for t in texts:
             if t.GetLayer() in (pcbnew.F_SilkS, pcbnew.B_SilkS):
                 t.SetTextSize(pcbnew.VECTOR2I_MM(h, h))
+    tidy_silk(board)
     n, unknown = fab_fields.stamp(board, SPEC)
     if unknown:
         raise SystemExit(f"種類の決まっていない部品（spec.FAB_KINDS）: {unknown}")

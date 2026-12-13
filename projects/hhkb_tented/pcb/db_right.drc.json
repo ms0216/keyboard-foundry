@@ -3,12 +3,8 @@
   "fingerprint": "a889e55bdd6b2ff3489e3df52d99fb651fa6fbd830d3c1ca07c508604789a581",
   "violations": 0,
   "unconnected": 0,
-  "warnings": 54,
-  "warning_kinds": {
-    "silk_over_copper": 26,
-    "silk_overlap": 17,
-    "silk_edge_clearance": 11
-  },
+  "warnings": 0,
+  "warning_kinds": {},
   "violation_kinds": [],
   "details": []
 }

@@ -41,3 +41,9 @@ def test_striking_the_row_through_opens_it():
 
 def test_rows_outside_the_blocking_table_do_not_count():
     assert "9" not in blockers(DOC)
+
+
+def test_a_row_without_the_hash_still_blocks():
+    """番号を「1」と書いた（#1 でない）行が素通りして門が開いた（2026-12-14 hhkb_tented）。"""
+    doc = "### ★ 発注をせき止めているもの\n\n| # | 何 | 次の一手 |\n|---|---|---|\n| 1 | 未確認 | 見る |\n"
+    assert not is_gate_open(doc)
