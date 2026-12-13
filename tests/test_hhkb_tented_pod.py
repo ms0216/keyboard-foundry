@@ -260,3 +260,9 @@ def test_the_plug_dimensions_are_the_jst_drawing():
     """JST の eSH.pdf: SM07B-SRSS-TB は B 9.0・奥行 4.25・高さ 2.9。SHR-07V-S-B は幅 10.0・長さ 5・厚み 2.8。"""
     assert S.SH_HEADER == (9.0, 4.25, 2.9) and S.SH_PLUG == (10.0, 5.0, 2.8)
     assert S.POD_SLOT_W >= S.SH_PLUG[0] + 2 * 0.5
+
+
+def test_the_fixed_connector_table_is_what_the_firmware_reads():
+    """この検査が独立に持つ口の並び（CONNECTOR）と、ファームが読む spec.POD_PINS が同じ。片方だけ直すと、
+    基板は正しくてもクリックが別の端子で読まれる。"""
+    assert {k: v for k, v in CONNECTOR.items() if k not in ("1", "2")} == {str(n): v for n, v in S.POD_PINS.items()}

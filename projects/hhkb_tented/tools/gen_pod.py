@@ -41,7 +41,8 @@ KEYSW = paths.LIB / "keyswitch.pretty"
 MM = pcbnew.FromMM
 
 # 子基板の口と同じ並び（決まっている。tests/test_hhkb_tented_pod.py が別に書いた表と突き合わせる）
-J_POD_NETS = {"1": "V3V3", "2": "GND", "3": "ENC_A", "4": "ENC_B", "5": "ENC_PUSH", "6": "CLICK_L", "7": "CLICK_R"}
+# 口の 3〜7 番の役目は spec.POD_PINS が唯一の出所（ファームも同じ表を読む）
+J_POD_NETS = {"1": "V3V3", "2": "GND", **{str(n): name for n, name in SPEC.POD_PINS.items()}}
 POWER_NETS = {"V3V3", "GND"}
 TRACK_W = 0.25
 GND_CLEAR = 0.3
