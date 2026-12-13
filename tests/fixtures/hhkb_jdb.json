@@ -1,0 +1,51 @@
+{
+ "note": "HHKB の本体基板（発注済み・e7a35cd）の J_DB（子基板への FFC の口）。座標は KiCad（mm・y 下向き）。キー領域の中心は (150, 100)",
+ "boards": {
+  "left": {
+   "x": 209.88125,
+   "y": 83.525,
+   "rot": 0.0,
+   "layer": "B.Cu",
+   "pads": {
+    "1": "ROW_E",
+    "2": "ROW_D",
+    "3": "ROW_C",
+    "4": "ROW_B",
+    "5": "ROW_A",
+    "6": "SPARE",
+    "7": "SPARE2",
+    "8": "SPI_SCK",
+    "9": "CS",
+    "10": "SPI_MOSI",
+    "11": "V3V3",
+    "12": "GND",
+    "MP": ""
+   },
+   "sha256": "1b47a31be150af6799f96c6dbd1de3f935a36d75693995c16c986e612843d9d9",
+   "git": "e7a35cd 2026-09-03"
+  },
+  "right": {
+   "x": 74.849999,
+   "y": 88.46,
+   "rot": 0.0,
+   "layer": "B.Cu",
+   "pads": {
+    "1": "ROW_E",
+    "2": "ROW_D",
+    "3": "ROW_C",
+    "4": "ROW_B",
+    "5": "ROW_A",
+    "6": "SPARE",
+    "7": "SPARE2",
+    "8": "SPI_SCK",
+    "9": "CS",
+    "10": "SPI_MOSI",
+    "11": "V3V3",
+    "12": "GND",
+    "MP": ""
+   },
+   "sha256": "f5866a892afd4219b7d8d24f7d028eafb4cda395ba0be776f7f7af54272235a4",
+   "git": "e7a35cd 2026-09-03"
+  }
+ }
+}

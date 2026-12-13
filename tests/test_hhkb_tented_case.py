@@ -1,0 +1,204 @@
+"""hhkb_tented のケース（projects/hhkb_tented/tools/gen_case.py）。
+
+生成した立体そのものを、外の事実と突き合わせる:
+- 本体基板の FFC の口の位置: HHKB の発注した板を KiCad で読んだ写し（tests/fixtures/hhkb_jdb.json）
+- 電池の箱: データシートと利用者の実測（spec.BATT_BOX）
+各検査の下に、値を壊すと落ちる検査を置く（CLAUDE.md 検証の作法 2）。
+"""
+
+import json
+import re
+import sys
+
+import pytest
+
+from conftest import ROOT
+
+sys.path.insert(0, str(ROOT / "projects" / "hhkb_tented" / "tools"))
+import gen_case as g  # noqa: E402
+import render_case as r  # noqa: E402
+
+S = g.S
+HALVES = tuple(S.PIECES)
+JDB = json.loads((ROOT / "tests" / "fixtures" / "hhkb_jdb.json").read_text())["boards"]
+FFC_SLACK = 2.0     # FFC 80mm は横へ 2mm 振れても撓んで届く（HHKB の左が 1.2 ずれて組めている）
+TOUCH = 0.05        # 体積 mm³ 以下を「当たっていない」とみなす（面の接しの数値の揺れ）
+
+
+def overlaps(half):
+    """{(a, b): 重なりの体積 mm³}。刷る部品と仮部品の組み合わせ全部（体の座標）。"""
+    parts = {"body": g.body_part(half), "plate": g.plate_part(half), "lid": g.lid_part(half)}
+    m = r.mocks(half)
+    m.pop("caps")
+    out = {}
+    names = list(parts) + list(m)
+    solids = {**parts, **m}
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if a in m and b in m and {a, b} not in ({"battery", "db"}, {"ball", "cup"}):
+                continue        # 仮部品どうし（基板と裏の部品は接して当然）
+            try:
+                v = (solids[a] & solids[b]).volume
+            except Exception:   # 失敗した演算は当たりに数える（見えないことを合格にしない）
+                v = float("inf")
+            out[(a, b)] = v
+    return out
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("half", HALVES)
+def test_nothing_interferes(half):
+    bad = {k: round(v, 2) for k, v in overlaps(half).items() if v > TOUCH}
+    assert not bad, f"{half}: 重なり {bad}"
+
+
+@pytest.mark.slow
+def test_the_interference_check_notices_a_boss_under_the_board(monkeypatch):
+    # プレートを留めるボスを基板の縁の内側へ（49.0 → 基板の縁 48.7 を越える）
+    monkeypatch.setattr(S, "CASE_SCREW_Y", 47.0)
+    bad = {k for k, v in overlaps("left").items() if v > TOUCH}
+    assert ("body", "sockets") in bad or ("body", "pcb") in bad
+
+
+@pytest.mark.slow
+def test_the_interference_check_notices_a_low_spine(monkeypatch):
+    monkeypatch.setattr(S, "SPINE_TOP_IN", 5.0)      # 電池 16.8 が入らない天井
+    bad = {k for k, v in overlaps("right").items() if v > TOUCH}
+    assert ("body", "battery") in bad or ("lid", "battery") in bad
+
+
+@pytest.mark.slow
+def test_the_interference_check_notices_a_tight_ball_opening(monkeypatch):
+    # 玉が抜ける穴を玉より細く。ケースと玉の受けが同じ spec を読んでいないと、これが効かない（実際に起きた）
+    assert g.S is g.tb.S
+    monkeypatch.setattr(S, "TB_BALL_OPENING_GAP", -0.5)
+    assert overlaps("right")[("body", "ball")] > TOUCH
+
+
+def ffc_offsets():
+    """{半分: ケースの FFC の口の x − 本体基板の J_DB の x}（キー領域の中心 KiCad x 150 が原点）。"""
+    return {h: g.xiao_x(h) - (JDB[h]["x"] - 150.0) for h in HALVES}
+
+
+def test_the_ffc_reaches_the_main_board_connector():
+    off = ffc_offsets()
+    assert all(abs(v) <= FFC_SLACK for v in off.values()), off
+
+
+def test_the_ffc_check_notices_a_daughterboard_on_the_wrong_side(monkeypatch):
+    monkeypatch.setattr(S, "DB_XIAO_FROM_INNER", {**S.DB_XIAO_FROM_INNER, "right": 25.0})
+    assert abs(ffc_offsets()["right"]) > FFC_SLACK
+
+
+def test_the_antenna_is_kept_away_from_the_battery():
+    for h in HALVES:
+        assert g.antenna_to_battery(h) >= S.ANTENNA_TO_BATTERY_MIN, (h, g.antenna_to_battery(h))
+
+
+def test_the_antenna_check_notices_a_long_battery_box(monkeypatch):
+    monkeypatch.setattr(S, "BATT_BOX", (125.0, 16.6, 16.8))
+    assert g.antenna_to_battery("left") < S.ANTENNA_TO_BATTERY_MIN
+
+
+def test_the_spine_holds_the_battery_and_the_daughterboard():
+    """電池と子基板がコブの内側に収まり、互いに重ならない（平面で）。"""
+    for h in HALVES:
+        L = g.spine_layout(h)
+        sp, b, d = L["spine"], L["battery"], L["db"]
+        for name, box in (("battery", b), ("db", d)):
+            assert sp[0] <= box[0] and box[3] <= sp[3] and sp[1] <= box[1] and box[4] <= sp[4], (h, name)
+            assert box[5] <= sp[5], (h, name, "天井")
+        assert b[3] <= d[0] or d[3] <= b[0], (h, "電池と子基板が x で重なる")
+
+
+def resting(half, deg, drop):
+    """体を台の上に置いた姿で、体を机の向きに drop 下げたときの台との重なり（mm³）。"""
+    body = g.Pos(0, 0, -drop) * (g.body_to_desk(half, deg) * g.body_part(half))
+    return (body & g.tent_part(half, deg)).volume
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", S.TENT_SET)
+@pytest.mark.parametrize("half", HALVES)
+def test_the_body_rests_on_the_stand(half, deg):
+    """台と体は重ならず（置ける）、0.3 下げると重なる（浮いていない＝台が受けている）。"""
+    assert resting(half, deg, 0.0) <= TOUCH
+    assert resting(half, deg, 0.3) > 1.0
+
+
+@pytest.mark.slow
+def test_the_rest_check_notices_a_floating_body(monkeypatch):
+    # 台の縁を 1mm 低く作ると、体は 1mm 浮く → 0.3 下げても台に届かない
+    monkeypatch.setattr(g, "tent_part", lambda h, d, f=g.tent_part: g.Pos(0, 0, -1.0) * f(h, d))
+    assert resting("left", S.TENT_DEG, 0.3) <= 1.0
+
+
+def test_the_stand_has_a_lip_on_the_outer_edge():
+    """傾けると体は外へ滑ろうとする。外の縁の下につばがあること（台の断面の外形で）。"""
+    for h in HALVES:
+        for deg in S.TENT_SET:
+            outline, hole = g.tent_profile(h, deg)
+            assert outline[1][1] > outline[0][1] and outline[2][1] > 0, (h, deg)
+            assert hole is not None, (h, deg, "台がくり抜かれていない（刷る量と時間）")
+
+
+def lowest_under(half, deg):
+    """台に載せた姿で、体の下へ出る物（右はカップをシム最大で組んだ逃げの全体）のいちばん下の高さ（机から）。"""
+    L = g.body_to_desk(half, deg)
+    return (L * g.tb.body_cutout()).bounding_box().min.Z
+
+
+CUP_TO_DESK_MIN = 3.0   # 机の上の紙・布の厚みと、打鍵で台がわずかに沈む分
+
+
+@pytest.mark.parametrize("deg", S.TENT_SET)
+def test_the_hanging_cup_clears_the_desk(deg):
+    assert lowest_under("right", deg) >= CUP_TO_DESK_MIN, lowest_under("right", deg)
+
+
+def test_the_desk_check_notices_a_flat_keyboard():
+    # 傾けない（0°）と、カップは体の底より 40mm 下へ出るので机にめり込む
+    assert lowest_under("right", 0.0) < CUP_TO_DESK_MIN
+
+
+def test_the_magnets_keep_away_from_the_cup():
+    bx, by, _ = S.TB_BALL_CENTER
+    keep = g.tb.P().r_out + S.TB_BODY_GAP + S.MAGNET[0] / 2
+    for mx, my in g.magnet_points("right"):
+        assert ((mx - bx) ** 2 + (my - by) ** 2) ** 0.5 > keep + 2.0, (mx, my)
+
+
+def test_the_cup_seat_is_the_body_bottom():
+    """体の底が 1 枚の平面（ベッドに伏せて刷れる）。カップの耳の座面が体の底と同じ高さ。"""
+    assert abs(g.tb_seat_z() - g.BODY_BOTTOM) < 1e-6, (g.tb_seat_z(), g.BODY_BOTTOM)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("half", HALVES)
+def test_the_body_lies_flat_on_the_bed(half):
+    """体の底面より下に何も無い。"""
+    assert g.body_part(half).bounding_box().min.Z >= g.BODY_BOTTOM - 1e-3
+
+
+def test_the_left_daughterboard_holes_are_the_ordered_board():
+    """左の子基板の穴（spec）が HHKB の発注した板（の写し）と同じ。"""
+    fx = json.loads((ROOT / "tests" / "fixtures" / "hhkb_daughterboard.json").read_text())["parts"]
+    got = sorted((fx[r]["x"], fx[r]["y"]) for r in fx if re.fullmatch(r"H\d+", r))
+    assert got == sorted(S.DB_HOLES_LEFT_KICAD)
+
+
+def test_the_daughterboard_bosses_sit_on_the_board_holes():
+    """ボスは子基板の外形の中で、右は発注する板のファイルの穴の数（3）だけある。"""
+    assert len(g.db_holes("right")) == 3 and len(g.db_holes("left")) == 2
+    for h in HALVES:
+        d = g.spine_layout(h)["db"]
+        for x, y in g.db_holes(h):
+            assert d[0] + 2 < x < d[3] - 2 and d[1] + 2 < y < d[4] - 2, (h, x, y)
+
+
+def test_the_insert_holes_keep_clear_of_the_magnets():
+    """床の中で、子基板のインサートの下穴と磁石の穴が平面で重ならない（上下 0.2mm まで寄った）。"""
+    for h in HALVES:
+        for hx, hy in g.db_holes(h):
+            for mx, my in g.magnet_points(h):
+                assert ((hx - mx) ** 2 + (hy - my) ** 2) ** 0.5 > (S.M2_INSERT_D + S.MAGNET[0]) / 2 + 1.2, (h, hx, mx)
