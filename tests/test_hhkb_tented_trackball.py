@@ -2,7 +2,8 @@
 
 **生成器の定数どうしで比べない。**比べる相手は外の事実:
   - PMW3610DM-SUDU のデータシート（PixArt。Table 2 の Z・Figure 5 の光学中心）
-  - センサー基板の実物（siderakb pmw3610-pcb rev2.1 の .kicad_pcb。この検査が**自分で**読む）
+  - センサー基板の実物（siderakb pmw3610-pcb rev2.1 から起こした pcb/tb_sensor.kicad_pcb。この検査が**自分で**読む。
+    siderakb の実物との突き合わせは tests/test_hhkb_tented_sensor.py）
   - Perixx PERIPRO-304 の説明書の直径 55mm
 そして生成した**カップの形そのもの**（STL を光線で突いて、穴の底・カップの底・穴の深さを測る）。
 
@@ -109,7 +110,7 @@ def facts():
     xs, ys = [e[0] for e in edge], [e[1] for e in edge]
     return {"thickness": thickness, "outline": (min(xs), min(ys), max(xs), max(ys)), "optical": tuple(optical),
             "row_pitch": row_pitch, "holes": holes, "back": back, "front_smd": front_smd,
-            "j1_pins": len(fps["J1"]["pads"])}
+            "j1_pins": len([p for p in fps["J1"]["pads"] if p["num"].isdigit()])}
 
 
 # ---------------------------------------------------------------------------
@@ -195,9 +196,9 @@ def test_the_board_facts_match_the_file_and_the_datasheet(board, facts):
     assert sorted(board.holes) == pytest.approx(facts["holes"])
     assert board.outline == pytest.approx(facts["outline"])
     assert board.thickness == facts["thickness"] == 1.6
-    assert len(board.holes) == 4 and facts["j1_pins"] == 7            # rev2.1 の実物の J1 は 1×7（CHANGELOG の 1×8 ではない）
+    assert len(board.holes) == 4 and facts["j1_pins"] == 7            # J1 は JST SH 7 ピン（固定の金具 MP は数えない）
     n_back = sum(len(v) for v in board.back_items.values())
-    assert n_back == len(facts["back"]) >= 16 + 7                    # 球の側に出るもの: U1 の足 16・J1 7・JP1/JP2
+    assert n_back == len(facts["back"]) == 16                        # 球の側に出るのは U1 の足 16 本だけ（J1 は表 F の面実装）
 
 
 # ---------------------------------------------------------------------------

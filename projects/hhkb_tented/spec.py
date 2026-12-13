@@ -91,7 +91,7 @@ POD_KEYS = (("左クリック", "CLICK_L"), ("右クリック", "CLICK_R"), ("�
 # 止まったとき約 29µA 流れ続ける）。steps は 1 回転のクリックの数（秋月 105770 = EC12PL・24 クリック / 24 パルス）。
 ENCODER = {"a": ACC_PORT[3], "b": ACC_PORT[4], "steps": 24, "triggers_per_rotation": 24}
 
-# 右のトラックボール: PMW3610（siderakb rev2.1 の基板・3.3V の論理で使う・ジャンパ JP1）。
+# 右のトラックボール: PMW3610（自前のセンサー基板 pcb/tb_sensor・VDDIO は銅で VIN＝子基板の 3V3 に直結）。
 # **専用の SPI**（キーの読み取りの 595 と線を共有しない）。XIAO Plus の増えた端子だけで足りる。
 # センサーの送受信は 1 本の線（SDIO）。**送信の線は 1kΩ を通して、受信の線は直接**つなぐ
 # （Zephyr のドライバは読み出しの間も送信の線を動かすので、2 本を 1 つのピンにまとめる配線は
@@ -180,6 +180,27 @@ THUMB_POD = {"left": dict(rect=(14.0, -86.0, 77.0, -54.0),
                           keys={"dial": (26.0, -67.0), "left_click": (46.0, -67.0), "right_click": (65.0, -67.0)})}
 POD_TOP_T = 1.5              # 島の天板（MX の爪が掛かる厚み。プレートと同じ）。**プレートと 1 枚で刷る**（下の節）
 
+# --- トラックボールのセンサー基板（projects/hhkb_tented/tools/gen_tb_sensor.py が作る pcb/tb_sensor.kicad_pcb）---
+# siderakb pmw3610-pcb v2.1（CERN-OHL-P-2.0）から起こした自前の板。何を変えたかとその理由は docs/trackball.md §8。
+# 参照名は siderakb と同じ（U1・U2・C1〜C9・R1・J1・TP1〜3）。部品の値と LCSC の番号は siderakb の .kicad_pcb の
+# 「MFR. Part #」「JLCPCB Part #」の写し。区分・在庫・単価は 2026-12-14 に foundry.jlcpcb_lookup で取り直した
+TB_SENSOR_FAB_KINDS = {"U1": "pmw3610", "U2": "ldo_tlv74318", "C1": "cap_3u3_0805", r"C[234]": "cap_100n_0603",
+                       r"C[57]": "cap_10n_0603", "C6": "cap_10u_0805", r"C[89]": "cap_1u_0603",
+                       "R1": "res_10k_0603", "J1": "jst_sh_7p", r"TP\d": "wire_pads"}
+TB_SENSOR_PARTS = {
+    # センサーは足の通る DIP-16。JLC の在庫 0（Extended・$0.99）なので実装させず、手ではんだ付けする（BOM に出さない）
+    "pmw3610": {"lcsc": "C42442560", "desc": "PixArt PMW3610DM-SUDU（手ではんだ付け・レンズ LM18-LSI は別に買う）"},
+    # 1.8V の LDO。Extended・在庫 1,514・$0.061。TI SBVS310C: 入力 1.4〜5.5V・1.8V 品の落差は 300mA で最大 270mV（85°C）
+    "ldo_tlv74318": {"lcsc": "C485152", "desc": "TI TLV74318PDBVR 1.8V 300mA LDO SOT-23-5"},
+    "cap_3u3_0805": {"lcsc": "C7393948", "desc": "3.3uF X7R 0805 (TCC0805X7R335K250FT)"},   # Extended・在庫 76,583
+    "cap_100n_0603": {"lcsc": "C14663", "desc": "100nF X7R 0603 (CC0603KRX7R9BB104)"},     # Basic・在庫 3,734 万
+    "cap_10n_0603": {"lcsc": "C57112", "desc": "10nF X7R 0603 (0603B103K500NT)"},          # Basic・在庫 430 万
+    "cap_10u_0805": {"lcsc": "C15850", "desc": "10uF X5R 0805 (CL21A106KAYNNNE)"},          # Basic・在庫 936 万
+    "cap_1u_0603": {"lcsc": "C15849", "desc": "1uF X5R 0603 (CL10A105KB8NNNC)"},            # Basic・在庫 1,501 万
+    "res_10k_0603": {"lcsc": "C25804", "desc": "10kOhm 0603 1% (0603WAF1002T5E)"},              # Basic・在庫 4,562 万
+}
+TB_SENSOR_NOT_ASSEMBLED = {"pmw3610"}
+
 # --- 右の新しい子基板（projects/hhkb_tented/tools/gen_db_right.py が作る pcb/db_right.kicad_pcb）---
 # 参照名 → 部品の種類（foundry/fab_fields.py が発注の道具に LCSC の番号を焼き込む）。fullmatch
 FAB_KINDS = {"U_MCU": "xiao_nrf52840_plus", "J_MAIN": "ffc_12p", "J_TB": "jst_sh_7p",
@@ -187,16 +208,18 @@ FAB_KINDS = {"U_MCU": "xiao_nrf52840_plus", "J_MAIN": "ffc_12p", "J_TB": "jst_sh
              r"R_(HI|LO)": "res_1M", r"BT1_-|SW_PWR_1": "wire_pads",
              # 親指の島の基板（gen_pod.py）
              r"SW_CLICK_[LR]": "keyswitch", "ENC1": "encoder_ec12pl", "J_POD": "jst_sh_7p",
-             "R_ENC_A": "res_100k", "R_ENC_B": "res_100k_dnp"}
+             "R_ENC_A": "res_100k", "R_ENC_B": "res_100k_dnp", **TB_SENSOR_FAB_KINDS}
 # JLC に実装させない物: 利用者が面実装する XIAO Plus・はんだで閉じるジャンパ（部品ではない）・線を付けるパッド
 # 島の基板: エンコーダは利用者の手持ち（秋月 105770）を手ではんだ。R_ENC_B は既定で付けない（HHKB の B 案）
-NOT_ASSEMBLED = {"xiao_nrf52840_plus", "solder_jumper", "wire_pads", "encoder_ec12pl", "res_100k_dnp"}
+NOT_ASSEMBLED = {"xiao_nrf52840_plus", "solder_jumper", "wire_pads", "encoder_ec12pl", "res_100k_dnp",
+                 *TB_SENSOR_NOT_ASSEMBLED}
 PARTS = {
     **_parts.PARTS,
+    **TB_SENSOR_PARTS,
     # 1kΩ 0805 1%。Basic（段取り費 $0）・在庫 3,400 万（2026-12-13 tools/kb の API）
     "res_1k": {"lcsc": "C17513", "desc": "1kOhm 0805 1% (0805W8F1001T5E)"},
     # JST SH 7 ピン横向き。Extended・在庫 20,863・$0.32（2026-12-13）。もう 1 つの番号 C20089329 と
-    # C5306076 は在庫 0。センサー基板（siderakb rev2.1）の J1 と同じ並びで、片側だけ SH のケーブルで繋ぐ
+    # C5306076 は在庫 0。センサー基板（pcb/tb_sensor）の J1 と同じ品・同じ並びで、1 番どうしの SH のケーブル 1 本で繋ぐ
     "jst_sh_7p": {"lcsc": "C160406", "desc": "JST SM07B-SRSS-TB(LF)(SN) 1.0mm 7P 横"},
     "xiao_nrf52840_plus": {"lcsc": "", "desc": "Seeed XIAO nRF52840 Plus（利用者が面実装・BOM に出さない）"},
     "solder_jumper": {"lcsc": "", "desc": "はんだジャンパ（部品ではない）"},
@@ -268,11 +291,11 @@ TB_LENS_H = 3.4              # [暫定] センサー基板の球側の面から�
 TB_SHIM_NOM = 1.0            # 基板とカップの底の間のシムの既定の厚み。0〜TB_SHIM_MAX で動かせる（既定から −1.0 / +1.0）
 TB_SHIM_MAX = 2.0            # シムを積める上限（M2×6 がインサートに 1.5 以上かかる範囲。検査が見る）
 TB_SHIM_OD = 5.0             # [暫定] M2 用のシム（薄い座金）の外径。買う品の図面で確かめる
-TB_SENSOR_YAW_DEG = -90.0    # センサー基板の向き。J1（線を付ける側）を奥（+y・子基板の側）へ向ける
-TB_SENSOR_PCB = "reference/siderakb_pmw3610/pmw3610_pcb.kicad_pcb"   # 外形・穴・パッド・光学中心はこの実物から読む
+TB_SENSOR_YAW_DEG = -90.0    # センサー基板の向き。J1（JST SH の口）を奥（+y・子基板の側）へ向ける
+TB_SENSOR_PCB = "pcb/tb_sensor.kicad_pcb"   # 外形・穴・パッド・光学中心はこの板（gen_tb_sensor.py が作る）から読む
 TB_LENS_FLANGE = (8.25, 12.90)   # [暫定] LM18-LSI のつばの外形。Omnis の README の値。向きが分からないので窓は縦横どちらでも入る形にする
-TB_UNDER_ROOM = 6.0          # [暫定] 基板の下（センサー本体・J1 に付ける線）の逃げ。線を付けて測る
-TB_POCKET_MARGIN = 0.4       # 基板の球側に出るもの（センサーの足・J1 のはんだ・JP1/JP2）を逃がす窪みの余白（パッドの銅から片側）。
+TB_UNDER_ROOM = 6.0          # [暫定] 基板の下（センサー本体・J1 に差したプラグ）の逃げ。J1 は高さ 2.95。センサー本体は測る
+TB_POCKET_MARGIN = 0.4       # 基板の球側に出るもの（センサーの足のはんだ）を逃がす窪みの余白（パッドの銅から片側）。
                              # 0.8 だと U1 の 16 番の窪みとインサートの下穴の間が 0.7 になった（1.2 以上を検査が見る）
 TB_LENS_MARGIN = 0.5         # レンズのつば・基板の切り欠きを逃がす窓の余白（片側）
 TB_MIN_WALL = 1.2            # インサートの下穴とほかの穴・窪みの間の肉の下限（0.4 ノズル 3 周。φ5.6 のボスの 0.46 は割れた）
@@ -281,7 +304,7 @@ TB_INSERT_L = 3.0            # [暫定] M2 熱圧入インサートの長さ（�
 TB_INSERT_EXTRA = 1.5        # 下穴をインサートより深くする量（knowledge/case-and-print: 1.0〜1.5）
 TB_SCREW_L = 6.0             # センサー基板とフランジの M2 ネジの長さ（両方 M2×6）
 TB_SCREW_HEAD = (3.8, 2.0)   # M2 の頭（径・高さ。ISO 7380 / JIS 六角穴付き）
-TB_WASHER = (4.5, 0.3)       # [暫定] M2 の平座金（外径・厚み。JIS 小形丸）。基板の穴 3.2 に頭 3.8 では座が 0.3 しか無い
+TB_WASHER = (4.5, 0.3)       # [暫定] M2 の平座金（外径・厚み。JIS 小形丸）。穴が φ2.2 になり頭 3.8 だけでも座は足りるが、締めて表 F のレジストを削らないよう残す
 TB_MIN_ENGAGE = 1.5          # ネジがインサートにかかる長さの下限（ピッチ 0.4 の約 4 山）
 TB_FLANGE_T = 3.0            # フランジ（耳）の厚み
 TB_FLANGE_AZ_DEG = (30.0, 150.0, 270.0)   # 耳の方位（支持点と同じ数え方。1 つを手前 −y に）
