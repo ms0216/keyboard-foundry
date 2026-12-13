@@ -1,0 +1,109 @@
+/*
+ * hhkb_tented のキーマップが使う自前の behavior とマクロ。**hhkb_tented.keymap からだけ読む**
+ * （層の番号 PAIR・SCROLL と ENC_SCRL などの定数は、キーマップがこれを読む前に #define する）。
+ *
+ * 中身は HHKB の hhkb_split.keymap の behaviors / macros を写し、スティック用のもの
+ * （stick_recal・ctrl_slow）を外し、右クリック兼スクロールの rclk_scrl を足した。
+ *
+ * なぜキーマップと分けたか: foundry/check_zmk_config.py はキーマップの中の「bindings = <…>」を
+ * 全部レイヤーとして数える（HHKB の版は "zmk,keymap" より前を数えなかったが、foundry に移すときに
+ * その行が落ちた）。マクロの bindings を数えられると嘘の赤が出るので、ここに置いた。
+ * レイヤーの数は tests/test_hhkb_tented_zmk.py が keymap ノードの中だけで別に数える。
+ */
+
+/ {
+	behaviors {
+		tog_on: tog_on {
+			compatible = "zmk,behavior-toggle-layer";
+			#binding-cells = <1>;
+			toggle-mode = "on";
+		};
+		tog_off: tog_off {
+			compatible = "zmk,behavior-toggle-layer";
+			#binding-cells = <1>;
+			toggle-mode = "off";
+		};
+
+		/*
+		 * 左のダイヤル（HHKB の encoder-trial を写した）
+		 *   回す          : マウスホイール（Mac の面は 1 刻み 4 段・Windows の面は 1 段）
+		 *   Fn + 回す     : Ctrl + ホイール（拡大縮小）
+		 * sensor-rotate は「押す → tap-ms 待つ → 離す」。&msc は 16ms ごとに「速さ × 16 / 1000」を出し、
+		 * 端数は離した瞬間に捨てる。ENC_SCRL 70 なら 16ms で 1.12 → 1 段。tap-ms 24 は
+		 * 「1 回めは過ぎ、2 回め（32ms）は来ない」長さ（HHKB で実機確認）。
+		 */
+		scroll_enc: scroll_enc {
+			compatible = "zmk,behavior-sensor-rotate";
+			#sensor-binding-cells = <0>;
+			bindings = <&msc MOVE_Y(ENC_SCRL)>, <&msc MOVE_Y(-ENC_SCRL)>;
+			tap-ms = <24>;
+		};
+		scroll_enc_mac: scroll_enc_mac {
+			compatible = "zmk,behavior-sensor-rotate";
+			#sensor-binding-cells = <0>;
+			bindings = <&msc MOVE_Y(ENC_SCRL_MAC)>, <&msc MOVE_Y(-ENC_SCRL_MAC)>;
+			tap-ms = <24>;
+		};
+		ctrl_scroll_enc: ctrl_scroll_enc {
+			compatible = "zmk,behavior-sensor-rotate";
+			#sensor-binding-cells = <0>;
+			bindings = <&ctrl_scrl_up>, <&ctrl_scrl_dn>;
+			tap-ms = <5>;
+		};
+
+		/*
+		 * 右クリックのキー: 短く押す = 右クリック、押したまま = SCROLL 層（玉がスクロールになる）。
+		 * 置き場所の理由はキーマップの冒頭。
+		 * tap-preferred: 玉の動きはキーの事象ではないので、他のキーで「押したまま」に決まることは無く、
+		 * TAP_MS より長く押したかどうかだけで決まる。retro-tap は付けない（付けると、スクロールし終えて
+		 * 離したときに右クリックが出る）。
+		 */
+		rclk_scrl: rclk_scrl {
+			compatible = "zmk,behavior-hold-tap";
+			#binding-cells = <2>;
+			flavor = "tap-preferred";
+			tapping-term-ms = <RCLK_SCROLL_TAP_MS>;
+			bindings = <&mo>, <&mkp>;
+		};
+	};
+
+	macros {
+		/* 機器の切り替え。実機は USB 接続中でも Fn+Ctrl+1〜4 で BT へ移る。 */
+		bt_to: bt_to {
+			compatible = "zmk,behavior-macro-one-param";
+			#binding-cells = <1>;
+			bindings = <&out OUT_BLE>,
+			           <&macro_param_1to2>, <&bt BT_SEL MACRO_PLACEHOLDER>;
+		};
+		/* 登録（上書き）／個別削除。選んだ枠の結合を消し、待機を抜ける。 */
+		bt_pair: bt_pair {
+			compatible = "zmk,behavior-macro-one-param";
+			#binding-cells = <1>;
+			bindings = <&out OUT_BLE>,
+			           <&macro_param_1to2>, <&bt BT_SEL MACRO_PLACEHOLDER>,
+			           <&bt BT_CLR>, <&tog_off PAIR>;
+		};
+		/* Ctrl を押したままホイール 1 刻み（ダイヤルの Fn 面）。 */
+		ctrl_scrl_up: ctrl_scrl_up {
+			compatible = "zmk,behavior-macro";
+			#binding-cells = <0>;
+			wait-ms = <0>;
+			tap-ms = <24>;
+			bindings = <&macro_press &kp LCTRL>, <&macro_tap &msc MOVE_Y(ENC_SCRL)>,
+			           <&macro_release &kp LCTRL>;
+		};
+		ctrl_scrl_dn: ctrl_scrl_dn {
+			compatible = "zmk,behavior-macro";
+			#binding-cells = <0>;
+			wait-ms = <0>;
+			tap-ms = <24>;
+			bindings = <&macro_press &kp LCTRL>, <&macro_tap &msc MOVE_Y(-ENC_SCRL)>,
+			           <&macro_release &kp LCTRL>;
+		};
+		bt_clr_all: bt_clr_all {
+			compatible = "zmk,behavior-macro";
+			#binding-cells = <0>;
+			bindings = <&out OUT_BLE>, <&bt BT_CLR_ALL>, <&tog_off PAIR>;
+		};
+	};
+};

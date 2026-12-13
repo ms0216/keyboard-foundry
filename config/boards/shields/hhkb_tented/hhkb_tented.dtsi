@@ -1,0 +1,125 @@
+/*
+ * hhkb_tented の左右で共通の土台。
+ *
+ * **本体基板は HHKB 分割機で発注した板そのもの**なので、キーの読み取り（行は XIAO に直結・列は
+ * 74LVC595 を SPI で駆動）・電池の測り方は HHKB の hhkb_split.dtsi を写した
+ * （../2608042258_HHKB_devided/config/boards/shields/hhkb_split/。HHKB で実機確認済み）。
+ * 足したのは 3 つ: 左のダイヤル（エンコーダ）、右のトラックボールを左へ送る口（input-split）、
+ * 左でそれを受けてマウスとして出す口（input-listener）。
+ *
+ * ピン（XIAO nRF52840 の D0..D10。役目は左右とも HHKB と同じ。行の並びだけ左右で違う）
+ *   D0        電池電圧（1MΩ + 1MΩ の分圧・AIN0）
+ *   D1,D2,D3,D5,D6  行 0..4（並びは左右の overlay の row-gpios が正。spec.ZMK["pins"] と同じ）
+ *   D4        左: ダイヤルの A 相／右: トラックボールの MISO（P0.04。右の XIAO Plus・FFC へは出さない）
+ *   D7        595 の CS（ラッチ）
+ *   D8 / D10  595 の SPI の SCK / MOSI（xiao_spi = spi2）
+ *   D9        左: ダイヤルの B 相（左の overlay が spi2 の MISO から外す）／右: 使わない（HHKB の SPARE2）
+ * 右のトラックボールは**専用の SPI（spi0）**で、XIAO Plus の増えた端子を使う（右の overlay）。
+ */
+
+#include <dt-bindings/zmk/matrix_transform.h>
+#include "hhkb_tented-transform.dtsi"
+
+/ {
+	chosen {
+		zmk,kscan = &kscan0;
+		zmk,battery = &vbatt;
+	};
+
+	/*
+	 * 行×列のマトリクス＋キーごとにダイオード 1 個（col2row）。行は MCU 直結の入力で、
+	 * 割り込みで起きられる（常時スキャンしない＝電池が持つ）。
+	 * row-gpios / col-gpios は左右の overlay が持つ（左右で FFC の向きが違い、行の並びが違う）。
+	 */
+	kscan0: kscan_0 {
+		compatible = "zmk,kscan-gpio-matrix";
+		wakeup-source;
+		diode-direction = "col2row";
+	};
+
+	/*
+	 * 左のダイヤル: 秋月 105770（EC11 互換・24 クリック / 24 パルス）。A = D4・B = D9。
+	 * **内蔵のプルアップは使わない（外付け 100kΩ ×2）。**止まっているとき B 相が閉じたままになりうり、
+	 * 内蔵の約 13kΩ だと約 0.19mA が流れ続ける（HHKB の hhkb_split.dtsi の記録）。
+	 * steps は 1 回転のパルス × 4。値の出所は spec.ENCODER。右では status を okay にしない
+	 * （右の D4 はトラックボールの MISO）。
+	 */
+	left_encoder: left_encoder {
+		compatible = "alps,ec11";
+		a-gpios = <&xiao_d 4 GPIO_ACTIVE_HIGH>;
+		b-gpios = <&xiao_d 9 GPIO_ACTIVE_HIGH>;
+		steps = <96>;
+		status = "disabled";
+	};
+
+	sensors: sensors {
+		compatible = "zmk,keymap-sensors";
+		sensors = <&left_encoder>;
+		triggers-per-rotation = <24>;
+	};
+
+	/*
+	 * 右のトラックボール → 左。ZMK の決まった書き方（docs/docs/hardware-integration/pointing.mdx の
+	 * 「Split Peripheral」）: input-split を**左右の両方**に置く。右では device に本物のセンサーを
+	 * 指して（右の overlay）左へ送り、左ではそれ自体が入力の機器になる。番号 reg は 1 台なので 0。
+	 * listener は既定で止めておき、左の overlay だけで okay にする——キーマップは左右どちらの
+	 * ビルドにも入るので、キーマップから &trackball_listener を参照できるよう、ラベルは両方に要る。
+	 */
+	split_inputs {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		trackball_split: trackball_split@0 {
+			compatible = "zmk,input-split";
+			reg = <0>;
+		};
+	};
+
+	trackball_listener: trackball_listener {
+		compatible = "zmk,input-listener";
+		status = "disabled";
+		device = <&trackball_split>;
+	};
+
+	/*
+	 * 電池の残量（firmware/ の foundry,battery-alkaline）。分圧 1MΩ + 1MΩ を D0（AIN0）で読む。
+	 * 値は HHKB の hhkb_split.dtsi と同じ（empty 2400 = HHKB の tools/circuit.py の BATT_V_MIN・
+	 * full 3300 = 新品アルカリ 1.65V × 2）。本体基板・左の子基板が HHKB のまま、電源の部品も同じ前提。
+	 * ⚠️ 右の子基板は新しく起こす（XIAO Plus）。分圧が D0 にあり定数が同じことは、その回路で確かめる。
+	 * ボードの vbatt（XIAO 内蔵の分圧・P0.14 で入れる）と合体するので power-gpios を消す
+	 * （残したままだと測るたびに P0.14 を叩いて 10ms 待つ。HHKB 2026-08-11）。
+	 */
+	vbatt: vbatt {
+		compatible = "foundry,battery-alkaline";
+		io-channels = <&adc 0>;
+		output-ohms = <1000000>;
+		full-ohms = <2000000>;
+		empty-millivolts = <2400>;
+		full-millivolts = <3300>;
+		/delete-property/ power-gpios;
+	};
+};
+
+&adc {
+	status = "okay";
+};
+
+/*
+ * 595（SN74LVC595A）を SPI で駆動して列を作る（ZMK 公式の shift-registers の方式）。
+ * 既定は左向けの 8 出力（左は 6 列）。右は overlay で 16（2 個の数珠つなぎ・9 列）に上書きする。
+ * 4MHz: 200kHz では数珠つなぎの 595 が速い打鍵を取りこぼす報告がある（HHKB の dtsi）。
+ */
+&xiao_spi {
+	status = "okay";
+	cs-gpios = <&xiao_d 7 GPIO_ACTIVE_LOW>;
+
+	shifter: 595@0 {
+		compatible = "zmk,gpio-595";
+		status = "okay";
+		gpio-controller;
+		spi-max-frequency = <4000000>;
+		reg = <0>;
+		#gpio-cells = <2>;
+		ngpios = <8>;
+	};
+};

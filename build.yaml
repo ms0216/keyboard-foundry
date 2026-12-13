@@ -10,3 +10,7 @@ include:
     shield: settings_reset
   - board: xiao_ble//zmk
     shield: cckb
+  - board: xiao_ble//zmk
+    shield: hhkb_tented_left
+  - board: xiao_ble//zmk
+    shield: hhkb_tented_right

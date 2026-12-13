@@ -1,0 +1,6 @@
+config SHIELD_HHKB_TENTED_LEFT
+	def_bool $(shields_list_contains,hhkb_tented_left)
+
+config SHIELD_HHKB_TENTED_RIGHT
+	def_bool $(shields_list_contains,hhkb_tented_right)
+

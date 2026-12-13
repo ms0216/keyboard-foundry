@@ -1,0 +1,120 @@
+/*
+ * hhkb_tented 右半分。分割の周辺側（ペリフェラル）。本体基板は HHKB の右のまま、子基板は新しく起こし
+ * XIAO nRF52840 **Plus** を載せる（決定記録 2026-12-13-right-daughterboard）。
+ *
+ * ビルドは xiao_ble//zmk のまま（ZMK の Zephyr に Plus のボード定義が無い。チップは同じ nRF52840）。
+ * Plus で増えた端子は D 番号でなく &gpio0 / &gpio1 で直接書く。対応は Zephyr 本体の
+ * boards/seeed/xiao_nrf52840_plus/seeed_xiao_plus_connector.dtsi（D11 = P0.15・D12 = P0.19・D13 = P1.01・
+ * D18 = P1.05・D19 = P1.07）。ピンの出所は spec.TRACKBALL（tests/test_hhkb_tented_zmk.py が突き合わせる）。
+ *
+ * 34 キー。列は 595 ×2 の数珠つなぎの出力 0..8（最上段が 9 キー）。行・列は HHKB の hhkb_split_right.overlay と同じ。
+ */
+
+#include <dt-bindings/pinctrl/nrf-pinctrl.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include "hhkb_tented.dtsi"
+
+&default_transform {
+	col-offset = <6>;
+};
+
+&shifter {
+	ngpios = <16>;
+};
+
+&kscan0 {
+	col-gpios
+		= <&shifter 0 GPIO_ACTIVE_HIGH>
+		, <&shifter 1 GPIO_ACTIVE_HIGH>
+		, <&shifter 2 GPIO_ACTIVE_HIGH>
+		, <&shifter 3 GPIO_ACTIVE_HIGH>
+		, <&shifter 4 GPIO_ACTIVE_HIGH>
+		, <&shifter 5 GPIO_ACTIVE_HIGH>
+		, <&shifter 6 GPIO_ACTIVE_HIGH>
+		, <&shifter 7 GPIO_ACTIVE_HIGH>
+		, <&shifter 8 GPIO_ACTIVE_HIGH>
+		;
+	/* 並び順が行番号。左とは違う並び（HHKB #41）。揃えない */
+	row-gpios
+		= <&xiao_d 3 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
+		, <&xiao_d 5 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
+		, <&xiao_d 6 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
+		, <&xiao_d 2 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
+		, <&xiao_d 1 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>
+		;
+};
+
+/*
+ * トラックボールのセンサー PMW3610 の専用の SPI。**spi0 を使う**。
+ *
+ * なぜ spi0 か（nRF52840 では SPI と I2C が同じ番号の器を取り合う: spi0 と i2c0・spi1 と i2c1）:
+ *   - spi2 は 595（xiao_spi）が使う
+ *   - spi1 は i2c1（xiao_i2c）と同じ器。ボード定義が i2c1 を okay で持つ（下で止めているが、
+ *     将来 I2C を足すとぶつかる）
+ *   - spi3 の既定の pinctrl は QSPI フラッシュ（P0.20〜P0.24）と同じピン
+ *   - spi0 と組になる i2c0 はボード定義で有効になっていない（xiao_ble_common.dtsi に &i2c0 が無い）
+ *   nRF52840 の spi0 の既定は "nordic,nrf-spim"（EasyDMA 付き・上限 8MHz。nrf52840.dtsi）。
+ *
+ * センサーの送受信は 1 本の線（SDIO）。**送信（MOSI）は 1kΩ を通して、受信（MISO）は直接**つなぐ
+ * （spec.TRACKBALL の注記）。だから MOSI と MISO は別のピン。
+ * アンテナの真上の D16・D17 は使わない（spec の注記）。
+ */
+&pinctrl {
+	spi0_default: spi0_default {
+		group1 {
+			psels = <NRF_PSEL(SPIM_SCK, 0, 15)>,
+				<NRF_PSEL(SPIM_MOSI, 0, 19)>,
+				<NRF_PSEL(SPIM_MISO, 0, 4)>;
+		};
+	};
+
+	spi0_sleep: spi0_sleep {
+		group1 {
+			psels = <NRF_PSEL(SPIM_SCK, 0, 15)>,
+				<NRF_PSEL(SPIM_MOSI, 0, 19)>,
+				<NRF_PSEL(SPIM_MISO, 0, 4)>;
+			low-power-enable;
+		};
+	};
+};
+
+&spi0 {
+	status = "okay";
+	pinctrl-0 = <&spi0_default>;
+	pinctrl-1 = <&spi0_sleep>;
+	pinctrl-names = "default", "sleep";
+	cs-gpios = <&gpio1 1 GPIO_ACTIVE_LOW>;          /* NCS = D13（P1.01） */
+
+	/*
+	 * Zephyr 本体のドライバ（zmkfirmware/zephyr v4.1.0+zmk-fixes の drivers/input/input_pmw3610.c・
+	 * 定義 dts/bindings/input/pixart,pmw3610.yaml）。SPI のモード 3 はドライバが決める。
+	 *   motion-gpios（必須）: 動いたら Low。プルアップを足すのは、センサーの出力が押し引きでも
+	 *     開放ドレインでも High を保てる安全側（押し引きなら、動いている間だけ少し流れるだけ）
+	 *   reset-gpios: Low で初期化。起動時にドライバが一度叩く
+	 *   res-cpi: 200〜3200 を 200 刻み（spec.TRACKBALL["cpi"]）
+	 *   向き（invert-x / invert-y・左右の入れ替え）は玉と基板の取り付けが決まってから実機で合わせる
+	 */
+	trackball: trackball@0 {
+		compatible = "pixart,pmw3610";
+		reg = <0>;
+		spi-max-frequency = <1000000>;
+		motion-gpios = <&gpio1 7 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;   /* D19（P1.07） */
+		reset-gpios = <&gpio1 5 GPIO_ACTIVE_LOW>;                     /* D18（P1.05） */
+		zephyr,axis-x = <INPUT_REL_X>;
+		zephyr,axis-y = <INPUT_REL_Y>;
+		res-cpi = <800>;
+	};
+};
+
+/* 右では、input-split に本物のセンサーを指して、動きを左へ送る（hhkb_tented.dtsi）。 */
+&trackball_split {
+	device = <&trackball>;
+};
+
+/*
+ * i2c1（xiao_i2c）を止める。ボード定義の i2c1 の pinctrl は SDA = P0.04・SCL = P0.05 を掴む。
+ * **右では P0.04（D4）がトラックボールの MISO、P0.05（D5）が行 1。**I2C は使わない。
+ */
+&xiao_i2c {
+	status = "disabled";
+};

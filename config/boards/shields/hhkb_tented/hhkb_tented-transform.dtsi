@@ -1,0 +1,43 @@
+/*
+ * 行列表（transform）。**最初の 61 個は生成物、最後の 3 個は手で足した。**
+ *
+ * - 最初の 61 個（left 27・right 34）は `python -m foundry.zmk hhkb_tented` が配列（layout.json）と
+ *   spec.py の行列設定から作るものと 1 字違わない。HHKB 分割機の hhkb_split.dtsi の map とも同じ。
+ * - 最後の 3 個は spec.EXTRA_KEYS（左の最下段の空きマスに手で配線する 3 つのスイッチ）を、
+ *   spec に書いた順に並べたもの。**61 個の後ろに置く**——途中に入れると右 34 の位置が全レイヤーで
+ *   ずれる（HHKB の EncPush と同じ考え）。
+ *
+ * ⚠️ **生成器（foundry/zmk.py）は EXTRA_KEYS をまだ知らない。**`python -m foundry.zmk hhkb_tented`
+ *    を走らせると、このファイルは 61 個に戻り、最後の 3 個が消える。そのときは
+ *    tests/test_hhkb_tented_zmk.py と foundry.check_zmk_config（キーマップは 64 個）が赤になる。
+ *    黙っては壊れない。生成器が EXTRA_KEYS を読むようになったら、この注記ごと生成物に戻す。
+ */
+
+#include <dt-bindings/zmk/matrix_transform.h>
+
+/ {
+	chosen {
+		zmk,matrix-transform = &default_transform;
+	};
+
+	default_transform: keymap_transform_0 {
+		compatible = "zmk,matrix-transform";
+		columns = <15>;
+		rows = <5>;
+		map = <
+			/* left（col-offset 0） */
+			RC(0,0) RC(0,1) RC(0,2) RC(0,3) RC(0,4) RC(0,5) RC(1,0) RC(1,1)
+			RC(1,2) RC(1,3) RC(1,4) RC(1,5) RC(2,0) RC(2,1) RC(2,2) RC(2,3)
+			RC(2,4) RC(2,5) RC(3,0) RC(3,1) RC(3,2) RC(3,3) RC(3,4) RC(3,5)
+			RC(4,0) RC(4,1) RC(4,3)
+			/* right（col-offset 6） */
+			RC(0,6) RC(0,7) RC(0,8) RC(0,9) RC(0,10) RC(0,11) RC(0,12) RC(0,13)
+			RC(0,14) RC(1,6) RC(1,7) RC(1,8) RC(1,9) RC(1,10) RC(1,11) RC(1,12)
+			RC(1,13) RC(2,6) RC(2,7) RC(2,8) RC(2,9) RC(2,10) RC(2,11) RC(2,12)
+			RC(3,6) RC(3,7) RC(3,8) RC(3,9) RC(3,10) RC(3,11) RC(3,12) RC(4,6)
+			RC(4,9) RC(4,10)
+			/* 手配線の 3 つ（spec.EXTRA_KEYS の順。62〜64 個目）: 左クリック・右クリック・中クリック */
+			RC(4,2) RC(4,4) RC(4,5)
+		>;
+	};
+};

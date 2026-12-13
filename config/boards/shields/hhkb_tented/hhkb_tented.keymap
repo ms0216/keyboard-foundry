@@ -1,0 +1,346 @@
+/*
+ * hhkb_tented のキーマップ。HHKB 分割機の hhkb_split.keymap（HHKB Professional HYBRID Type-S の
+ * 配列と Fn 面を PFU の取扱説明書 P3PC-6641-05 と照合して移したもの）を写し、次を変えた:
+ *
+ *   - 手配線の 3 つ（62〜64 個目）: 左クリック・右クリック（押したままで SCROLL 層）・中クリック
+ *     （ダイヤルの押し込み）。並びは hhkb_tented-transform.dtsi の最後の 3 個＝spec.EXTRA_KEYS の順
+ *   - SCROLL 層（9）: 右のトラックボールがスクロールになる（末尾の &trackball_listener）
+ *   - 外したもの: 右のスティックの押し込み（63 個目）・スティックの中心の取り直し（SYS の C）・
+ *     左 Ctrl の「スティックだけ遅く」（STK_SLOW 層と ctrl_slow）。この機種にスティックは無い
+ *
+ * 並び順は「左 27 → 右 34 → 手配線 3」で、各半分は上段左から。transform の map と一対一。
+ *   左 27:  Esc 1 2 3 4 5 / Tab Q W E R T / Ctrl A S D F G / Shift Z X C V B / Alt Meta L-Space
+ *   右 34:  6 7 8 9 0 - = \ ` / Y U I O P [ ] Del / H J K L ; ' Enter / N M , . / Shift Fn /
+ *           R-Space Meta Alt
+ *   手配線: 左クリック 右クリック 中クリック
+ *
+ * **SCROLL 層へは「右クリックのキーを押したまま」で入る。**選んだ理由:
+ *   - 玉は右手、クリックは左手（spec.EXTRA_KEYS の注記）。スクロールの間も右手は玉の上にあるので、
+ *     入口は左手で押したままにできるキーでなければならない。Fn は右手側なので使えない
+ *   - 左クリック（ドラッグ）と中クリック（Blender などの「押したまま動かす」視点操作）は押したままに
+ *     意味がある。右クリックを押したまま動かす操作はいちばん使われない
+ *   - 文字のキー（Tab・Space など）に二役を持たせると打鍵が遅れる・取り違える
+ *   代わりに失うもの: 右クリックは RCLK_SCROLL_TAP_MS（200ms）より短く押す必要がある。それより長く
+ *   押して離すと何も出ない。右ドラッグはできない。実機で困るなら、入口を別のキーへ移す
+ *
+ * **自動でマウス層に入る仕組み（temp-layer の input processor）は入れない。**玉に触ると自動で
+ * クリックの層が立つ仕組みだが、この機種はクリックに専用のキー（文字と重ならない 3 つ）があり、
+ * 層を切り替える必要が無い。入れると、玉に触れた直後の打鍵が別の層で解釈される危険だけが増える。
+ *
+ * Fn + Ctrl の再現（HHKB と同じ）: conditional-layers は修飾キーを扱えないので、FN 面の Ctrl の
+ * 位置に &mo SYS を置く。Fn を押しながら Ctrl で SYS に入り、Ctrl 単独は普通の Ctrl。
+ */
+
+#include <behaviors.dtsi>
+#include <dt-bindings/zmk/bt.h>
+#include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/outputs.h>
+#include <dt-bindings/zmk/input_transform.h>
+/* マウスキーの最高速（ZMK 既定は 600 / 10 で遅すぎた。HHKB）。pointing.h より前に置く。 */
+#define ZMK_POINTING_DEFAULT_MOVE_VAL 1800
+#define ZMK_POINTING_DEFAULT_SCRL_VAL 30
+/* ダイヤル 1 刻みぶんの速さ。16ms × ENC_SCRL / 1000 ≧ 1 でなければ何も出ない（HHKB）。 */
+#define ENC_SCRL 70
+/* Mac の面だけ 1 刻み = 4 段（macOS はホイール 1 段を数ピクセルしか動かさない。HHKB で実機確認）。 */
+#define ENC_SCRL_MAC 260
+#include <dt-bindings/zmk/pointing.h>
+#include <input/processors.dtsi>
+
+#define BASE_MAC 0
+#define BASE_WIN 1
+#define FN       2
+#define SYS      3
+#define PAIR     4  /* ペアリング待機モード（Fn+Q）の印。中身は全部 &trans */
+#define PAIR_FN  5  /* FN かつ PAIR のとき（条件レイヤー） */
+#define PAIR_SYS 6  /* SYS かつ PAIR のとき（条件レイヤー） */
+#define PAIR_Z   7  /* 待機中に Fn+Z を押している間（全削除の入口） */
+#define SLOW     8  /* マウスキーの低速: Fn+Ctrl+Shift の間だけ 1/4 */
+#define SCROLL   9  /* 右クリックのキーを押している間: 玉がスクロール */
+
+/* 右クリックのキーを「押したまま」とみなすまでの時間。ZMK の hold-tap の既定 200ms と同じ。 */
+#define RCLK_SCROLL_TAP_MS 200
+/*
+ * SCROLL 層で玉の数え（800 CPI）を何分の 1 にしてホイールの段にするか。[暫定] 1/20 で 1 インチ転がして
+ * 40 段。好みで実機で決める（ファームだけで変えられる）。
+ */
+#define TB_SCROLL_DIV 20
+
+#include "hhkb_tented-behaviors.dtsi"
+
+/*
+ * ペアリング（PFU 取扱説明書 P3PC-6641-05 p.8/15「キー操作」表に合わせた。HHKB と同じ）
+ *   Fn+Ctrl+1〜4           … その機器へ切り替え（USB 中なら BLE へ戻る）
+ *   Fn+Q → Fn+Ctrl+1〜4    … その番号に登録（既に登録済みなら上書き）
+ *   Fn+Q → Fn+Z+`          … 全削除
+ *   Fn+Q → Fn+Ctrl+`+1〜4  … 個別削除
+ *   Fn+X                   … 待機モードを抜ける
+ *   Fn+Ctrl+0              … USB へ
+ */
+/ {
+	conditional_layers {
+		compatible = "zmk,conditional-layers";
+		fn_in_pairing {
+			if-layers = <FN PAIR>;
+			then-layer = <PAIR_FN>;
+		};
+		sys_in_pairing {
+			if-layers = <SYS PAIR>;
+			then-layer = <PAIR_SYS>;
+		};
+	};
+
+	keymap {
+		compatible = "zmk,keymap";
+
+		/* 0: Mac モード（起動時の既定）。◇ = Command、Alt = Option */
+		base_mac {
+			bindings = <
+			/* --- 左 27 --- */
+			&kp ESC    &kp N1 &kp N2 &kp N3 &kp N4 &kp N5
+			&kp TAB    &kp Q  &kp W  &kp E  &kp R  &kp T
+			&kp LCTRL  &kp A  &kp S  &kp D  &kp F  &kp G
+			&kp LSHFT  &kp Z  &kp X  &kp C  &kp V  &kp B
+			&kp LALT   &kp LGUI  &kp SPACE
+			/* --- 右 34 --- */
+			&kp N6 &kp N7 &kp N8 &kp N9 &kp N0    &kp MINUS &kp EQUAL &kp BSLH  &kp GRAVE
+			&kp Y  &kp U  &kp I  &kp O  &kp P     &kp LBKT  &kp RBKT  &kp BSPC
+			&kp H  &kp J  &kp K  &kp L  &kp SEMI  &kp SQT   &kp RET
+			&kp N  &kp M  &kp COMMA &kp DOT &kp SLASH &kp RSHFT &mo FN
+			&kp SPACE  &kp RGUI  &kp RALT
+			/* --- 手配線 3: 左クリック・右クリック（押したままで SCROLL）・中クリック --- */
+			&mkp LCLK  &rclk_scrl SCROLL RCLK  &mkp MCLK
+			>;
+			sensor-bindings = <&scroll_enc_mac>;
+		};
+
+		/* 1: Windows モード。◇ と Alt を入れ替える（実機の DIP SW4）。Fn+Ctrl+W で入り Fn+Ctrl+M で戻る */
+		base_win {
+			bindings = <
+			/* --- 左 27 --- */
+			&kp ESC    &kp N1 &kp N2 &kp N3 &kp N4 &kp N5
+			&kp TAB    &kp Q  &kp W  &kp E  &kp R  &kp T
+			&kp LCTRL  &kp A  &kp S  &kp D  &kp F  &kp G
+			&kp LSHFT  &kp Z  &kp X  &kp C  &kp V  &kp B
+			&kp LGUI   &kp LALT  &kp SPACE
+			/* --- 右 34 --- */
+			&kp N6 &kp N7 &kp N8 &kp N9 &kp N0    &kp MINUS &kp EQUAL &kp BSLH  &kp GRAVE
+			&kp Y  &kp U  &kp I  &kp O  &kp P     &kp LBKT  &kp RBKT  &kp BSPC
+			&kp H  &kp J  &kp K  &kp L  &kp SEMI  &kp SQT   &kp RET
+			&kp N  &kp M  &kp COMMA &kp DOT &kp SLASH &kp RSHFT &mo FN
+			&kp SPACE  &kp RALT  &kp RGUI
+			/* --- 手配線 3 --- */
+			&mkp LCLK  &rclk_scrl SCROLL RCLK  &mkp MCLK
+			>;
+			sensor-bindings = <&scroll_enc>;
+		};
+
+		/* 2: Fn（押している間だけ）。実機の刻印そのまま。矢印は [ ; ' / */
+		fn {
+			bindings = <
+			/* --- 左 27 --- */
+			&kp K_POWER &kp F1 &kp F2 &kp F3 &kp F4 &kp F5
+			&kp CAPS    &tog_on PAIR &trans &trans &trans &trans
+			&mo SYS     &kp C_VOL_DN &kp C_VOL_UP &kp C_MUTE &kp C_EJECT &trans
+			&trans      &trans &tog_off PAIR &trans &trans &trans
+			&trans      &trans &trans
+			/* --- 右 34 --- */
+			&kp F6 &kp F7 &kp F8 &kp F9 &kp F10 &kp F11 &kp F12 &kp INS &kp DEL
+			&trans &trans &kp PSCRN &kp SLCK &kp PAUSE_BREAK &kp UP    &trans &trans
+			&kp KP_MULTIPLY &kp KP_DIVIDE &kp HOME &kp PG_UP &kp LEFT  &kp RIGHT &trans
+			&kp KP_PLUS &kp KP_MINUS &kp END &kp PG_DN &kp DOWN &trans &trans
+			&trans &kp C_STOP &trans
+			/* --- 手配線 3（クリックは下の層のまま） --- */
+			&trans &trans &trans
+			>;
+			sensor-bindings = <&ctrl_scroll_enc>;
+		};
+
+		/*
+		 * 3: SYS（Fn + Ctrl を押している間だけ）
+		 *   Fn+Ctrl+1〜4 : BT の機器 1〜4 へ（Fn+Q の後なら登録）   Fn+Ctrl+0 : USB へ
+		 *   Fn+Ctrl+M / W: Mac / Windows モード
+		 *   Fn+Ctrl+Esc  : ブートローダ（左）  Fn+Ctrl+6 : ブートローダ（右）
+		 *   Fn+Ctrl+5    : 再起動（左）        Fn+Ctrl+7 : 再起動（右）
+		 *   マウスキー（HHKB の mouse-keys-trial）: [ ; ' / でカーソル、L / . でホイール、
+		 *   左右の Space でクリック、さらに Shift で 1/4
+		 * **ブートローダに入る手段をキーに置く。**組み上げると XIAO のリセットボタンは押せない。
+		 */
+		sys {
+			bindings = <
+			/* --- 左 27 --- */
+			&bootloader &bt_to 0 &bt_to 1 &bt_to 2 &bt_to 3 &sys_reset
+			&none  &none  &to BASE_WIN &none &none &none
+			&trans &none  &none  &none  &none  &none
+			&mo SLOW &none &none &none &none &none
+			&none  &none  &mkp LCLK
+			/* --- 右 34 --- */
+			&bootloader &sys_reset &none &none &out OUT_USB &none &none &none &none
+			&none &none &none &none &none &mmv MOVE_UP &none &none
+			&none &none &none &msc SCRL_UP &mmv MOVE_LEFT &mmv MOVE_RIGHT &none
+			&none &to BASE_MAC &none &msc SCRL_DOWN &mmv MOVE_DOWN &mo SLOW &trans
+			&mkp RCLK &none &none
+			/* --- 手配線 3 --- */
+			&trans &trans &trans
+			>;
+		};
+
+		/* 4: ペアリング待機モード（Fn+Q で入る）。印だけで中身は素通し */
+		pair {
+			bindings = <
+			/* --- 左 27 --- */
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans
+			/* --- 右 34 --- */
+			&trans &trans &trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans
+			/* --- 手配線 3 --- */
+			&trans &trans &trans
+			>;
+		};
+
+		/* 5: 待機中の Fn。Z を押している間だけ全削除の入口が開く */
+		pair_fn {
+			bindings = <
+			/* --- 左 27 --- */
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans
+			&trans &mo PAIR_Z &trans &trans &trans &trans
+			&trans &trans &trans
+			/* --- 右 34 --- */
+			&trans &trans &trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans
+			/* --- 手配線 3 --- */
+			&trans &trans &trans
+			>;
+		};
+
+		/* 6: 待機中の Fn+Ctrl。1〜4 で登録（個別削除も同じ）。` は個別削除の手順で押されるので何もしない */
+		pair_sys {
+			bindings = <
+			/* --- 左 27 --- */
+			&trans &bt_pair 0 &bt_pair 1 &bt_pair 2 &bt_pair 3 &trans
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans
+			&trans &none &trans &trans &trans &trans
+			&trans &trans &trans
+			/* --- 右 34 --- */
+			&trans &trans &trans &trans &trans &trans &trans &trans &none
+			&trans &trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans
+			/* --- 手配線 3 --- */
+			&trans &trans &trans
+			>;
+		};
+
+		/* 7: 待機中の Fn+Z。` で全削除（&bt_clr_all）。他は何もしない */
+		pair_z {
+			bindings = <
+			/* --- 左 27 --- */
+			&none &none &none &none &none &none
+			&none &none &none &none &none &none
+			&none &none &none &none &none &none
+			&none &none &none &none &none &none
+			&none &none &none
+			/* --- 右 34 --- */
+			&none &none &none &none &none &none &none &none &bt_clr_all
+			&none &none &none &none &none &none &none &none
+			&none &none &none &none &none &none &none
+			&none &none &none &none &none &none &none
+			&none &none &none
+			/* --- 手配線 3 --- */
+			&none &none &none
+			>;
+		};
+
+		/* 8: マウスキーの低速（Fn+Ctrl+Shift の間だけ）。印だけ。縮めるのは末尾の listener の上書き */
+		slow {
+			bindings = <
+			/* --- 左 27 --- */
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans
+			/* --- 右 34 --- */
+			&trans &trans &trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans
+			/* --- 手配線 3 --- */
+			&trans &trans &trans
+			>;
+		};
+
+		/* 9: SCROLL（右クリックのキーを押している間）。印だけ。玉をスクロールにするのは末尾の listener */
+		scroll {
+			bindings = <
+			/* --- 左 27 --- */
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans
+			&trans &trans &trans
+			/* --- 右 34 --- */
+			&trans &trans &trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans &trans &trans &trans &trans
+			&trans &trans &trans
+			/* --- 手配線 3 --- */
+			&trans &trans &trans
+			>;
+		};
+	};
+};
+
+/* マウスキーは加速なし（指数 0 で押した瞬間から最高速。HHKB と同じ）。 */
+&mmv {
+	acceleration-exponent = <0>;
+};
+
+/* SLOW の間だけマウスキーを 1/4。scaler は余りを持ち越すので小さな値でも 0 に潰れない。 */
+&mmv_input_listener {
+	slow {
+		layers = <SLOW>;
+		input-processors = <&zip_xy_scaler 1 4>;
+	};
+};
+
+&msc_input_listener {
+	slow {
+		layers = <SLOW>;
+		input-processors = <&zip_scroll_scaler 1 4>;
+	};
+};
+
+/*
+ * 右のトラックボール（左で受ける listener。定義は hhkb_tented.dtsi）。
+ * ふだん: そのままカーソル（速さはセンサーの CPI＝spec.TRACKBALL["cpi"] で決める。ここで倍率は掛けない）。
+ * SCROLL 層: 縦の動きをホイール、横の動きを横ホイールにする（ZMK の zip_xy_to_scroll_mapper）。
+ *   1. Y を反転: 玉の上面を手前へ転がす（カーソルなら下）とき、マウスのホイールを手前へ回したのと同じ
+ *      「下へスクロール」にする（ZMK の pointing.h: SCRL_UP = ホイールの正）
+ *   2. 1/TB_SCROLL_DIV に縮める（scaler は余りを持ち越す）
+ *   3. X/Y をホイールへ写す
+ * 玉とセンサーの向きが決まったら、向きの補正は右の overlay のセンサー（invert-x/y）で合わせる。
+ */
+&trackball_listener {
+	scroll {
+		layers = <SCROLL>;
+		input-processors = <&zip_xy_transform INPUT_TRANSFORM_Y_INVERT
+		                    &zip_xy_scaler 1 TB_SCROLL_DIV
+		                    &zip_xy_to_scroll_mapper>;
+	};
+};
