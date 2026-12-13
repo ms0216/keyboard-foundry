@@ -30,7 +30,7 @@
 
 | # | 何 | 次の一手 |
 |---|---|---|
-| #1 | 右の子基板を、実際に発注する道具（Fabrication Toolkit）に通して出力を読んでいない（fab-checklist §0b） | `tools/kb hhkb_tented fab-fields` → 道具の CLI → BOM・配置ファイルを読む |
+| ~~#1~~ | ~~右の子基板を発注する道具に通していない~~ | 無し。Fabrication Toolkit に通して BOM・CPL を読んだ（fab-checklist §0b に結果）。J_TB の向きだけは発注の画面のプレビューで人が見る（fab-checklist §1）（2026-12-14） |
 | ~~#2~~ | ~~右の子基板の DRC の警告 54 件（シルク）~~ | 無し。**HHKB の子基板は 0 件だったので受け入れずに直した**: 参照名を隠し、Seeed の XIAO の足跡の外形の線を消し、電池の − とスイッチのパッドにだけ `BAT-`・`SW` を置いた（gen_db_right.tidy_silk）。DRC 違反 0・警告 0（2026-12-14）。直す途中で、GND のビア（アンテナの縁・格子）が衝突判定の誤りで 1 個も打たれていなかったことに気づいて直した（打った GND のビア: 縁 23/26 のうち配線のあとに残ったのが 21・格子 76。板のビアは配線のものを含めて 128。test_the_antenna_ring_and_the_stitching_vias_are_on_the_board。記録を 0 に戻すと落ちる） |
 | ~~#3~~ | ~~センサー基板の LDO の待機電流~~ | 無し。U2 は TI TLV74318P（1.8V・TLV743P 系）。待機電流 34µA 典型（TI SBVS310C）。単3×2 の 2,000mAh 級に対して数年ぶんで、電池のもちを決めない（センサー基板の rev2.1 の .kicad_pcb の部品の欄から読んだ） |
 
