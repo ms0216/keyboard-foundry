@@ -92,6 +92,23 @@ def _apply_rules(board):
     nc.SetViaDrill(mm(VIA_DRILL))
 
 
+def thicken_silk(board):
+    """シルクを JLC の最小線幅まで太らせる。**全部品を置いてから呼ぶ**（HHKB では
+    ダイオードより前にあり、61 個だけ 0.12 のまま残った。子基板の生成器には処理自体が無かった）。"""
+    silk = (pcbnew.F_SilkS, pcbnew.B_SilkS)
+    for fp in board.GetFootprints():
+        for it in fp.GraphicalItems():
+            if it.GetLayer() not in silk:
+                continue
+            if isinstance(it, pcbnew.PCB_TEXT):       # 文字は線幅ではなく太さ（CCKB の XIAO の "USB"）
+                it.SetTextThickness(max(it.GetTextThickness(), pcbnew.FromMM(JLC["silk_width"])))
+            elif it.GetWidth() < pcbnew.FromMM(JLC["silk_width"]):
+                it.SetWidth(pcbnew.FromMM(JLC["silk_width"]))
+        for fld in (fp.Reference(), fp.Value()):
+            if fld.GetLayer() in silk:
+                fld.SetTextThickness(max(fld.GetTextThickness(), pcbnew.FromMM(JLC["silk_width"])))
+
+
 def npth_too_close_to_edge(board, w, h):
     """穴（NPTH）の縁から外形（矩形）までが NPTH_EDGE_MIN 未満のもの。
 
@@ -213,21 +230,7 @@ def build(project, piece):
     label.SetTextThickness(pcbnew.FromMM(0.3))
     board.Add(label)
 
-    # シルクを JLC の最小線幅まで太らせる。**全部品を置いてから**（HHKB では
-    # ダイオードより前にあり、61 個だけ 0.12 のまま残った。子基板の生成器には
-    # 処理自体が無かった）
-    silk = (pcbnew.F_SilkS, pcbnew.B_SilkS)
-    for fp in board.GetFootprints():
-        for it in fp.GraphicalItems():
-            if it.GetLayer() not in silk:
-                continue
-            if isinstance(it, pcbnew.PCB_TEXT):       # 文字は線幅ではなく太さ（CCKB の XIAO の "USB"）
-                it.SetTextThickness(max(it.GetTextThickness(), pcbnew.FromMM(JLC["silk_width"])))
-            elif it.GetWidth() < pcbnew.FromMM(JLC["silk_width"]):
-                it.SetWidth(pcbnew.FromMM(JLC["silk_width"]))
-        for fld in (fp.Reference(), fp.Value()):
-            if fld.GetLayer() in silk:
-                fld.SetTextThickness(max(fld.GetTextThickness(), pcbnew.FromMM(JLC["silk_width"])))
+    thicken_silk(board)       # **全部品を置いてから**
 
     bad = npth_too_close_to_edge(board, pcb_w, pcb_h)
     if bad:                               # 黙って出さない。外形公差 ±0.2 で橋が折れる

@@ -1,0 +1,76 @@
+{
+ "freerouting": [
+  "Build-Revision: 2d4de019aa89e9fa3dc1dc44e09bf509760cafc1"
+ ],
+ "log_unrouted": 0,
+ "one_sided_vias_dropped": [
+  [
+   141.21,
+   106.69,
+   "TB_NRESET"
+  ],
+  [
+   140.2,
+   93.68,
+   "TB_NCS"
+  ],
+  [
+   139.85,
+   89.35,
+   "TB_SCK"
+  ],
+  [
+   157.26,
+   100.55,
+   "SPI_SCK"
+  ],
+  [
+   158.25,
+   103.09,
+   "CS"
+  ]
+ ],
+ "one_sided_vias_left": [],
+ "passes": 100,
+ "unconnected_after_route": 0,
+ "tries": [
+  {
+   "passes": 100,
+   "log_unrouted": 0,
+   "unconnected_after_route": 0
+  }
+ ],
+ "gnd_vias": {
+  "ring": 23,
+  "ring_spots": 26,
+  "grid": 54
+ },
+ "ring_skipped": [
+  [
+   148.8,
+   100.48
+  ],
+  [
+   150.0,
+   100.48
+  ],
+  [
+   151.2,
+   100.48
+  ],
+  [
+   152.4,
+   102.74
+  ],
+  [
+   144.0,
+   102.74
+  ]
+ ],
+ "fab_fields": {
+  "lcsc": 6,
+  "layer": 0,
+  "excluded": 4
+ },
+ "unconnected": 0
+}

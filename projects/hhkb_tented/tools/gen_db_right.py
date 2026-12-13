@@ -1,0 +1,490 @@
+"""右手の新しい子基板（XIAO nRF52840 Plus・トラックボールのセンサーへの専用の線）を作る。**KiCad の Python。**
+
+    "$KICAD_PYTHON" projects/hhkb_tented/tools/gen_db_right.py
+    .venv/bin/python3 -m foundry.drc projects/hhkb_tented/pcb/db_right.kicad_pcb
+
+決定記録: docs/decisions/2026-12-13-right-daughterboard.md。
+
+**HHKB の子基板（../2608042258_HHKB_devided の pcb/hhkb_split_daughterboard.kicad_pcb・2026-09-03 に発注し
+実機で動いている）と同じにするもの**:
+  - FFC の口 J_MAIN の型番・ピンの並び（右の本体基板の J_DB と 1 本のまっすぐなケーブルでつながる）。
+    ただし 7 番（HHKB の SPARE = D4）は**つながない**（D4 をセンサーに使う。本体側の線は露出ビアで終わるだけ）
+  - 電源部（電池の − の受け・スイッチの戻り・ショットキー B5819W・分圧 1MΩ+1MΩ → D0）の部品・結線・位置
+変えるもの:
+  - XIAO を **Plus を面実装**（増えた端子は縁の半穴だけで、ソケットでは届かない。Seeed の SMD の足跡）
+  - センサーへの口 J_TB（JST SH 7 ピン・横向き）。並びはセンサー基板 siderakb rev2.1 の J1 と同じ
+  - SDIO: 送信 D12 → R_SDIO 1kΩ → SDIO ← 受信 D4（直結）。R_SDIO を短絡するはんだジャンパ JP_SDIO（既定は開）
+  - アンテナのチップ（Seeed の Plus の基板から位置を読んだ）の周り 2.0mm は、両面とも線・ビア・ベタを置かない。
+    縁には GND ビアを 1.2mm おきに 4 辺とも（HHKB と同じ作法・docs/knowledge/rf-antenna.md）
+  - 外形 25 × 34（XIAO を面実装したので、HHKB の M2 の穴の位置は XIAO の下になる → 穴を下端へ）
+
+**寸法・規則は持たない**ものは foundry から読む（JLC の規則・ORIGIN）。この板だけの配置はここに置く。
+"""
+
+import json
+import math
+import re
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pcbnew
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+from foundry import fab_fields, paths                  # noqa: E402
+from foundry.pcb import ORIGIN, _apply_rules, npth_too_close_to_edge, thicken_silk   # noqa: E402
+from foundry.pcb_rules import JLC, sync_project_rules        # noqa: E402
+from foundry.project import load                        # noqa: E402
+
+SPEC = load("hhkb_tented").spec
+
+PROJ = ROOT / "projects" / "hhkb_tented"
+OUT = PROJ / "pcb" / "db_right.kicad_pcb"
+WORK = paths.BUILD / "hhkb_tented" / "db_right_route"
+FP = paths.KICAD_FOOTPRINTS
+XIAO_LIB = PROJ / "lib" / "hhkb_tented.pretty"           # Seeed の XIAO-nRF52840-Plus-SMD（出どころは lib の README）
+MM = pcbnew.FromMM
+
+# 外形（KiCad の座標・mm・Y 下向き）。上端 84.0 は HHKB の子基板と同じ（USB の端をそろえる）
+X0, X1, Y0, Y1 = 135.0, 165.0, 84.0, 116.0   # 上端・下端は HHKB の子基板と同じ
+assert ((X0 + X1) / 2, (Y0 + Y1) / 2) == ORIGIN   # npth_too_close_to_edge は ORIGIN を中心とした矩形を仮定する
+XIAO_AT = (150.0, 94.478)       # 中心。USB の端（局所 +x）を上へ。モジュール長 20.955 の半分だけ上端から下げる
+XIAO_ROT = 90
+# アンテナのチップ（足跡の座標・mm）。**Seeed の XIAO nRF52840 Plus v1.1 の基板の ANT1 から読んだ**
+# （モジュールの原点 (148.498, 105.01)・ANT1 (139.095, 103.205)・Fab の外形 ±0.8 × ±1.6）。
+# HHKB が XIAO nRF52840 を実測した「中心線から TX（D6）側へ 1.9mm」と 0.1mm で合う
+ANTENNA_CENTER = (-9.40, -1.80)
+ANTENNA_HALF = (0.8, 1.6)
+ANTENNA_CLEAR = 2.0             # HHKB の ANTENNA_CLEAR_KEEPOUT（4 方向同時に取れた上限 2.2 から 0.2 引いた・実測）
+RING_PITCH = 1.2                # 禁止域の縁の GND ビアの間隔（docs/knowledge/rf-antenna.md・4 辺とも）
+GND_CLEAR = 0.3
+TRACK_W = 0.25
+PWR_W = 0.4
+# Freerouting の最大の回数。**結果は障害物の小さな違いで変わり、ログが「全部引けた」と言っても KiCad で
+# 見ると繋がっていない・片面にしか繋がらないビアが残る回があった**（2026-12-14）。だから回ごとに
+# KiCad の接続で確かめ、駄目なら回数を変えてやり直す。どの回数で通ったかは db_right_route.json に残す
+PASSES_TRIED = (100, 150, 200, 60, 80, 120, 250, 300)
+J_MAIN_AT = (150.0, 111.0, 180, "B")
+J_TB_AT = (138.4, 110.5, 90, "B")
+HEAD_R = 2.3                    # M2 なべ頭 φ3.8 の半径 1.9 + 0.4
+
+# HHKB の子基板と同じ位置・向き（参照名 → (x, y, 角度, 面)）。上端が同じ 84.0 なので座標もそのまま
+POWER = {
+    "D_PWR": (151.51, 90.45, 180, "B"),
+    "R_HI": (147.99, 85.32, 180, "B"),
+    "R_LO": (144.65, 86.2325, -90, "B"),
+    "BT1_-": (154.375, 86.45, 180, "B"),
+    "SW_PWR_1": (149.32, 87.8, 180, "B"),
+}
+
+# XIAO Plus の SMD の足跡のパッド番号 → ネット（Seeed の XIAO nRF52840 Plus v1.1 の基板で裏を取った:
+# 1..7 = D0..D6、8..14 = D7・D8・D9・D10・3V3・GND・5V、15..20 = D11..D16、21..23 = D17..D19）
+XIAO_NETS = {
+    "1": "VBATT_SENSE",  # D0 (P0.02)
+    "2": "ROW_E",        # D1
+    "3": "ROW_D",        # D2
+    "4": "ROW_C",        # D3
+    "5": "SDIO",         # D4 (P0.04) ── SDIO に直結（受信）
+    "6": "ROW_A",        # D5
+    "7": "ROW_B",        # D6
+    "8": "CS",           # D7
+    "9": "SPI_SCK",      # D8
+    "10": "SPARE2",      # D9
+    "11": "SPI_MOSI",    # D10
+    "12": "V3V3",
+    "13": "GND",
+    "15": "TB_SCK",      # D11 (P0.15)
+    "16": "TB_MOSI",     # D12 (P0.19) → R_SDIO
+    "17": "TB_NCS",      # D13 (P1.01)
+    "22": "TB_NRESET",   # D18 (P1.05)
+    "23": "TB_MOTION",   # D19 (P1.07)
+}
+# 14 = 5V・18/19 = NFC・20 = 電池の分圧（XIAO の中）・21 = D17（アンテナの上）・24〜27 = SWD/RESET・28/29 = BAT は
+# つながない（ネット無し）。**数を検査が数える**（tests/test_hhkb_tented_db.py）
+
+# HHKB の J_MAIN（子基板の番号）。7 番だけ空ける
+J_MAIN_NETS = {"1": "GND", "2": "V3V3", "3": "SPI_MOSI", "4": "CS", "5": "SPI_SCK", "6": "SPARE2",
+               "8": "ROW_A", "9": "ROW_B", "10": "ROW_C", "11": "ROW_D", "12": "ROW_E"}
+# siderakb rev2.1 の J1 と同じ並び（1 VIN・2 GND・3 SDIO・4 SCLK・5 nCS・6 MOTION・7 nRESET）
+J_TB_NETS = {"1": "V3V3", "2": "GND", "3": "SDIO", "4": "TB_SCK", "5": "TB_NCS", "6": "TB_MOTION",
+             "7": "TB_NRESET"}
+
+PARTS = [
+    # (参照名, (ライブラリ, 名前), (x, y, 角度, 面), {パッド: ネット}, 値)。LCSC の番号は spec.PARTS から
+    # fab_fields が焼き込む（番号を 2 か所に書かない）
+    ("U_MCU", (XIAO_LIB, "XIAO-nRF52840-Plus-SMD"), (*XIAO_AT, XIAO_ROT, "F"), XIAO_NETS,
+     "XIAO nRF52840 Plus"),
+    # **HHKB と同じ位置・向き**（裏・180°・1 番が右・口が下端）。XIAO の USB の端との関係も同じなので、
+    # HHKB で動いている FFC の向き（どの芯がどのピンに来るか）がそのまま成り立つ
+    ("J_MAIN", (FP / "Connector_FFC-FPC.pretty", "Hirose_FH12-12S-0.5SH_1x12-1MP_P0.50mm_Horizontal"),
+     J_MAIN_AT, J_MAIN_NETS, "FFC 12P 0.5mm"),
+    # 裏・口が左の縁（右手の内側＝親指の玉の側）。JLC で組む部品を全部裏に揃える（片面実装）
+    ("J_TB", (FP / "Connector_JST.pretty", "JST_SH_SM07B-SRSS-TB_1x07-1MP_P1.00mm_Horizontal"),
+     J_TB_AT, J_TB_NETS, "SM07B-SRSS-TB"),
+    ("R_SDIO", (FP / "Resistor_SMD.pretty", "R_0805_2012Metric"), (145.0, 97.5, 90, "B"),
+     {"1": "TB_MOSI", "2": "SDIO"}, f"{SPEC.TRACKBALL['r_sdio_ohm'] / 1000:g}k"),
+    ("JP_SDIO", (FP / "Jumper.pretty", "SolderJumper-2_P1.3mm_Open_RoundedPad1.0x1.5mm"),
+     (148.0, 97.5, 90, "B"), {"1": "TB_MOSI", "2": "SDIO"}, "SDIO_SHORT"),
+    ("D_PWR", (FP / "Diode_SMD.pretty", "D_SOD-123"), POWER["D_PWR"], {"1": "V3V3", "2": "VBATT_SW"},
+     "B5819W"),
+    ("R_HI", (FP / "Resistor_SMD.pretty", "R_0805_2012Metric"), POWER["R_HI"],
+     {"1": "VBATT_SW", "2": "VBATT_SENSE"}, "1M"),
+    ("R_LO", (FP / "Resistor_SMD.pretty", "R_0805_2012Metric"), POWER["R_LO"],
+     {"1": "VBATT_SENSE", "2": "GND"}, "1M"),
+    ("BT1_-", (FP / "TestPoint.pretty", "TestPoint_Pad_2.0x2.0mm"), POWER["BT1_-"], {"1": "GND"}, "BAT-"),
+    ("SW_PWR_1", (FP / "TestPoint.pretty", "TestPoint_Pad_2.0x2.0mm"), POWER["SW_PWR_1"], {"1": "VBATT_SW"},
+     "SW"),
+    # 上の 2 つは USB の端の両脇（この板にかかる一番大きな力は USB の抜き差し）。下の 1 つは空いている右下
+    # （FFC とセンサーのケーブルを挿す力を受ける）。どれも線の通り道（左の縁・下の口の間）を塞がない
+    ("H1", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (137.6, 86.6, 0, "F"), {}, "M2"),
+    ("H2", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (162.4, 86.6, 0, "F"), {}, "M2"),
+    ("H3", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (162.0, 112.6, 0, "F"), {}, "M2"),
+]
+POWER_NETS = {"V3V3", "GND", "VBATT_SW"}
+
+
+def _net(board, name):
+    n = board.FindNet(name)
+    if n is None:
+        n = pcbnew.NETINFO_ITEM(board, name)
+        board.Add(n)
+    return n
+
+
+def _outline(board):
+    pts = [(X0, Y0), (X1, Y0), (X1, Y1), (X0, Y1)]
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        seg = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_SEGMENT)
+        seg.SetStart(pcbnew.VECTOR2I_MM(*a))
+        seg.SetEnd(pcbnew.VECTOR2I_MM(*b))
+        seg.SetLayer(pcbnew.Edge_Cuts)
+        seg.SetWidth(MM(0.1))
+        board.Add(seg)
+
+
+def _rect_zone(board, x0, y0, x1, y1):
+    z = pcbnew.ZONE(board)
+    pts = pcbnew.VECTOR_VECTOR2I()
+    for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+        pts.append(pcbnew.VECTOR2I_MM(x, y))
+    z.AddPolygon(pts)
+    return z
+
+
+def to_board(lx, ly):
+    """XIAO の足跡の座標 → 基板の座標（XIAO_ROT = 90: 足跡の +x が基板の −y）。"""
+    assert XIAO_ROT == 90
+    return XIAO_AT[0] + ly, XIAO_AT[1] - lx
+
+
+def antenna_keepout():
+    """アンテナの禁止域 (x0, y0, x1, y1)（基板の座標）。チップに ANTENNA_CLEAR を 4 方向に足す。"""
+    (cx, cy), (hx, hy) = ANTENNA_CENTER, ANTENNA_HALF
+    a = to_board(cx - hx - ANTENNA_CLEAR, cy - hy - ANTENNA_CLEAR)
+    b = to_board(cx + hx + ANTENNA_CLEAR, cy + hy + ANTENNA_CLEAR)
+    return min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])
+
+
+def _keepout(board):
+    z = _rect_zone(board, *antenna_keepout())
+    z.SetIsRuleArea(True)
+    z.SetZoneName("ANTENNA_KEEPOUT")
+    ls = pcbnew.LSET()
+    ls.AddLayer(pcbnew.F_Cu)
+    ls.AddLayer(pcbnew.B_Cu)
+    z.SetLayerSet(ls)
+    z.SetDoNotAllowTracks(True)
+    z.SetDoNotAllowVias(True)
+    z.SetDoNotAllowZoneFills(True)
+    z.SetDoNotAllowPads(False)      # XIAO 自身のパッドはそこにある
+    z.SetDoNotAllowFootprints(False)
+    board.Add(z)
+
+
+def _hole_keepouts(board):
+    """ねじの頭（M2 なべ φ3.8）と座金が載る円の中に線・ビアを通さない（両面。ベタの GND はよい）。"""
+    for ref, _, (x, y, _r, _s), _n, _v in PARTS:
+        if not re.fullmatch(r"H\d", ref):
+            continue
+        z = pcbnew.ZONE(board)
+        pts = pcbnew.VECTOR_VECTOR2I()
+        # 8 角形（外接）。24 角形の円では Freerouting が「全部引けた」と言いながら線を落とした（2026-12-14）
+        rr = HEAD_R / math.cos(math.pi / 8)
+        for i in range(8):
+            a = 2 * math.pi * (i + 0.5) / 8
+            pts.append(pcbnew.VECTOR2I_MM(x + rr * math.cos(a), y + rr * math.sin(a)))
+        z.AddPolygon(pts)
+        z.SetIsRuleArea(True)
+        z.SetZoneName(f"HEAD_{ref}")
+        ls = pcbnew.LSET()
+        ls.AddLayer(pcbnew.F_Cu)
+        ls.AddLayer(pcbnew.B_Cu)
+        z.SetLayerSet(ls)
+        z.SetDoNotAllowTracks(True)
+        z.SetDoNotAllowVias(True)
+        z.SetDoNotAllowZoneFills(False)
+        z.SetDoNotAllowPads(False)
+        z.SetDoNotAllowFootprints(False)
+        board.Add(z)
+
+
+def place(board):
+    for ref, (lib, name), (x, y, rot, side), nets, value in PARTS:
+        fp = pcbnew.FootprintLoad(str(lib), name)
+        if fp is None:
+            raise SystemExit(f"足跡を読めない: {lib} / {name}")
+        fp.SetReference(ref)
+        fp.SetValue(value)
+        board.Add(fp)
+        if side == "B":
+            fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
+        fp.SetOrientationDegrees(rot)
+        fp.SetPosition(pcbnew.VECTOR2I_MM(x, y))
+        names = set()
+        for pad in fp.Pads():
+            num = pad.GetNumber()
+            if num in nets:
+                pad.SetNet(_net(board, nets[num]))
+                names.add(num)
+            elif num in ("MP",) and ref.startswith("J_"):
+                pad.SetNet(_net(board, "GND"))   # コネクタの固定用の金具は GND に落とす（浮いた銅を作らない）
+        missing = set(nets) - names
+        if missing:
+            raise SystemExit(f"{ref}: 足跡に無いパッド {sorted(missing)}")
+
+
+def freeroute(board, passes):
+    jar = paths.FREEROUTING_JAR
+    if not jar.exists():
+        raise SystemExit(f"Freerouting が無い: {jar}")
+    with zipfile.ZipFile(jar) as z:
+        rev = [l for l in z.read("META-INF/MANIFEST.MF").decode().splitlines() if l.startswith("Build-Revision")]
+    WORK.mkdir(parents=True, exist_ok=True)
+    dsn, ses, log = WORK / "db_right.dsn", WORK / "db_right.ses", WORK / "freerouting.log"
+    for f in (dsn, ses):
+        if f.exists():
+            f.unlink()
+    if not pcbnew.ExportSpecctraDSN(board, str(dsn)):
+        raise SystemExit("DSN の書き出しに失敗")
+    java = next((j for j in paths.JAVA_CANDIDATES if Path(j).exists()), "java")
+    with log.open("w") as fh:
+        r = subprocess.run([java, "-jar", str(jar), "-de", str(dsn), "-do", str(ses), "-mp", str(passes),
+                            "--gui.enabled=false"], stdout=fh, stderr=subprocess.STDOUT, timeout=1800)
+    out = log.read_text()
+    if r.returncode != 0 or not ses.exists():
+        raise SystemExit(f"Freerouting が失敗（{r.returncode}）:\n{out[-2000:]}")
+    m = re.findall(r"\((\d+) unrouted and", out)
+    before = {f.GetReference(): (f.GetPosition(), f.GetOrientationDegrees()) for f in board.GetFootprints()}
+    if not pcbnew.ImportSpecctraSES(board, str(ses)):
+        raise SystemExit("SES の取り込みに失敗")
+    for f in board.GetFootprints():          # 配線器に部品を動かさせない
+        pos, deg = before[f.GetReference()]
+        f.SetOrientationDegrees(deg)
+        f.SetPosition(pos)
+    return {"freerouting": rev, "log_unrouted": int(m[-1]) if m else None}
+
+
+def power_class(board):
+    """電源の網を太く（PWR_W）引かせる。**配線の前に**決める（後から太らせると隙間が足りなくなった）。"""
+    ns = board.GetDesignSettings().m_NetSettings
+    nc = pcbnew.NETCLASS("PWR")
+    nc.SetTrackWidth(MM(PWR_W))
+    ns.SetNetclass("PWR", nc)
+    for n in sorted(POWER_NETS):
+        ns.SetNetclassPatternAssignment(n, "PWR")
+    board.SynchronizeNetsAndNetClasses(True)
+
+
+def pour(board):
+    gnd = board.FindNet("GND")
+    for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
+        z = _rect_zone(board, X0, Y0, X1, Y1)
+        z.SetNet(gnd)
+        z.SetLayer(layer)
+        z.SetZoneName(f"GND_{'F' if layer == pcbnew.F_Cu else 'B'}")
+        z.SetLocalClearance(MM(GND_CLEAR))
+        z.SetMinThickness(MM(0.25))
+        z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+        z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
+        board.Add(z)
+    pcbnew.ZONE_FILLER(board).Fill(board.Zones())
+    board.BuildConnectivity()
+
+
+def _ring():
+    """禁止域の 4 辺に沿って RING_PITCH ごとの点（縁から 0.6mm 外）。"""
+    x0, y0, x1, y1 = antenna_keepout()
+    x0, y0, x1, y1 = x0 - 0.6, y0 - 0.6, x1 + 0.6, y1 + 0.6
+    pts = []
+    for a, b in (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))):
+        n = max(1, round(((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 / RING_PITCH))
+        pts += [(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n) for i in range(n)]
+    return pts
+
+
+def _grid():
+    x0, y0, x1, y1 = antenna_keepout()
+    pts = []
+    y = Y0 + 1.2
+    while y < Y1 - 1.0:
+        x = X0 + 1.2
+        while x < X1 - 1.0:
+            if not (x0 - 1.5 < x < x1 + 1.5 and y0 - 1.5 < y < y1 + 1.5):
+                pts.append((x, y))
+            x += 2.0
+        y += 2.0
+    return pts
+
+
+def stitch(board, pts):
+    """両面の GND をつなぐ φ0.6 のビアを pts に置く（部品・線にぶつかる所は飛ばす）。置けた数を返す。"""
+    gnd = board.FindNet("GND")
+    placed = 0
+    for x, y in pts:
+        v = pcbnew.PCB_VIA(board)
+        v.SetPosition(pcbnew.VECTOR2I_MM(x, y))
+        v.SetWidth(MM(0.6))
+        v.SetDrill(MM(0.3))
+        v.SetNet(gnd)
+        board.Add(v)
+        if _collides(board, v):
+            board.Remove(v)
+        else:
+            placed += 1
+    return placed
+
+
+def _collides(board, via):
+    pos = via.GetPosition()
+    r = via.GetWidth(pcbnew.F_Cu) / 2 + MM(0.3)
+    for fp in board.GetFootprints():
+        if fp.GetReference().startswith("H"):
+            if (fp.GetPosition() - pos).EuclideanNorm() < MM(3.2):
+                return True
+        for pad in fp.Pads():
+            bb = pad.GetBoundingBox()
+            bb.Inflate(int(r))
+            if bb.Contains(pos):
+                return True
+    for t in board.GetTracks():
+        if t is via or t.GetNetname() == "GND":
+            continue
+        if isinstance(t, pcbnew.PCB_VIA):
+            if (t.GetPosition() - pos).EuclideanNorm() < t.GetWidth(pcbnew.F_Cu) / 2 + r:
+                return True
+        elif t.HitTest(pos, int(r + t.GetWidth() / 2)):
+            return True
+    return False
+
+
+def _via_sides(board, v):
+    """ビアに線かパッドで繋がっている銅の層。"""
+    pos, r = v.GetPosition(), v.GetWidth(pcbnew.F_Cu) / 2
+    sides = set()
+    for t in board.GetTracks():
+        if t is v or isinstance(t, pcbnew.PCB_VIA) or t.GetNetCode() != v.GetNetCode():
+            continue
+        if min((t.GetStart() - pos).EuclideanNorm(), (t.GetEnd() - pos).EuclideanNorm()) <= r:
+            sides.add(t.GetLayer())
+    for fp in board.GetFootprints():
+        for pad in fp.Pads():
+            if pad.GetNetCode() == v.GetNetCode() and pad.HitTest(pos):
+                sides.update(l for l in (pcbnew.F_Cu, pcbnew.B_Cu) if pad.IsOnLayer(l))
+    return sides
+
+
+def drop_one_sided_vias(board):
+    """片面にしか繋がっていないビア（Freerouting が層を替えずに置く）を消す。ビアの中で終わっている線の端を
+    ビアの中心へ寄せてから消すので、線どうしは同じ点で会い、切れない。消した位置を返す。"""
+    gone = []
+    for v in [t for t in board.GetTracks() if isinstance(t, pcbnew.PCB_VIA)]:
+        if v.GetNetname() == "GND" or len(_via_sides(board, v)) >= 2:
+            continue
+        pos, r = v.GetPosition(), v.GetWidth(pcbnew.F_Cu) / 2
+        for t in board.GetTracks():
+            if isinstance(t, pcbnew.PCB_VIA) or t.GetNetCode() != v.GetNetCode():
+                continue
+            if (t.GetStart() - pos).EuclideanNorm() <= r:
+                t.SetStart(pos)
+            if (t.GetEnd() - pos).EuclideanNorm() <= r:
+                t.SetEnd(pos)
+        gone.append((round(pcbnew.ToMM(pos.x), 2), round(pcbnew.ToMM(pos.y), 2), v.GetNetname()))
+        board.Remove(v)
+    for t in [t for t in board.GetTracks() if not isinstance(t, pcbnew.PCB_VIA)]:
+        if t.GetStart() == t.GetEnd():          # 端を寄せて長さ 0 になった線
+            board.Remove(t)
+    return gone
+
+
+def one_sided_vias(board):
+    """片面にしか繋がっていないビアの位置（GND はベタが受けるので見ない）。"""
+    return [(round(pcbnew.ToMM(v.GetPosition().x), 2), round(pcbnew.ToMM(v.GetPosition().y), 2), v.GetNetname())
+            for v in board.GetTracks()
+            if isinstance(v, pcbnew.PCB_VIA) and v.GetNetname() != "GND" and len(_via_sides(board, v)) < 2]
+
+
+def _routed_board(passes):
+    board = pcbnew.CreateEmptyBoard()
+    board.SetCopperLayerCount(2)
+    _apply_rules(board)
+    nc = board.GetDesignSettings().m_NetSettings.GetDefaultNetclass()
+    nc.SetTrackWidth(MM(TRACK_W))
+    _outline(board)
+    place(board)
+    _keepout(board)
+    _hole_keepouts(board)
+    power_class(board)
+    ring = stitch(board, _ring())          # アンテナの縁は配線より先に（配線に場所を取られないように）
+    info = freeroute(board, passes)
+    info["one_sided_vias_dropped"] = drop_one_sided_vias(board)
+    info["one_sided_vias_left"] = one_sided_vias(board)
+    board.BuildConnectivity()
+    info.update(passes=passes, ring=ring,
+                unconnected_after_route=board.GetConnectivity().GetUnconnectedCount(True))
+    return board, info
+
+
+def main():
+    tries = []
+    for passes in PASSES_TRIED:
+        board, info = _routed_board(passes)
+        tries.append({k: info[k] for k in ("passes", "log_unrouted", "unconnected_after_route")})
+        print("  試行", tries[-1])
+        if info["log_unrouted"] == 0 and info["unconnected_after_route"] == 0 and not info["one_sided_vias_left"]:
+            break
+    else:
+        raise SystemExit(f"どの回数でも引ききれなかった: {tries}")
+    info["tries"] = tries
+    ring = info.pop("ring")
+    info["gnd_vias"] = {"ring": ring, "ring_spots": len(_ring()), "grid": stitch(board, _grid())}
+    have = {(round(pcbnew.ToMM(v.GetPosition().x), 2), round(pcbnew.ToMM(v.GetPosition().y), 2))
+            for v in board.GetTracks() if isinstance(v, pcbnew.PCB_VIA) and v.GetNetname() == "GND"}
+    info["ring_skipped"] = [(round(x, 2), round(y, 2)) for x, y in _ring() if (round(x, 2), round(y, 2)) not in have]
+    pour(board)
+    thicken_silk(board)
+    # 参照名は JLC の文字の下限（1.0mm）まで縮める。HHKB の子基板は 0.8 にしていたが、JLC の下限を割っていた
+    h = JLC["text_height_min"]
+    for fp in board.GetFootprints():
+        texts = [fp.Reference()] + [t for t in fp.GraphicalItems() if isinstance(t, pcbnew.PCB_TEXT)]
+        for t in texts:
+            if t.GetLayer() in (pcbnew.F_SilkS, pcbnew.B_SilkS):
+                t.SetTextSize(pcbnew.VECTOR2I_MM(h, h))
+    n, unknown = fab_fields.stamp(board, SPEC)
+    if unknown:
+        raise SystemExit(f"種類の決まっていない部品（spec.FAB_KINDS）: {unknown}")
+    info["fab_fields"] = n
+    bad = npth_too_close_to_edge(board, X1 - X0, Y1 - Y0)
+    if bad:
+        raise SystemExit("穴が外形に近すぎる: " + "; ".join(bad))
+    info["unconnected"] = board.GetConnectivity().GetUnconnectedCount(True)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    pcbnew.SaveBoard(str(OUT), board)
+    sync_project_rules(OUT)
+    (PROJ / "pcb" / "db_right_route.json").write_text(json.dumps(info, ensure_ascii=False, indent=1) + "\n")
+    print("OK" if info["unconnected"] == 0 and info["log_unrouted"] == 0 else "NG", OUT, info)
+
+
+if __name__ == "__main__":
+    main()

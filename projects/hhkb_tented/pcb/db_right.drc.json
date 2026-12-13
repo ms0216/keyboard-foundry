@@ -1,0 +1,14 @@
+{
+  "board": "db_right.kicad_pcb",
+  "fingerprint": "95749e92bbfcd5a717bbf451e0739fc1088e875bd5e1d412c41584e18726aafb",
+  "violations": 0,
+  "unconnected": 0,
+  "warnings": 54,
+  "warning_kinds": {
+    "silk_over_copper": 26,
+    "silk_overlap": 17,
+    "silk_edge_clearance": 11
+  },
+  "violation_kinds": [],
+  "details": []
+}

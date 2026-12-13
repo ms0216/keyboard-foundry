@@ -1,0 +1,122 @@
+{
+ "source": "../2608042258_HHKB_devided/pcb/hhkb_split_daughterboard.kicad_pcb",
+ "git": "781fb3431606b44283868354af55a26d5b4a514d Wed Sep 2 13:54:03 2026 +0900",
+ "sha256": "545b21ca45faaa676633687ac4cb71a72d6bd5165dcb32897db2f275aceecfba",
+ "note": "HHKB の子基板（左右とも発注済み・実機で動いている）から抜き出した事実。tests/test_hhkb_tented_db.py が新しい右の子基板と突き合わせる",
+ "parts": {
+  "H2": {
+   "fp": "MountingHole_2.2mm_M2",
+   "x": 158.0,
+   "y": 113.5,
+   "rot": 0.0,
+   "layer": "F.Cu",
+   "pads": {}
+  },
+  "H1": {
+   "fp": "MountingHole_2.2mm_M2",
+   "x": 142.0,
+   "y": 113.5,
+   "rot": 0.0,
+   "layer": "F.Cu",
+   "pads": {}
+  },
+  "U_MCU": {
+   "fp": "XIAO_nRF52840",
+   "x": 150.0,
+   "y": 92.95,
+   "rot": 0.0,
+   "layer": "F.Cu",
+   "pads": {
+    "3V3": "V3V3",
+    "5V": "",
+    "D0": "VBATT_SENSE",
+    "D1": "ROW_E",
+    "D2": "ROW_D",
+    "D3": "ROW_C",
+    "D4": "SPARE",
+    "D5": "ROW_A",
+    "D6": "ROW_B",
+    "D7": "CS",
+    "D8": "SPI_SCK",
+    "D9": "SPARE2",
+    "D10": "SPI_MOSI",
+    "GND": "GND"
+   }
+  },
+  "D_PWR": {
+   "fp": "D_SOD-123",
+   "x": 151.51,
+   "y": 90.45,
+   "rot": 180.0,
+   "layer": "B.Cu",
+   "pads": {
+    "1": "V3V3",
+    "2": "VBATT_SW"
+   }
+  },
+  "R_HI": {
+   "fp": "R_0805_2012Metric",
+   "x": 147.99,
+   "y": 85.32,
+   "rot": 180.0,
+   "layer": "B.Cu",
+   "pads": {
+    "1": "VBATT_SW",
+    "2": "VBATT_SENSE"
+   }
+  },
+  "J_MAIN": {
+   "fp": "Hirose_FH12-12S-0.5SH_1x12-1MP_P0.50mm_Horizontal",
+   "x": 150.0,
+   "y": 111.0,
+   "rot": 180.0,
+   "layer": "B.Cu",
+   "pads": {
+    "1": "GND",
+    "2": "V3V3",
+    "3": "SPI_MOSI",
+    "4": "CS",
+    "5": "SPI_SCK",
+    "6": "SPARE2",
+    "7": "SPARE",
+    "8": "ROW_A",
+    "9": "ROW_B",
+    "10": "ROW_C",
+    "11": "ROW_D",
+    "12": "ROW_E",
+    "MP": ""
+   }
+  },
+  "BT1_-": {
+   "fp": "TestPoint_Pad_2.0x2.0mm",
+   "x": 154.375,
+   "y": 86.45,
+   "rot": 180.0,
+   "layer": "B.Cu",
+   "pads": {
+    "1": "GND"
+   }
+  },
+  "R_LO": {
+   "fp": "R_0805_2012Metric",
+   "x": 144.65,
+   "y": 86.2325,
+   "rot": -90.0,
+   "layer": "B.Cu",
+   "pads": {
+    "1": "VBATT_SENSE",
+    "2": "GND"
+   }
+  },
+  "SW_PWR_1": {
+   "fp": "TestPoint_Pad_2.0x2.0mm",
+   "x": 149.32,
+   "y": 87.8,
+   "rot": 180.0,
+   "layer": "B.Cu",
+   "pads": {
+    "1": "VBATT_SW"
+   }
+  }
+ }
+}
