@@ -1,6 +1,6 @@
 {
-  "board": "db_right.kicad_pcb",
-  "fingerprint": "a889e55bdd6b2ff3489e3df52d99fb651fa6fbd830d3c1ca07c508604789a581",
+  "board": "db.kicad_pcb",
+  "fingerprint": "e422aa0ab7e692beb5bff000d988158d11fa844867e284b647f1f282a814a6c6",
   "violations": 0,
   "unconnected": 0,
   "warnings": 0,

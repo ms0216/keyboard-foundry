@@ -21,7 +21,7 @@ import render_case as r  # noqa: E402
 S = g.S
 HALVES = tuple(S.PIECES)
 JDB = json.loads((ROOT / "tests" / "fixtures" / "hhkb_jdb.json").read_text())["boards"]
-FFC_SLACK = 2.0     # FFC 80mm は横へ 2mm 振れても撓んで届く（HHKB の左が 1.2 ずれて組めている）
+FFC_SLACK = S.FFC_SLACK
 TOUCH = 0.05        # 体積 mm³ 以下を「当たっていない」とみなす（面の接しの数値の揺れ）
 
 
@@ -35,7 +35,8 @@ def overlaps(half):
     solids = {**parts, **m}
     for i, a in enumerate(names):
         for b in names[i + 1:]:
-            if a in m and b in m and {a, b} not in ({"battery", "db"}, {"ball", "cup"}, {"battery", "xiao"}, {"battery", "ffc"}):
+            if a in m and b in m and {a, b} not in ({"battery", "db"}, {"ball", "cup"}, {"battery", "xiao"}, {"battery", "ffc"},
+                                                     {"plug", "ffc"}, {"plug", "battery"}, {"plug", "sockets"}):
                 continue        # 仮部品どうし（基板と裏の部品は接して当然）
             try:
                 v = (solids[a] & solids[b]).volume
@@ -76,23 +77,34 @@ def test_the_interference_check_notices_a_tight_ball_opening(monkeypatch):
 
 
 def ffc_offsets():
-    """{半分: ケースの FFC の口の x − 本体基板の J_DB の x}（キー領域の中心 KiCad x 150 が原点）。"""
-    return {h: g.xiao_x(h) - (JDB[h]["x"] - 150.0) for h in HALVES}
+    """{半分: ケースの子基板の FFC の口（J_MAIN）の x − 本体基板の J_DB の x}（キー領域の中心 KiCad x 150 が原点）。"""
+    return {h: g.ffc_x(h) - (JDB[h]["x"] - 150.0) for h in HALVES}
+
+
+def test_the_main_board_connector_in_spec_is_the_ordered_board():
+    """spec.MAIN_JDB_KICAD（ケースが子基板をそろえる先）が HHKB の発注した板の写しと同じ。"""
+    for h in HALVES:
+        assert S.MAIN_JDB_KICAD[h] == (JDB[h]["x"], JDB[h]["y"]), h
 
 
 def test_the_ffc_reaches_the_main_board_connector():
+    """同じ子基板を左右どちらに置いても、FFC の口が本体基板の口から FFC_SLACK 以内。"""
     off = ffc_offsets()
+    print("FFC の口のずれ:", {h: round(v, 2) for h, v in off.items()})
     assert all(abs(v) <= FFC_SLACK for v in off.values()), off
 
 
-def test_the_ffc_check_notices_a_daughterboard_on_the_wrong_side(monkeypatch):
-    monkeypatch.setattr(S, "DB_XIAO_FROM_INNER", {**S.DB_XIAO_FROM_INNER, "right": 25.0})
+def test_the_ffc_check_notices_a_daughterboard_pushed_off(monkeypatch):
+    # 内側の壁から 5mm 離せと言うと、右の子基板は J_DB から外へ押し出される
+    monkeypatch.setattr(S, "DB_FROM_INNER_WALL", 5.0)
     assert abs(ffc_offsets()["right"]) > FFC_SLACK
 
 
 def test_the_antenna_is_kept_away_from_the_battery():
-    for h in HALVES:
-        assert g.antenna_to_battery(h) >= S.ANTENNA_TO_BATTERY_MIN, (h, g.antenna_to_battery(h))
+    """両方の半分で、アンテナの禁止域（板のファイルの ANTENNA_KEEPOUT）の縁から電池の箱まで 10mm 以上。"""
+    got = {h: round(g.antenna_to_battery(h), 2) for h in HALVES}
+    print("アンテナと電池:", got)
+    assert all(v >= S.ANTENNA_TO_BATTERY_MIN for v in got.values()), got
 
 
 def test_the_antenna_check_notices_a_long_battery_box(monkeypatch):
@@ -100,8 +112,16 @@ def test_the_antenna_check_notices_a_long_battery_box(monkeypatch):
     assert g.antenna_to_battery("left") < S.ANTENNA_TO_BATTERY_MIN
 
 
+def test_the_antenna_is_read_from_the_board_file():
+    """禁止域はチップ（XIAO の中心から USB と反対へ）の周りにあり、左右で同じ子基板の同じ所（XIAO からの相対）。"""
+    for h in HALVES:
+        a = g.antenna_rect(h)
+        assert a[2] - a[0] > 4.0 and a[3] - a[1] > 4.0, (h, a)
+        assert abs((a[0] + a[2]) / 2 - g.xiao_x(h) + 1.8) < 0.05, (h, a, g.xiao_x(h))
+
+
 def test_the_spine_holds_the_battery_and_the_daughterboard():
-    """電池と子基板がコブの内側に収まり、互いに重ならない（平面で）。"""
+    """電池と子基板がコブの内側に収まり、互いに重ならない（平面で）。子基板は内側の壁から DB_FROM_INNER_WALL 以上。"""
     for h in HALVES:
         L = g.spine_layout(h)
         sp, b, d = L["spine"], L["battery"], L["db"]
@@ -109,6 +129,34 @@ def test_the_spine_holds_the_battery_and_the_daughterboard():
             assert sp[0] <= box[0] and box[3] <= sp[3] and sp[1] <= box[1] and box[4] <= sp[4], (h, name)
             assert box[5] <= sp[5], (h, name, "天井")
         assert b[3] <= d[0] or d[3] <= b[0], (h, "電池と子基板が x で重なる")
+        inner = sp[3] - d[3] if h == "left" else d[0] - sp[0]
+        assert inner >= S.DB_FROM_INNER_WALL - 1e-6, (h, inner)
+
+
+def test_the_spine_check_notices_a_wide_board(monkeypatch):
+    # 子基板が 30mm 広かったら（左右のどちらかのコブに入らない）
+    real = g.db_board()
+    wide = {**real, "outline": (real["outline"][0] - 30.0, *real["outline"][1:])}
+    monkeypatch.setattr(g, "db_board", lambda path=None: wide)
+    with pytest.raises(AssertionError):
+        test_the_spine_holds_the_battery_and_the_daughterboard()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("half", HALVES)
+def test_the_accessory_plug_has_room(half):
+    """J_ACC に挿したプラグと線の逃げ（gen_case.plug_boxes）を、体・蓋が塞がない（右の古い板は本体基板の高さで
+    止めた通り道の天井にプラグの頂が 0.55 かかっていた）。"""
+    plug = g.plug_part(half)
+    hits = {n: (p & plug).volume for n, p in (("body", g.body_part(half)), ("lid", g.lid_part(half)))}
+    assert all(v <= TOUCH for v in hits.values()), (half, hits)
+
+
+@pytest.mark.slow
+def test_the_plug_check_notices_a_low_board(monkeypatch):
+    # 子基板を床へ近づけると、プラグが床に当たる
+    monkeypatch.setattr(S, "DB_BOSS_H", 2.0)
+    assert (g.body_part("left") & g.plug_part("left")).volume > TOUCH
 
 
 def resting(half, deg, drop):
@@ -180,20 +228,24 @@ def test_the_body_lies_flat_on_the_bed(half):
     assert g.body_part(half).bounding_box().min.Z >= g.BODY_BOTTOM - 1e-3
 
 
-def test_the_left_daughterboard_holes_are_the_ordered_board():
-    """左の子基板の穴（spec）が HHKB の発注した板（の写し）と同じ。"""
-    fx = json.loads((ROOT / "tests" / "fixtures" / "hhkb_daughterboard.json").read_text())["parts"]
-    got = sorted((fx[r]["x"], fx[r]["y"]) for r in fx if re.fullmatch(r"H\d+", r))
-    assert got == sorted(S.DB_HOLES_LEFT_KICAD)
-
-
 def test_the_daughterboard_bosses_sit_on_the_board_holes():
-    """ボスは子基板の外形の中で、右は発注する板のファイルの穴の数（3）だけある。"""
-    assert len(g.db_holes("right")) == 3 and len(g.db_holes("left")) == 2
+    """ボスは子基板の外形の中で、発注する板のファイルの穴の数（3）だけ、左右とも同じ子基板の同じ穴の下にある。"""
     for h in HALVES:
+        holes = g.db_holes(h)
+        assert len(holes) == 3, (h, holes)
         d = g.spine_layout(h)["db"]
-        for x, y in g.db_holes(h):
+        for x, y in holes:
             assert d[0] + 2 < x < d[3] - 2 and d[1] + 2 < y < d[4] - 2, (h, x, y)
+    rel = {h: sorted((round(x - g.ffc_x(h), 3), round(y, 3)) for x, y in g.db_holes(h)) for h in HALVES}
+    assert rel["left"] == rel["right"], rel
+
+
+def test_the_boss_check_notices_a_hole_off_the_board(monkeypatch):
+    real = g.db_board()
+    moved = {**real, "holes": [(real["outline"][0] + 1.0, real["holes"][0][1])] + real["holes"][1:]}
+    monkeypatch.setattr(g, "db_board", lambda path=None: moved)
+    with pytest.raises(AssertionError):
+        test_the_daughterboard_bosses_sit_on_the_board_holes()
 
 
 def test_the_insert_holes_keep_clear_of_the_magnets():

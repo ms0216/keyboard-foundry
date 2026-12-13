@@ -26,6 +26,8 @@ from build123d import (Align, Axis, Box, Cylinder, Location, Plane, Polygon, Pos
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
+from foundry.board_dump import AT, REF, _balanced   # noqa: E402
+from foundry.boardhash import _blocks       # noqa: E402
 from foundry.layout import centered          # noqa: E402
 from foundry.mech import switch_of           # noqa: E402
 from foundry.paths import BUILD              # noqa: E402
@@ -70,7 +72,7 @@ def body_rect(half):
     """体の外形（トレイの部分・奥のコブを含む）(x0, y0, x1, y1)。"""
     w, h = plate_dims(half)
     o = S.CASE_GAP + S.CASE_WALL
-    return (-w / 2 - o, -h / 2 - o, w / 2 + o, h / 2 + S.CASE_GAP + S.CASE_WALL + S.SPINE_D + S.CASE_WALL)
+    return (-w / 2 - o, -h / 2 - o, w / 2 + o, h / 2 + S.CASE_GAP + S.CASE_WALL + spine_d() + S.CASE_WALL)
 
 
 def box(x0, y0, z0, x1, y1, z1):
@@ -113,24 +115,88 @@ def plate_part(half):
 # 奥のコブの中身の配置（電池・子基板・USB・電源スイッチ）
 # ---------------------------------------------------------------------------
 
+DB_FILE = P.root / "pcb" / "db.kicad_pcb"     # 左右共通の子基板（gen_db.py が作る・発注する板そのもの）
+
+
+def db_board(path=None):
+    """子基板のファイルから読んだ事実（KiCad の座標・mm・y 下向き）。**寸法をここにも spec にも写さない。**
+    outline (x0, y0, x1, y1)・parts {参照名: (x, y)}・holes [(x, y)]・antenna (x0, y0, x1, y1)。"""
+    text = Path(path or DB_FILE).read_text()
+    xs, ys = [], []
+    for m in re.finditer(r"\(gr_(?:line|rect)\b", text):
+        blk = _balanced(text, m.start())
+        if '"Edge.Cuts"' in blk:
+            for x, y in re.findall(r"\((?:start|end) ([-\d.]+) ([-\d.]+)\)", blk):
+                xs.append(float(x))
+                ys.append(float(y))
+    parts = {}
+    for _name, blk in _blocks(text):
+        a = AT.search(blk)
+        parts[REF.search(blk).group(1)] = (float(a.group(1)), float(a.group(2)))
+    i = text.index('(name "ANTENNA_KEEPOUT")')
+    poly = _balanced(text, text.index("(polygon", i))
+    pts = [(float(x), float(y)) for x, y in re.findall(r"\(xy ([-\d.]+) ([-\d.]+)\)", poly)]
+    return dict(outline=(min(xs), min(ys), max(xs), max(ys)), parts=parts,
+                holes=sorted(v for k, v in parts.items() if re.fullmatch(r"H\d+", k)),
+                antenna=(min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)))
+
+
+def db_size():
+    x0, y0, x1, y1 = db_board()["outline"]
+    return x1 - x0, y1 - y0
+
+
+def spine_d():
+    """コブの内側の奥行: 子基板の長さ＋USB の出＋手前の隙。"""
+    return db_size()[1] + S.DB_USB_OUT + S.SPINE_FRONT_ROOM
+
+
+def jdb_x(half):
+    """本体基板の J_DB の x（体の座標。キー領域の中心 KiCad x 150 が原点）。"""
+    return S.MAIN_JDB_KICAD[half][0] - 150.0
+
+
+def db_jmain_x(half):
+    """子基板の J_MAIN の x（体の座標）。本体基板の J_DB の x にそろえる。内側の壁（DB_FROM_INNER_WALL）に
+    当たるなら、当たらない所まで寄せる（ずれは FFC が撓んで吸う。検査が FFC_SLACK 以内を見る）。"""
+    B = db_board()
+    x0, _, x1, _ = B["outline"]
+    jm = B["parts"]["J_MAIN"][0]
+    wall_in = plate_dims(half)[0] / 2 + S.CASE_GAP
+    lo = -wall_in + S.DB_FROM_INNER_WALL + (jm - x0)
+    hi = wall_in - S.DB_FROM_INNER_WALL - (x1 - jm)
+    return min(max(jdb_x(half), lo), hi)
+
+
+def db_to_body(half, kx, ky):
+    """子基板の KiCad の座標 → 体の座標。裏返さず、USB の端（KiCad の y の小さい側）を奥（+y）へ。"""
+    B = db_board()
+    jm = B["parts"]["J_MAIN"][0]
+    d = spine_layout(half)["db"]
+    return db_jmain_x(half) + (kx - jm), d[4] - (ky - B["outline"][1])
+
+
 def spine_layout(half):
-    """{名前: (x0, y0, z0, x1, y1, z1)}。電池は外側、子基板は内側の壁ぎわ（アンテナを電池から離す）。"""
+    """{名前: (x0, y0, z0, x1, y1, z1)}。電池は外側。子基板は J_MAIN を本体基板の J_DB にそろえる。"""
     w, h = plate_dims(half)
     s = inner_sign(half)
     y0 = h / 2 + S.CASE_GAP + S.CASE_WALL      # コブの内側の手前端（プレートの奥の縁の後ろに壁 1 枚）
-    y1 = y0 + S.SPINE_D
+    y1 = y0 + spine_d()
     wall_in = w / 2 + S.CASE_GAP               # 左右の壁の内面の |x|
     bl, bw, bh = S.BATT_BOX
     bx_out = -s * (wall_in - S.BATT_WIRE_ROOM)            # 電池の外側の端
     bx_in = bx_out + s * bl
     by = (y0 + y1) / 2
     batt = (min(bx_out, bx_in), by - bw / 2, SPINE_FLOOR, max(bx_out, bx_in), by + bw / 2, SPINE_FLOOR + bh)
-    dw, dl = S.DB_SIZE[half]
-    dx_in = s * (wall_in - S.DB_FROM_INNER_WALL)
-    dx_out = dx_in - s * dw
-    db_y1 = y1 - 2.0                           # USB の出 2.0 を奥の壁の内面まで
+    B = db_board()
+    kx0, _, kx1, _ = B["outline"]
+    dw, dl = db_size()
+    jm = B["parts"]["J_MAIN"][0]
+    dx0 = db_jmain_x(half) - (jm - kx0)
+    db_y1 = y1 - S.DB_USB_OUT                  # USB の出を奥の壁の内面まで
     db_z0 = SPINE_FLOOR + S.DB_BOSS_H
-    db = (min(dx_in, dx_out), db_y1 - dl, db_z0, max(dx_in, dx_out), db_y1, db_z0 + S.PCB_T)
+    db = (dx0, db_y1 - dl, db_z0, dx0 + dw, db_y1, db_z0 + S.PCB_T)
+    dx_out = db[0] if half == "left" else db[3]          # 子基板の電池の側の端
     # 蓋のネジ: 手前の帯（電池の前）の外側の端と、電池と子基板の間
     lid_screws = [(bx_out + s * 3.5, y0 + 4.0), ((bx_in + dx_out) / 2, y0 + 4.0)]
     return {"spine": (-wall_in, y0, FLOOR_TOP, wall_in, y1, S.SPINE_TOP_IN), "battery": batt, "db": db,
@@ -141,30 +207,55 @@ DB_BOSS_D = 5.6     # HHKB の DB_BOSS_D（インサート φ3.2 の周りに 1.
 
 
 def db_holes(half):
-    """子基板の M2 の穴（体の座標）。右は発注する板のファイルから読む。"""
-    if half == "left":
-        holes = S.DB_HOLES_LEFT_KICAD
-    else:
-        text = (P.root / "pcb" / "db_right.kicad_pcb").read_text()
-        holes = [(float(x), float(y)) for x, y in
-                 re.findall(r'\(footprint "MountingHole[^"]*"\s*\(layer "[^"]+"\)\s*\(uuid "[^"]+"\)\s*\(at ([\d.]+) ([\d.]+)', text)]
-    ox, oy = S.DB_CORNER_KICAD[half]
-    d = spine_layout(half)["db"]
-    return [(d[0] + (kx - ox), d[4] - (ky - oy)) for kx, ky in holes]
+    """子基板の M2 の穴（体の座標）。発注する板のファイルから読む。"""
+    return [db_to_body(half, kx, ky) for kx, ky in db_board()["holes"]]
 
 
 def xiao_x(half):
-    """XIAO の中心（＝子基板の FFC の口）の x。"""
-    s = inner_sign(half)
-    wall_in = plate_dims(half)[0] / 2 + S.CASE_GAP
-    return s * (wall_in - S.DB_FROM_INNER_WALL - S.DB_XIAO_FROM_INNER[half])
+    """XIAO の中心（USB の口）の x。"""
+    return db_to_body(half, *db_board()["parts"]["U_MCU"])[0]
+
+
+def ffc_x(half):
+    """子基板の FFC の口（J_MAIN）の x。"""
+    return db_jmain_x(half)
+
+
+def antenna_rect(half):
+    """アンテナの禁止域（チップ＋2.0mm・板のファイルの ANTENNA_KEEPOUT）の体の座標 (x0, y0, x1, y1)。"""
+    a = db_board()["antenna"]
+    (xa, ya), (xb, yb) = db_to_body(half, a[0], a[1]), db_to_body(half, a[2], a[3])
+    return min(xa, xb), min(ya, yb), max(xa, xb), max(ya, yb)
 
 
 def antenna_to_battery(half):
-    """XIAO のアンテナの端（子基板の手前の端の近く）と電池の箱の x の隙（下限の検査に使う）。"""
-    L = spine_layout(half)
-    b, d = L["battery"], L["db"]
-    return b[0] - d[3] if half == "right" else d[0] - b[3]
+    """XIAO のアンテナ（禁止域の縁）と電池の箱の x の隙（下限の検査に使う）。電池は外側にある。"""
+    b = spine_layout(half)["battery"]
+    a = antenna_rect(half)
+    return b[0] - a[2] if half == "right" else a[0] - b[3]
+
+
+# J_ACC（付属品の口・JST SH 7 ピン横向き）に挿すプラグとその線が占める所。プラグの幅は口の箱の外形（KiCad の足跡の
+# Fab ±4.55。プラグは口の中に入るのでこれより細い）、高さは口の高さ 2.95（JST SH のカタログ）。プラグが口から出る
+# 長さ ACC_PLUG_OUT の先は線の束（7 本・1.0 ピッチで幅 7）が ACC_CABLE_BEND だけ進んで床へ曲がる
+ACC_HALF_W = 4.55
+ACC_H = 2.95
+CABLE_HALF_W = 3.5
+
+
+def plug_boxes(half):
+    """J_ACC の口の前の、プラグと線が要る所（体の座標）[(x0, y0, z0, x1, y1, z1)]。"""
+    ax, _ = db_to_body(half, *db_board()["parts"]["J_ACC"])
+    d = spine_layout(half)["db"]
+    z0, z1 = d[2] - ACC_H, d[2] - 0.05
+    y_plug = d[1] - S.ACC_PLUG_OUT
+    return [(ax - ACC_HALF_W, y_plug, z0, ax + ACC_HALF_W, d[1], z1),
+            (ax - CABLE_HALF_W, y_plug - S.ACC_CABLE_BEND, z0, ax + CABLE_HALF_W, y_plug + 0.01, z1)]
+
+
+def plug_part(half):
+    a, b = plug_boxes(half)
+    return box(*a) + box(*b)
 
 
 # ---------------------------------------------------------------------------
@@ -223,6 +314,10 @@ def body_part(half):
     # コブの中。プレートの下の空間とは基板より下の高さだけでつなぐ（FFC の通り道。上は棚と壁を残す）
     body = body - box(sp[0], sp[1], sp[2], sp[3], sp[4], sp[5])
     body = body - box(sp[0], hi - S.LEDGE_W - EPS, sp[2], sp[3], sp[1] + EPS, PCB_TOP - S.PCB_T)
+    # 子基板の前だけは子基板の下面まで開ける: J_ACC のプラグの頂（子基板の下面 −0.05）が、本体基板の高さで止めた
+    # 通り道（上の行）の天井より 0.55 高い。本体基板はここまで来ない（基板の奥の縁は棚より手前）
+    d = L["db"]
+    body = body - box(d[0], hi - S.LEDGE_W - EPS, sp[2], d[3], sp[1] + EPS, d[2])
     o = LID_LAP
     body = body - box(sp[0] + o, sp[1] + o, sp[5] - 1, sp[3] - o, sp[4] - o, sp[5] + S.FLOOR_T + 1)  # 蓋の開口
     # 前の面は棚の下まで出す（sp[1] ちょうどだとボスの円柱と接して面が非多様体になった）
@@ -237,7 +332,7 @@ def body_part(half):
     # 奥の壁: USB の口（XIAO の中心）と電源スイッチの溝
     s = inner_sign(half)
     usb_x = xiao_x(half)
-    usb_z = d[5] + (1.2 + 1.6 if half == "right" else 8.5 + 2.0 + 2.3)   # [暫定] 右は面実装、左はソケット（HHKB）
+    usb_z = d[5] + 1.2 + 1.6                   # [暫定] 左右とも面実装: XIAO の板 1.2 の上に USB-C の中心（高さ 3.2 の半分）
     body = body - box(usb_x - 6.5, y1 - S.CASE_WALL - 1, usb_z - 4.0, usb_x + 6.5, y1 + 1, usb_z + 4.0)
     b = L["battery"]
     sw_x = (b[0] + b[3]) / 2 - s * 20.0

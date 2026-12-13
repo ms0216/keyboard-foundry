@@ -1,4 +1,4 @@
-"""hhkb_tented の右の新しい子基板（projects/hhkb_tented/pcb/db_right.kicad_pcb）の検査。
+"""hhkb_tented の左右共通の子基板（projects/hhkb_tented/pcb/db.kicad_pcb・同じ板を 2 枚組む）の検査。
 
 突き合わせる外の事実:
   - HHKB の子基板（発注済み・実機で動いている）から抜いた tests/fixtures/hhkb_daughterboard.json
@@ -22,7 +22,7 @@ from foundry.board_dump import AT, LAYER, REF, _balanced, pads
 from foundry.boardhash import _blocks
 from foundry.project import load
 
-BOARD = paths.PROJECTS / "hhkb_tented" / "pcb" / "db_right.kicad_pcb"
+BOARD = paths.PROJECTS / "hhkb_tented" / "pcb" / "db.kicad_pcb"
 SPEC = load("hhkb_tented").spec
 HHKB = json.loads((FIXTURES / "hhkb_daughterboard.json").read_text())["parts"]
 
@@ -34,6 +34,10 @@ PLUS_PAD = {"1": "D0", "2": "D1", "3": "D2", "4": "D3", "5": "D4", "6": "D5", "7
 # Zephyr の seeed_xiao_plus_connector.dtsi（D 番号 → gpio）。spec.TRACKBALL は gpio で書いてある
 PLUS_GPIO = {"D4": "&gpio0 4", "D11": "&gpio0 15", "D12": "&gpio0 19", "D13": "&gpio1 1",
              "D17": "&gpio1 3", "D18": "&gpio1 5", "D19": "&gpio1 7"}
+# 付属品の口 J_ACC のピン → XIAO の端子（**固定**。決定記録 2026-12-14-daughterboard。左右の付属品の基板がこれに合わせる）。
+# 3 番は D4 に直結、D12 は R_SDIO（1kΩ）を通して
+ACC_PINS = {"1": "3V3", "2": "GND", "3": "D4", "4": "D11", "5": "D13", "6": "D19", "7": "D18"}
+ACC_VIA_R = ("3", "D12")
 # siderakb pmw3610-pcb rev2.1 の J1（1 VIN・2 GND・3 SDIO・4 SCLK・5 nCS・6 MOTION・7 nRESET）
 SENSOR_J1 = {"1": "vin", "2": "gnd", "3": "sdio", "4": "sclk", "5": "ncs", "6": "motion", "7": "nreset"}
 # Seeed の Plus の基板の ANT1: モジュールの中心から (−9.40, −1.80)、チップ 1.6 × 3.2（lib/README.md）
@@ -104,12 +108,47 @@ def test_the_hhkb_comparison_catches_a_swapped_ffc_pin(board):
 
 
 # ---------------------------------------------------------------------------
-# トラックボール: spec の gpio → Plus の端子 → 板のネット → J_TB のピン → センサー基板の J1
+# 付属品の口: ピン → XIAO の端子が固定の表のとおり（左右どちらの付属品にも同じ）
+# ---------------------------------------------------------------------------
+
+def accessory_port(b):
+    bad = []
+    j = b["J_ACC"]["pads"]
+    xiao = pad_names(b["U_MCU"])
+    for pin, want in ACC_PINS.items():
+        if j.get(pin, "") == "" or xiao.get(want) != j.get(pin):
+            bad.append(f"J_ACC {pin}: ネット {j.get(pin)!r} / XIAO {want} のネット {xiao.get(want)!r}")
+    pin, via = ACC_VIA_R
+    r = b["R_SDIO"]["pads"]
+    if sorted(r.values()) != sorted([j.get(pin), xiao.get(via)]) or j.get(pin) == xiao.get(via):
+        bad.append(f"{via} が R_SDIO {r} を通って J_ACC の {pin} 番へ来ない")
+    nets = [n for k, n in j.items() if k in ACC_PINS]
+    if len(set(nets)) != len(nets):
+        bad.append(f"J_ACC の 2 本が同じネット: {j}")
+    return bad
+
+
+def test_the_accessory_port_is_the_fixed_pin_table(board):
+    assert accessory_port(board) == []
+
+
+def test_the_accessory_check_catches_a_swapped_pin(board):
+    b = copy.deepcopy(board)
+    p = b["J_ACC"]["pads"]
+    p["6"], p["7"] = p["7"], p["6"]
+    assert len(accessory_port(b)) == 2
+    b = copy.deepcopy(board)
+    b["R_SDIO"]["pads"] = {"1": "GND", "2": b["R_SDIO"]["pads"]["2"]}
+    assert any("R_SDIO" in s for s in accessory_port(b))
+
+
+# ---------------------------------------------------------------------------
+# トラックボール（右）: spec の gpio → Plus の端子 → 板のネット → J_ACC のピン → センサー基板の J1
 # ---------------------------------------------------------------------------
 
 def trackball_trace(b):
     """{センサーの端子: [(XIAO の端子, 経路)]} を板から読む。"""
-    jtb = b["J_TB"]["pads"]
+    jtb = b["J_ACC"]["pads"]
     by_net = {}
     for n, net in jtb.items():
         if n in SENSOR_J1:
@@ -124,7 +163,7 @@ def trackball_trace(b):
         pin = gpio_to_pin.get(tb[role])
         net = xiao.get(pin, "")
         if sensor not in by_net.get(net, []):
-            bad.append(f"{role}: {tb[role]} = {pin} のネット {net!r} が J_TB の {sensor} に来ない")
+            bad.append(f"{role}: {tb[role]} = {pin} のネット {net!r} が J_ACC の {sensor} に来ない")
     # MOSI は R_SDIO を通って SDIO へ（直結ではない）
     pin = gpio_to_pin.get(tb["mosi"])
     net = xiao.get(pin, "")
@@ -134,10 +173,10 @@ def trackball_trace(b):
     if sorted(b["JP_SDIO"]["pads"].values()) != sorted(r.values()):
         bad.append("JP_SDIO が R_SDIO と並列でない")
     if "vin" not in by_net.get("V3V3", []):
-        bad.append("J_TB の VIN が V3V3 でない")
+        bad.append("J_ACC の VIN が V3V3 でない")
     if "gnd" not in by_net.get("GND", []):
-        bad.append("J_TB の GND が GND でない")
-    if b["R_SDIO"]["layer"] != "B.Cu" or b["J_TB"]["layer"] != "B.Cu":
+        bad.append("J_ACC の GND が GND でない")
+    if b["R_SDIO"]["layer"] != "B.Cu" or b["J_ACC"]["layer"] != "B.Cu":
         bad.append("JLC で組む部品が裏に揃っていない")
     return bad
 
@@ -148,7 +187,7 @@ def test_every_trackball_pin_reaches_the_sensor_connector_as_the_firmware_expect
 
 def test_the_trackball_trace_catches_a_wrong_pin(board):
     b = copy.deepcopy(board)
-    p = b["J_TB"]["pads"]
+    p = b["J_ACC"]["pads"]
     p["4"], p["5"] = p["5"], p["4"]                      # SCLK と nCS の入れ替え
     assert len(trackball_trace(b)) == 2
     b = copy.deepcopy(board)
@@ -209,7 +248,7 @@ def test_the_copper_scan_sees_tracks():
 
 
 # ---------------------------------------------------------------------------
-# DRC: 違反 0・未配線 0。記録（db_right.drc.json）がいまの板と同じ
+# DRC: 違反 0・未配線 0。記録（db.drc.json）がいまの板と同じ
 # ---------------------------------------------------------------------------
 
 KNOWN_WARNINGS = {"silk_edge_clearance", "silk_overlap", "silk_over_copper"}   # 刷れずに欠ける・読みにくいだけ
@@ -250,12 +289,12 @@ def test_every_part_has_a_kind_for_ordering(board):
 
 def test_the_antenna_ring_and_the_stitching_vias_are_on_the_board():
     """アンテナの禁止域の縁と板全体に GND のビアが実際にある。生成器の衝突判定が自分自身を数えて
-    0 個になっていたのを、記録（db_right_route.json）も板も 0 のまま誰も気づかなかった（2026-12-14）。
+    0 個になっていたのを、記録（db_route.json）も板も 0 のまま誰も気づかなかった（2026-12-14）。
     記録の縁の点に、板のファイルのビアが本当にあるかを見る。"""
     pcb = paths.PROJECTS / "hhkb_tented" / "pcb"
     vias = {(round(float(x), 2), round(float(y), 2))
-            for x, y in re.findall(r"\(via\s*\(at ([\d.]+) ([\d.]+)\)", (pcb / "db_right.kicad_pcb").read_text())}
-    route = json.loads((pcb / "db_right_route.json").read_text())
+            for x, y in re.findall(r"\(via\s*\(at ([\d.]+) ([\d.]+)\)", (pcb / "db.kicad_pcb").read_text())}
+    route = json.loads((pcb / "db_route.json").read_text())
     ring = {tuple(p) for p in route["ring_points"]}
     assert len(ring) >= 0.75 * route["gnd_vias"]["ring_spots"], (len(ring), route["gnd_vias"])
     assert ring <= vias, sorted(ring - vias)

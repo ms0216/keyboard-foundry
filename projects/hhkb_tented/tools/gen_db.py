@@ -1,22 +1,24 @@
-"""右手の新しい子基板（XIAO nRF52840 Plus・トラックボールのセンサーへの専用の線）を作る。**KiCad の Python。**
+"""左右共通の子基板（XIAO nRF52840 Plus・付属品の口 J_ACC）を作る。**KiCad の Python。**同じ板を 2 枚組んで、左右に 1 枚ずつ。
 
-    "$KICAD_PYTHON" projects/hhkb_tented/tools/gen_db_right.py
-    .venv/bin/python3 -m foundry.drc projects/hhkb_tented/pcb/db_right.kicad_pcb
+    "$KICAD_PYTHON" projects/hhkb_tented/tools/gen_db.py
+    .venv/bin/python3 -m foundry.drc projects/hhkb_tented/pcb/db.kicad_pcb
 
-決定記録: docs/decisions/2026-12-13-right-daughterboard.md。
+決定記録: docs/decisions/2026-12-14-daughterboard.md。
 
 **HHKB の子基板（../2608042258_HHKB_devided の pcb/hhkb_split_daughterboard.kicad_pcb・2026-09-03 に発注し
 実機で動いている）と同じにするもの**:
-  - FFC の口 J_MAIN の型番・ピンの並び（右の本体基板の J_DB と 1 本のまっすぐなケーブルでつながる）。
-    ただし 7 番（HHKB の SPARE = D4）は**つながない**（D4 をセンサーに使う。本体側の線は露出ビアで終わるだけ）
+  - FFC の口 J_MAIN の型番・位置・向き・ピンの並び（左右の本体基板の J_DB と 1 本のまっすぐなケーブルでつながる。
+    左右の本体基板の J_DB のピンの並びは同じ: tests/fixtures/hhkb_jdb.json）。
+    ただし 7 番（HHKB の SPARE = D4）は**つながない**（D4 は付属品の口へ。本体側の線は露出ビアで終わるだけ）
   - 電源部（電池の − の受け・スイッチの戻り・ショットキー B5819W・分圧 1MΩ+1MΩ → D0）の部品・結線・位置
 変えるもの:
   - XIAO を **Plus を面実装**（増えた端子は縁の半穴だけで、ソケットでは届かない。Seeed の SMD の足跡）
-  - センサーへの口 J_TB（JST SH 7 ピン・横向き）。並びはセンサー基板 siderakb rev2.1 の J1 と同じ
-  - SDIO: 送信 D12 → R_SDIO 1kΩ → SDIO ← 受信 D4（直結）。R_SDIO を短絡するはんだジャンパ JP_SDIO（既定は開）
+  - 付属品の口 J_ACC（JST SH 7 ピン・横向き）。**並びは固定**（右はトラックボールのセンサー基板 siderakb rev2.1 の
+    J1 と同じ・左は親指の島の基板が同じ並びに合わせる）:
+      1 V3V3・2 GND・3 D4 直結と D12 を R_SDIO 1kΩ 経由（JP_SDIO で短絡できる）・4 D11・5 D13・6 D19・7 D18
   - アンテナのチップ（Seeed の Plus の基板から位置を読んだ）の周り 2.0mm は、両面とも線・ビア・ベタを置かない。
     縁には GND ビアを 1.2mm おきに 4 辺とも（HHKB と同じ作法・docs/knowledge/rf-antenna.md）
-  - 外形 25 × 34（XIAO を面実装したので、HHKB の M2 の穴の位置は XIAO の下になる → 穴を下端へ）
+  - 外形・穴。**左右のコブの両方に入る大きさ**（gen_case.spine_layout が板のファイルから外形・口・穴を読む）
 
 **寸法・規則は持たない**ものは foundry から読む（JLC の規則・ORIGIN）。この板だけの配置はここに置く。
 """
@@ -41,14 +43,20 @@ from foundry.project import load                        # noqa: E402
 SPEC = load("hhkb_tented").spec
 
 PROJ = ROOT / "projects" / "hhkb_tented"
-OUT = PROJ / "pcb" / "db_right.kicad_pcb"
-WORK = paths.BUILD / "hhkb_tented" / "db_right_route"
+OUT = PROJ / "pcb" / "db.kicad_pcb"
+WORK = paths.BUILD / "hhkb_tented" / "db_route"
 FP = paths.KICAD_FOOTPRINTS
 XIAO_LIB = PROJ / "lib" / "hhkb_tented.pretty"           # Seeed の XIAO-nRF52840-Plus-SMD（出どころは lib の README）
 MM = pcbnew.FromMM
 
-# 外形（KiCad の座標・mm・Y 下向き）。上端 84.0 は HHKB の子基板と同じ（USB の端をそろえる）
-X0, X1, Y0, Y1 = 135.0, 167.4, 84.0, 116.0   # 上端・下端は HHKB の子基板と同じ。右だけ 2.4 広い（J_TB）
+# 外形（KiCad の座標・mm・Y 下向き）。上端 84.0 は HHKB の子基板と同じ（USB の端をそろえる）。
+# **左右のコブの両方に入る幅**（決定記録 2026-12-14-daughterboard の「入れ物」）: J_MAIN（x 150）から左へ L・右へ R。
+#   右のコブ: 内側の壁 −89.05・本体の J_DB −75.15 → L ≤ 13.9 − 0.8（壁ぎわ）＋ 2.0（FFC の振れ）= 15.1
+#   左のコブ: 内側の壁 +72.38・本体の J_DB +59.88 → R ≤ 12.5 − 0.8 ＋ 2.0 = 13.7
+# J_ACC と J_MAIN を手前の縁に横に並べると L ≥ 16.9（コートヤード 12.18 ＋ 10.84 の半分ずつ）で入らない。
+# だから J_ACC は J_MAIN の**手前**（y を 6.4 ずらしてコートヤードが重ならない）、FFC の通り道（J_MAIN の中心 ±3.25）の
+# 左に置く。L = 14.5（右の FFC のずれ 1.4）・R = 11.5（左のずれ 0）。長さは 38.4（HHKB の 32 から 6.4 長い）
+X0, X1, Y0, Y1 = 135.5, 161.5, 84.0, 122.4
 XIAO_AT = (150.0, 94.478)       # 中心。USB の端（局所 +x）を上へ。モジュール長 20.955 の半分だけ上端から下げる
 XIAO_ROT = 90
 # アンテナのチップ（足跡の座標・mm）。**Seeed の XIAO nRF52840 Plus v1.1 の基板の ANT1 から読んだ**
@@ -63,15 +71,15 @@ TRACK_W = 0.25
 PWR_W = 0.4
 # Freerouting の最大の回数。**結果は障害物の小さな違いで変わり、ログが「全部引けた」と言っても KiCad で
 # 見ると繋がっていない・片面にしか繋がらないビアが残る回があった**（2026-12-14）。だから回ごとに
-# KiCad の接続で確かめ、駄目なら回数を変えてやり直す。どの回数で通ったかは db_right_route.json に残す
+# KiCad の接続で確かめ、駄目なら回数を変えてやり直す。どの回数で通ったかは db_route.json に残す
 PASSES_TRIED = (100, 150, 200, 60, 80, 120, 250, 300)
-# J_MAIN は HHKB と同じ位置・向き（裏・180°・口が下端）。ケースの中で子基板を内側の壁ぎわに置くと、口の x が
-# 右の本体基板の J_DB と 1.9mm でそろう（HHKB の左は 1.2mm。gen_case.spine_layout）。3mm 左へ寄せる案は
-# 1・2 番（GND・V3V3）がアンテナの禁止域の真下に入り、引けなかった（2026-12-14）
+# J_MAIN は HHKB と同じ位置・向き（裏・180°・口が手前の縁）。後ろ（XIAO の側）へ寄せると 1・2 番のパッドが
+# アンテナの禁止域（y 101.1〜106.7）に入る（2026-12-14 に右の板で試して引けなかった）
 J_MAIN_AT = (150.0, 111.0, 180, "B")
-# J_TB は口を下端（手前）へ。センサーへの線は FFC と並んで本体基板の下を手前へ走る。左の縁に口を向けると
-# 内側の壁まで 0.8mm しかなく、プラグが入らなかった（2026-12-14）。J_MAIN の右に置くために板を右へ 2.4mm 広げた
-J_TB_AT = (161.85, 112.9, 180, "B")
+# J_ACC は口を手前の縁へ（線は FFC と並んで本体基板の下を手前へ走る）。x は右のコートヤードの端が FFC の通り道
+# （150 − 3.25）から 0.3 離れる所、y は後ろのコートヤードの端が J_MAIN のコートヤードの手前の端 115.92 を越える所。
+# 横（左右の縁）に口を向ける案は、右のコブで内側の壁まで 0.8mm しかなくプラグが入らない（2026-12-14）
+J_ACC_AT = (141.0, 119.3, 180, "B")
 HEAD_R = 2.3                    # M2 なべ頭 φ3.8 の半径 1.9 + 0.4
 
 # HHKB の子基板と同じ位置・向き（参照名 → (x, y, 角度, 面)）。上端が同じ 84.0 なので座標もそのまま
@@ -90,7 +98,7 @@ XIAO_NETS = {
     "2": "ROW_E",        # D1
     "3": "ROW_D",        # D2
     "4": "ROW_C",        # D3
-    "5": "SDIO",         # D4 (P0.04) ── SDIO に直結（受信）
+    "5": "ACC_3",        # D4 (P0.04) ── 口の 3 番に直結
     "6": "ROW_A",        # D5
     "7": "ROW_B",        # D6
     "8": "CS",           # D7
@@ -99,11 +107,11 @@ XIAO_NETS = {
     "11": "SPI_MOSI",    # D10
     "12": "V3V3",
     "13": "GND",
-    "15": "TB_SCK",      # D11 (P0.15)
-    "16": "TB_MOSI",     # D12 (P0.19) → R_SDIO
-    "17": "TB_NCS",      # D13 (P1.01)
-    "22": "TB_NRESET",   # D18 (P1.05)
-    "23": "TB_MOTION",   # D19 (P1.07)
+    "15": "ACC_4",       # D11 (P0.15)
+    "16": "ACC_3_R",     # D12 (P0.19) → R_SDIO → 口の 3 番
+    "17": "ACC_5",       # D13 (P1.01)
+    "22": "ACC_7",       # D18 (P1.05)
+    "23": "ACC_6",       # D19 (P1.07)
 }
 # 14 = 5V・18/19 = NFC・20 = 電池の分圧（XIAO の中）・21 = D17（アンテナの上）・24〜27 = SWD/RESET・28/29 = BAT は
 # つながない（ネット無し）。**数を検査が数える**（tests/test_hhkb_tented_db.py）
@@ -111,9 +119,9 @@ XIAO_NETS = {
 # HHKB の J_MAIN（子基板の番号）。7 番だけ空ける
 J_MAIN_NETS = {"1": "GND", "2": "V3V3", "3": "SPI_MOSI", "4": "CS", "5": "SPI_SCK", "6": "SPARE2",
                "8": "ROW_A", "9": "ROW_B", "10": "ROW_C", "11": "ROW_D", "12": "ROW_E"}
-# siderakb rev2.1 の J1 と同じ並び（1 VIN・2 GND・3 SDIO・4 SCLK・5 nCS・6 MOTION・7 nRESET）
-J_TB_NETS = {"1": "V3V3", "2": "GND", "3": "SDIO", "4": "TB_SCK", "5": "TB_NCS", "6": "TB_MOTION",
-             "7": "TB_NRESET"}
+# 付属品の口（並びは固定。右: siderakb rev2.1 の J1 = 1 VIN・2 GND・3 SDIO・4 SCLK・5 nCS・6 MOTION・7 nRESET。
+# 左: 1・2 電源・3 ENC_A・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R）。ネットは役目でなくピンの番号で呼ぶ
+J_ACC_NETS = {"1": "V3V3", "2": "GND", "3": "ACC_3", "4": "ACC_4", "5": "ACC_5", "6": "ACC_6", "7": "ACC_7"}
 
 PARTS = [
     # (参照名, (ライブラリ, 名前), (x, y, 角度, 面), {パッド: ネット}, 値)。LCSC の番号は spec.PARTS から
@@ -125,12 +133,12 @@ PARTS = [
     ("J_MAIN", (FP / "Connector_FFC-FPC.pretty", "Hirose_FH12-12S-0.5SH_1x12-1MP_P0.50mm_Horizontal"),
      J_MAIN_AT, J_MAIN_NETS, "FFC 12P 0.5mm"),
     # 裏・口が下端。JLC で組む部品を全部裏に揃える（片面実装）
-    ("J_TB", (FP / "Connector_JST.pretty", "JST_SH_SM07B-SRSS-TB_1x07-1MP_P1.00mm_Horizontal"),
-     J_TB_AT, J_TB_NETS, "SM07B-SRSS-TB"),
+    ("J_ACC", (FP / "Connector_JST.pretty", "JST_SH_SM07B-SRSS-TB_1x07-1MP_P1.00mm_Horizontal"),
+     J_ACC_AT, J_ACC_NETS, "SM07B-SRSS-TB"),
     ("R_SDIO", (FP / "Resistor_SMD.pretty", "R_0805_2012Metric"), (145.0, 97.5, 90, "B"),
-     {"1": "TB_MOSI", "2": "SDIO"}, f"{SPEC.TRACKBALL['r_sdio_ohm'] / 1000:g}k"),
+     {"1": "ACC_3_R", "2": "ACC_3"}, f"{SPEC.TRACKBALL['r_sdio_ohm'] / 1000:g}k"),
     ("JP_SDIO", (FP / "Jumper.pretty", "SolderJumper-2_P1.3mm_Open_RoundedPad1.0x1.5mm"),
-     (148.0, 97.5, 90, "B"), {"1": "TB_MOSI", "2": "SDIO"}, "SDIO_SHORT"),
+     (148.0, 97.5, 90, "B"), {"1": "ACC_3_R", "2": "ACC_3"}, "ACC3_SHORT"),
     ("D_PWR", (FP / "Diode_SMD.pretty", "D_SOD-123"), POWER["D_PWR"], {"1": "V3V3", "2": "VBATT_SW"},
      "B5819W"),
     ("R_HI", (FP / "Resistor_SMD.pretty", "R_0805_2012Metric"), POWER["R_HI"],
@@ -140,11 +148,11 @@ PARTS = [
     ("BT1_-", (FP / "TestPoint.pretty", "TestPoint_Pad_2.0x2.0mm"), POWER["BT1_-"], {"1": "GND"}, "BAT-"),
     ("SW_PWR_1", (FP / "TestPoint.pretty", "TestPoint_Pad_2.0x2.0mm"), POWER["SW_PWR_1"], {"1": "VBATT_SW"},
      "SW"),
-    # 上の 2 つは USB の端の両脇（この板にかかる一番大きな力は USB の抜き差し）。3 つ目は右の XIAO の脇
-    # （下端は 2 つの口で埋まっている）。どれも左の縁の線の通り道を塞がない
-    ("H1", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (137.6, 86.6, 0, "F"), {}, "M2"),
-    ("H2", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (163.0, 86.6, 0, "F"), {}, "M2"),
-    ("H3", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (163.0, 104.0, 0, "F"), {}, "M2"),
+    # 穴は XIAO の外（面実装の XIAO の下には開けられない）。左の縁の後ろ（USB の抜き差しの力を受ける）・左の縁の
+    # 中ほど（J_MAIN と J_ACC の間の空き）・右手前（FFC の通り道 150±3.25 の右。ボス φ5.6 が通り道から 1.9 離れる）
+    ("H1", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (138.0, 86.6, 0, "F"), {}, "M2"),
+    ("H2", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (138.5, 110.5, 0, "F"), {}, "M2"),
+    ("H3", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (158.0, 119.0, 0, "F"), {}, "M2"),
 ]
 POWER_NETS = {"V3V3", "GND", "VBATT_SW"}
 
@@ -266,7 +274,7 @@ def freeroute(board, passes):
     with zipfile.ZipFile(jar) as z:
         rev = [l for l in z.read("META-INF/MANIFEST.MF").decode().splitlines() if l.startswith("Build-Revision")]
     WORK.mkdir(parents=True, exist_ok=True)
-    dsn, ses, log = WORK / "db_right.dsn", WORK / "db_right.ses", WORK / "freerouting.log"
+    dsn, ses, log = WORK / "db.dsn", WORK / "db.ses", WORK / "freerouting.log"
     for f in (dsn, ses):
         if f.exists():
             f.unlink()
@@ -433,6 +441,54 @@ def one_sided_vias(board):
             if isinstance(v, pcbnew.PCB_VIA) and v.GetNetname() != "GND" and len(_via_sides(board, v)) < 2]
 
 
+# J_MAIN の 2 番（V3V3）の引き出し。両隣（1 番 GND・3 番）とのピッチ 0.5 の間を、Freerouting は電源の太さ（0.4）では
+# 抜けられず、どの回数でも 1 本残った（J_ACC を J_MAIN の左手前に移した 2026-12-14）。パッドの間だけ 0.25 で手前へ出し、
+# 口の金具（MP）との間を 0.4 で下ろしてビアで表へ渡す（表の FFC の口の前は空いている）。配線器には動かさせない（固定）
+PREWIRE = {"net": "V3V3", "tracks": [((152.25, 109.15), (152.25, 110.4), TRACK_W, "B"),
+                                      ((152.25, 110.4), (153.0, 111.15), PWR_W, "B"),
+                                      ((153.0, 111.15), (153.0, 114.4), PWR_W, "B"),
+                                      ((153.0, 114.4), (153.0, 116.4), PWR_W, "F")],
+           "via": (153.0, 114.4)}
+
+
+def prewire(board):
+    net = board.FindNet(PREWIRE["net"])
+    for (a, b, w, side) in PREWIRE["tracks"]:
+        t = pcbnew.PCB_TRACK(board)
+        t.SetStart(pcbnew.VECTOR2I_MM(*a))
+        t.SetEnd(pcbnew.VECTOR2I_MM(*b))
+        t.SetWidth(MM(w))
+        t.SetLayer(pcbnew.B_Cu if side == "B" else pcbnew.F_Cu)
+        t.SetNet(net)
+        t.SetLocked(True)
+        board.Add(t)
+    v = pcbnew.PCB_VIA(board)
+    v.SetPosition(pcbnew.VECTOR2I_MM(*PREWIRE["via"]))
+    v.SetWidth(MM(0.6))
+    v.SetDrill(MM(0.3))
+    v.SetNet(net)
+    v.SetLocked(True)
+    board.Add(v)
+
+
+def trim_prewire(board):
+    """引き出しの表の短い線（配線器がつなぐ先の目印）が、配線のあとどこにもつながっていなければ消す
+    （配線器がビアに直接つないだ回に、先が宙に浮いた線が DRC の警告に出た）。消した数を返す。"""
+    gone = 0
+    for t in list(board.GetTracks()):
+        if isinstance(t, pcbnew.PCB_VIA) or not t.IsLocked() or t.GetLayer() != pcbnew.F_Cu:
+            continue
+        end = t.GetEnd()
+        touching = [u for u in board.GetTracks() if u.m_Uuid.AsString() != t.m_Uuid.AsString()
+                    and not isinstance(u, pcbnew.PCB_VIA) and u.GetLayer() == t.GetLayer()
+                    and u.GetNetCode() == t.GetNetCode() and (u.GetStart() == end or u.GetEnd() == end
+                                                               or u.HitTest(end, 1))]
+        if not touching:
+            board.Remove(t)
+            gone += 1
+    return gone
+
+
 def _routed_board(passes):
     board = pcbnew.CreateEmptyBoard()
     board.SetCopperLayerCount(2)
@@ -444,8 +500,10 @@ def _routed_board(passes):
     _keepout(board)
     _hole_keepouts(board)
     power_class(board)
+    prewire(board)
     ring = stitch(board, _ring())          # アンテナの縁は配線より先に（配線に場所を取られないように）
     info = freeroute(board, passes)
+    info["prewire_trimmed"] = trim_prewire(board)
     info["one_sided_vias_dropped"] = drop_one_sided_vias(board)
     info["one_sided_vias_left"] = one_sided_vias(board)
     board.BuildConnectivity()
@@ -514,7 +572,7 @@ def main():
     if unknown:
         raise SystemExit(f"種類の決まっていない部品（spec.FAB_KINDS）: {unknown}")
     info["fab_fields"] = n
-    # foundry の npth_too_close_to_edge は ORIGIN を中心とした板を仮定する。この板は右だけ広いので、
+    # foundry の npth_too_close_to_edge は ORIGIN を中心とした板を仮定する。この板は中心がずれているので、
     # 同じ判定（穴の縁から外形まで NPTH_EDGE_MIN）をこの外形で行う
     bad = []
     for fp in board.GetFootprints():
@@ -531,7 +589,7 @@ def main():
     OUT.parent.mkdir(parents=True, exist_ok=True)
     pcbnew.SaveBoard(str(OUT), board)
     sync_project_rules(OUT)
-    (PROJ / "pcb" / "db_right_route.json").write_text(json.dumps(info, ensure_ascii=False, indent=1) + "\n")
+    (PROJ / "pcb" / "db_route.json").write_text(json.dumps(info, ensure_ascii=False, indent=1) + "\n")
     print("OK" if info["unconnected"] == 0 and info["log_unrouted"] == 0 else "NG", OUT, info)
 
 
