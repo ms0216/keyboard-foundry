@@ -263,7 +263,7 @@ def frame_full(with_feet=None):
     body = _union(parts)
     ch = s.HOLE_CHAMFER
     chamfers = _union([Pos(c.cx, c.cy, top - ch) * extrude(P.hole_plan(c, s), ch + EPS, taper=-45.0) for c in cells])
-    cuts = [chamfers] + list(corner_cuts(lay).values())
+    cuts = [chamfers] + list(corner_cuts(lay).values()) + list(kit_cuts(lay).values())
     d, depth = lay.pilot()
     cuts += [Pos(c[0], c[1], -1.0) * Cylinder(d / 2, depth + 1.0, align=CEN_MIN) for _, c, _ in lay.wall_screws()]
     body = body - _union(cuts) + _union(list(cover_teeth(lay).values()))
@@ -428,6 +428,7 @@ def board_parts(lay=LAY):
     out["SW_PWR"] = _union([_box(pb, 0.0, z["psw_top"]), _box((pb[0] - 1.9, pb[1], pb[0] + EPS, pb[3]), 0.0, 0.6)])
     ks = lay.psw_knob_sweep()
     out["SW_PWR_knob"] = _box(ks, *s.PSW_KNOB_Z)
+    out.update(kit_parts(lay))
     return out
 
 
@@ -435,23 +436,66 @@ def board_parts(lay=LAY):
 KIT_BODY = {"U_TCA": (5.0, 6.4, 1.2), "U_ESD": (2.5, 1.0, 0.6), "R": (1.0, 0.5, 0.4), "C": (1.0, 0.5, 0.55)}
 
 
-def kit_parts(lay=LAY):
-    """拡張キットの部品 {名前: 立体}。位置は spec.KIT_PART_AT・口は KIT_PORTS（面は枠の外面＝pcb_extra と同じ置き方）。
-    ponytail: 組み立ての絵のためだけ。board_parts に入れて枠との当たりを検査するのは、枠に窓を開けるとき"""
+def kit_port_faces(lay=LAY):
+    """口ごとに (受けの本体の矩形, 縁に沿う向き 0=x/1=y, 外向きの符号, 面の座標)。面は枠の外面（pcb_extra と同じ置き方）。"""
     import kits_study
-    s = lay.s
+    bw, bd, _ = kits_study.D_BODY
+    fx0, fy0, fx1, _ = lay.frame
     out = {}
-    for ref, (x, y, deg) in s.KIT_PART_AT.items():
+    for x, c in lay.s.KIT_PORTS.items():
+        out[x] = {"L": ((fx0, c - bw / 2, fx0 + bd, c + bw / 2), 1, -1, fx0),
+                  "R": ((fx1 - bd, c - bw / 2, fx1, c + bw / 2), 1, 1, fx1),
+                  "F": ((c - bw / 2, fy0, c + bw / 2, fy0 + bd), 0, -1, fy0)}[x]
+    return out
+
+
+def kit_parts(lay=LAY):
+    """拡張キットの部品 {名前: 立体}。位置は spec.KIT_PART_AT・口の受けは kit_port_faces。board_parts に入る（干渉の検査が見る）。"""
+    import kits_study
+    out = {}
+    for ref, (x, y, deg) in lay.s.KIT_PART_AT.items():
         w, d, h = KIT_BODY[next(k for k in KIT_BODY if ref.startswith(k))]
         if deg % 180 == 90:
             w, d = d, w
         out[ref] = Pos(x, y, 0) * Box(w, d, h, align=CEN_MIN)
-    bw, bd, bh = kits_study.D_BODY
-    fx0, fy0, fx1, _ = lay.frame
-    for x, c in s.KIT_PORTS.items():
-        r = {"L": (fx0, c - bw / 2, fx0 + bd, c + bw / 2), "R": (fx1 - bd, c - bw / 2, fx1, c + bw / 2),
-             "F": (c - bw / 2, fy0, c + bw / 2, fy0 + bd)}[x]
-        out["J_" + x] = _box(r, 0.0, bh)
+    for x, (r, _, _, _) in kit_port_faces(lay).items():
+        out["J_" + x] = _box(r, 0.0, kits_study.D_BODY[2])
+    return out
+
+
+def kit_magnets(lay=LAY, grow=0.0, extra=0.0):
+    """口の磁石 {名前: 円柱}（面は枠の外面）。grow で径を、extra で外へ伸ばす（穴を切るとき: 径は穴・外へ 1.0）。"""
+    m = lay.s.KIT_MAGNET
+    r, t = m["d"] / 2 + grow, m["t"]
+    out = {}
+    for x, (rect, axis, sgn, face) in kit_port_faces(lay).items():
+        c = lay.s.KIT_PORTS[x]
+        for i, s in enumerate((-1, 1)):
+            u = c + s * m["dx"]
+            cyl = Cylinder(r, t + extra, align=CEN_MIN)               # z 0〜t+extra を、外面から内へ t・外へ extra に
+            if axis == 0:                                             # 手前: 軸は y
+                v = Pos(u, face + t, m["z"]) * Rot(90, 0, 0) * cyl
+            elif sgn < 0:                                             # 左: 軸は x（内へ +x）
+                v = Pos(face - extra, u, m["z"]) * Rot(0, 90, 0) * cyl
+            else:                                                     # 右: 軸は x（内へ −x）
+                v = Pos(face + extra, u, m["z"]) * Rot(0, -90, 0) * cyl
+            out[f"MAG_{x}{i}"] = v
+    return out
+
+
+def kit_cuts(lay=LAY):
+    """{名前: 立体}。口の窓（受けの本体 ＋ PART_CLEAR・高さは本体 ＋ PART_HEADROOM。上は屋根）と磁石の穴。
+    手前の窓（x ±5.9）は継ぎ目（左の枠は 5.7625 まで・右は 5.8625 から）をまたぐ: 左の枠に切れ端は残らず、右の枠の端が 0.04 削れる"""
+    import kits_study
+    s = lay.s
+    c, h = s.PART_CLEAR, kits_study.D_BODY[2] + s.PART_HEADROOM
+    out = {}
+    for x, (r, axis, sgn, _) in kit_port_faces(lay).items():
+        w = [r[0] - c, r[1] - c, r[2] + c, r[3] + c]
+        w[{"L": 0, "R": 2, "F": 1}[x]] += -1.0 if x in "LF" else 1.0          # 外へ抜く
+        out["window_" + x] = _box(w, -1.0, h)
+    for name, v in kit_magnets(lay, grow=(s.KIT_MAGNET["hole"] - s.KIT_MAGNET["d"]) / 2, extra=1.0).items():
+        out["pocket_" + name] = v
     return out
 
 
@@ -1109,8 +1153,8 @@ def assembly(exploded=0.0, stem=None):
         "caps": [(f"cap_{k.i}", Pos(0, 0, 2 * e + min(0.0, rest)) * cap_pose(k, "latched")) for k in lay.keys],
         "pcb": [("pcb", pcb_solid(lay))],
         "switches": [(n, Pos(0, 0, 0) * v) for n, v in switch_solids(lay, stem).items()],
-        "parts": [(n, v) for n, v in board_parts(lay).items() if n not in ("U_MCU", "BT1")],
-        "kits": list(kit_parts(lay).items()),
+        "parts": [(n, v) for n, v in board_parts(lay).items() if n not in ("U_MCU", "BT1") and n not in kit_parts(lay)],
+        "kits": list(kit_parts(lay).items()) + list(kit_magnets(lay).items()),
         "xiao": [("U_MCU", board_parts(lay)["U_MCU"])],
         "battery": [("BT1", board_parts(lay)["BT1"]), ("cell", cell_solid(lay, -1.5 * e))],
         "cover": [("cover", Pos(0, 0, 4 * e) * cover_solid())],

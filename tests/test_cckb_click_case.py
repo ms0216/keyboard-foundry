@@ -19,6 +19,7 @@ from foundry.layout import UNIT
 
 sys.path.insert(0, str(ROOT / "projects" / "cckb-click"))
 import click_case as C  # noqa: E402
+import click_circuit  # noqa: E402
 import click_layout as L  # noqa: E402
 import click_parts as P  # noqa: E402
 
@@ -148,9 +149,12 @@ def test_every_key_cell_is_the_cell_the_user_tested(halves):
 
 
 def up_faces(part, below):
-    """上を向いた平らな面で、高さが below より低い物 [(高さ, 面積)]。上面をベッドに刷るので、これが宙に浮く面になる。"""
+    """上を向いた平らな面で、高さが below より低い物 [(高さ, 面積)]。上面をベッドに刷るので、これが宙に浮く面になる。
+    **平面だけ**（横向きの円い穴〔口の磁石 φ3.2〕の面は、中心の法線がたまたま上を向くことがある。小さな円い穴は支え無しで刷れる）"""
     out = []
     for f in part.faces():
+        if f.geom_type.name != "PLANE":
+            continue
         try:
             n = f.normal_at()
         except Exception:
@@ -368,7 +372,7 @@ def static_problems(halves, parts=None, switches=None, caps=None):
 
 def test_nothing_interferes_at_rest(halves):
     assert static_problems(halves) == []
-    assert len(C.board_parts()) == 62 + 9 + 4 and len(C.switch_solids()) == 62
+    assert len(C.board_parts()) == 62 + 9 + 4 + len(click_circuit.kits()) and len(C.switch_solids()) == 62     # 拡張キットの部品も全部
     # 載せないコンデンサのランドは、載せてよいいちばん大きな部品（1206 の最大の外形・背は spec.CAP_LAND_H）で見ている
     for ref, h in S.CAP_LAND_H.items():
         b = C.board_parts()[ref].bounding_box().size
@@ -384,6 +388,8 @@ def _tall_part_under_a_post(p, s, c):
     (lambda p, s, c: p.update(U_MCU=Pos(0, 0, 0.5) * p["U_MCU"]), "部品"),                    # XIAO が 0.5 高い → 屋根に当たる
     (lambda p, s, c: p.update(BT1=Pos(0, 3.0, 0) * p["BT1"]), "部品"),                        # クリップが 3 奥 → 逃げの壁・柱
     (lambda p, s, c: p.update(SW_PWR=Pos(0, 0, 0.5) * p["SW_PWR"]), "部品"),                  # 電源スイッチが 0.5 高い
+    (lambda p, s, c: p.update(J_F=Pos(0, 0, 0.5) * p["J_F"]), "部品"),                        # 手前の口の受けが 0.5 高い → 窓の屋根に当たる
+    (lambda p, s, c: p.update(J_L=Pos(0, 0.6, 0) * p["J_L"]), "部品"),                        # 左の口の受けが縁に沿って 0.6 → 窓の横の壁（隙 0.4）に当たる
     (_tall_part_under_a_post, "部品"),
     (lambda p, s, c: s.update(SW1=P.standin(P.Cell(LAY.keys[0].x, LAY.keys[0].y, S.HOLE_B, standin=3.8), S)), "ステム"),
     (lambda p, s, c: c.update({1: Pos(0.35, 0, 0) * c[1]}), "キャップ"),                     # キャップが横へ 0.35（隙 0.2 を越える）
@@ -400,6 +406,64 @@ def test_the_rest_check_notices_a_break(halves, break_it, word):
     pick = lambda d, pre: {k: v for k, v in d.items() if pre + str(k) in changed}      # noqa: E731
     got = static_problems(halves, pick(parts, ""), {"SW1": sws["SW1"]}, {1: caps[1]} if "c1" in changed or "sSW1" in changed else {})
     assert any(word in b for b in got), got
+
+
+# ---------------------------------------------------------------------------
+# 拡張キットの口: 窓と磁石の穴（kits-study §8.2）
+# ---------------------------------------------------------------------------
+
+def magnet_problems(halves, ring=0.5):
+    """磁石の穴: 穴の中は空・穴の周り（穴の縁から ring）は肉・奥の底の向こうも肉・磁石の面は枠の外面に揃う。"""
+    m = S.KIT_MAGNET
+    out = []
+    for name, v in C.kit_magnets().items():
+        b = v.bounding_box()
+        cx, cy, cz = (b.min.X + b.max.X) / 2, (b.min.Y + b.max.Y) / 2, (b.min.Z + b.max.Z) / 2
+        axis, sgn, face = C.kit_port_faces()[name[4]][1:]
+        u = cx if axis == 0 else cy
+        side = "left" if cx < LAY.seam_x(cy) else "right"
+        frame = local(halves[side], cx, cy, half=6.0)
+        inward = (lambda d: (cx, face - sgn * d, cz)) if axis == 0 else (lambda d: (face - sgn * d, cy, cz))
+        if abs((b.min.Y if axis == 0 else (b.min.X if sgn < 0 else b.max.X)) - face) > 1e-6:
+            out.append(f"{name}: 面が枠の外面に揃っていない")
+        for d in (0.3, m["t"] / 2, m["t"] - 0.1):
+            if frame.is_inside(inward(d)):
+                out.append(f"{name}: 穴の中（外面から {d}）に肉がある")
+            for a in range(0, 360, 45):
+                du, dz = (m["hole"] / 2 + ring) * math.cos(math.radians(a)), (m["hole"] / 2 + ring) * math.sin(math.radians(a))
+                q = list(inward(d))
+                q[0 if axis == 0 else 1] = u + du
+                q[2] = cz + dz
+                if not frame.is_inside(tuple(q)):
+                    out.append(f"{name}: 穴の周り {a}°（外面から {d}）に肉が無い")
+        if not frame.is_inside(inward(m["t"] + 0.4)):
+            out.append(f"{name}: 穴の奥の底の向こうに肉が無い")
+    return out
+
+
+def test_each_kit_port_has_a_window_with_a_roof_and_two_flush_magnet_pockets(halves):
+    """受け（K2 案 D）は窓の中で枠に当たらない（static_problems が board_parts の J_x で見る）。窓の上は屋根（枠の上面まで）。
+    磁石は口ごとに 2 個・縁に沿って ±dx・面は枠の外面・周りは肉 0.5 以上。手前の dx は口の脇のねじと次のねじの壁の厚い所の真ん中"""
+    import kits_study
+    assert magnet_problems(halves) == []
+    assert len(C.kit_magnets()) == 2 * len(S.KIT_PORTS)
+    for x, (r, axis, sgn, face) in C.kit_port_faces().items():
+        cx, cy = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
+        frame = halves["left" if cx < LAY.seam_x(cy) else "right"]
+        assert not frame.is_inside((cx, cy, kits_study.D_BODY[2] / 2)), x                             # 窓が空いている
+        assert frame.is_inside((cx, cy, kits_study.D_BODY[2] + S.PART_HEADROOM + 0.3)), x              # 屋根
+    # 手前の磁石は、ねじの壁の厚い所（± SCREW_BOSS_HALF）から 1.0 以上離れる
+    walls = [c[0] for _, c, _ in LAY.wall_screws() if c[1] < 0]
+    for v in [v for n, v in C.kit_magnets().items() if n.startswith("MAG_F")]:
+        b = v.bounding_box()
+        assert min(min(abs(b.min.X - w), abs(b.max.X - w)) for w in walls) - S.SCREW_BOSS_HALF >= 1.0
+    # 検査器が生きている: 磁石の穴が無い枠（上の窓は残る）では、穴の中に肉があると言う
+    plain = {"left": C.frame_halves()["left"] + _union_pockets()}
+    assert any("穴の中" in b for b in magnet_problems({**halves, **plain}))
+
+
+def _union_pockets():
+    return C._union([v for n, v in C.kit_cuts().items() if n.startswith("pocket_MAG_F0") or n.startswith("pocket_MAG_L")])
 
 
 # ---------------------------------------------------------------------------
