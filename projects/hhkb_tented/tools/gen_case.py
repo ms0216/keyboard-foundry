@@ -161,7 +161,7 @@ def pod_slot():
 def side_channel(half="left"):
     """体の内側の壁ぎわの線の溝（手前の棚の内面から奥の棚の内面まで）。本体基板の縁と壁の間の 1.0 に、
     棚の下を削って幅 POD_CHANNEL_W にする。天井は 45°（壁ぎわが低い）で、支え無しで刷れる。
-    左は島の線、右はセンサーの線が通る（右は左の鏡。内側の壁は左が +x・右が −x）。"""
+    左は島の線、右はセンサーの線が通る（右は左の鏡。内側の壁は左が +x・右が −x）。右は翼のトンネルから奥だけ。"""
     w, h = plate_dims(half)
     wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
     hw, hin = S.POD_CHANNEL_H
@@ -169,6 +169,9 @@ def side_channel(half="left"):
     pts = [(xa, FLOOR_TOP), (wi + EPS, FLOOR_TOP), (wi + EPS, FLOOR_TOP + hw),
            (wi - S.LEDGE_W, FLOOR_TOP + hin), (xa, FLOOR_TOP + hin)]
     y0, y1 = -hi + S.LEDGE_W - EPS, hi - S.LEDGE_W + EPS
+    if half == "right":
+        # 右の線は翼のトンネルから入る。その手前は使わない（翼を留めるネジの頭がある）
+        y0 = _tb_slot_points()[1][1] - TB_WIRE_SLOT[0] / 2
     poly = Polygon(*pts, align=None)
     out = Pos(0, y0, 0) * extrude(Plane.XZ * poly, amount=y1 - y0, dir=(0, 1, 0))
     return out if half == "left" else mirror(out, Plane.YZ)
@@ -339,56 +342,116 @@ def plug_part(half):
 # ---------------------------------------------------------------------------
 
 def thumb_extension(half):
-    """親指の張り出しの外形 (x0, y0, x1, y1)。右は玉の受け（カップの外形＋壁と、体の側のインサート 3 個を
-    包む）、左はクリックとダイヤルの島。"""
+    """親指の張り出しの外形 (x0, y0, x1, y1)（上から見た外接の矩形）。右は玉の受けの翼（tb_wing）、左は
+    クリックとダイヤルの島。"""
     if half == "left":
         return S.THUMB_POD["left"]["rect"]
-    bx, by, _ = S.TB_BALL_CENTER
-    r = tb.P().r_out + S.TB_BODY_GAP + S.CASE_WALL
-    xs = [bx - r, bx + r] + [q["pos"][0] + sg * TB_BOSS_R for q in tb.body_insert_points() for sg in (-1, 1)]
-    ys = [by - r] + [q["pos"][1] - TB_BOSS_R for q in tb.body_insert_points()]
-    return (min(xs), min(ys), max(xs), -plate_dims(half)[1] / 2)
+    bb = tb_wing().bounding_box()
+    return (bb.min.X, bb.min.Y, bb.max.X, bb.max.Y)
 
 
-TB_BOSS_R = 4.5        # 体の側のインサート（φ3.2）の周りに残す肉の半径（壁 2.9）
+def tb_wing():
+    """右の玉の受けの翼（体の座標）。体の手前・内側の角から外へ張り出す（open-gaps #29・spec の TB_THUMB_TURN_DEG と
+    TB_AXIS_TILT_DEG）。
+      - 襟: 軸のまわりの円板。カップの縁（耳の上面）から、球が TB_BALL_PROTRUDE 出る高さまで。耳のインサートが入る
+      - 橋: 体の内側の壁から襟まで。上はプレートの上面（親指はキャップの上面の高さで玉へ渡る。橋はその下）、
+        下はカップの縁の面（カップを軸に沿って下から抜き差しする向きを塞がない）。体の底より下は、台の内側の面から
+        1mm 離す（台は体の底の全面の下にある）
+    はじめは橋の上を襟の面（軸に垂直）で切っていたが、その面は体の内側の縁で体の底より 4.5 下を通り、翼が体に
+    点でしか触れていなかった（2026-12-15 に絵で見た）。
+    """
+    p = tb.P()
+    top = p.r - S.TB_BALL_PROTRUDE
+    rw = p.r_ear + p.ear_w / 2 + S.CASE_WALL
+    collar = tb.to_body(Pos(0, 0, (p.rim + top) / 2) * Cylinder(rw, top - p.rim), p)
+    x0 = body_rect("right")[0]
+    cx, cy, _ = p.center
+    big = 1000.0
+    above_rim = tb.to_body(Pos(0, 0, p.rim + big / 2) * Box(big, big, big), p)
+    yb = max([cy + rw] + [y + S.M2_INSERT_D / 2 + 3.0 for y, _ in S.TB_WING_SCREWS])   # 奥はネジの周りまで
+    bridge = (box(cx - rw, cy - rw, BODY_BOTTOM, x0 + S.CASE_WALL, yb, 0.0)
+              + box(cx - rw, cy - rw, -big, x0 - 1.0, yb, BODY_BOTTOM + EPS)) & above_rim
+    # 体の外面まで（体と別の部品。体の外面に面で当たる）
+    wing = (collar + bridge) & box(-big, -big, -big, x0, big, big)
+    wing = wing - tb.body_cutout() - wire_slot()
+    for y, z in S.TB_WING_SCREWS:      # 体の壁を抜けてくる M2 のインサート（翼の側）
+        wing = wing - (Pos(x0 - (S.TB_INSERT_L + S.TB_INSERT_EXTRA) / 2 + EPS, y, z) * Rot(0, 90, 0)
+                       * Cylinder(S.M2_INSERT_D / 2, S.TB_INSERT_L + S.TB_INSERT_EXTRA))
+    return wing
+
+
+WING_HEAD_SINK = 1.8   # 翼のネジの頭（M2 なべ 高さ 1.6）を棚の柱へ沈める深さ
+
+
+def wing_screw_holes():
+    """体の内側の壁の、翼を留める M2 のバカ穴と、頭を沈めるざぐり（棚の柱の内面から WING_HEAD_SINK 沈める。
+    頭が柱の面に出ると本体基板の縁 −85.85 に当たる。プレートと本体基板の間には頭の入る高さが無い）。"""
+    x0 = body_rect("right")[0]
+    wi = plate_dims("right")[0] / 2 + S.CASE_GAP
+    out = None
+    xa, xb = x0 - 1.0, -(wi - S.LEDGE_W) + 1.0          # 壁の外面の外 → 棚の柱の内面の内
+    for y, z in S.TB_WING_SCREWS:
+        h = Pos((xa + xb) / 2, y, z) * Rot(0, 90, 0) * Cylinder(S.M2_CLEAR_D / 2, xb - xa) \
+            + Pos(-(wi - S.LEDGE_W) - WING_HEAD_SINK + 2.0, y, z) * Rot(0, 90, 0) * Cylinder(S.TB_CBORE_D / 2, 4.0)
+        out = h if out is None else out + h
+    return out
+
+
 TB_WIRE_SLOT = (10.0, 4.0)  # センサーの線（JST SH 7 本）をカップの奥から体の中へ通す溝（幅・カップの外面から奥へ）。
                             # 幅は SH 7 ピンのハウジング（約 9）が通る 10
 
 
+def _tb_slot_points():
+    """センサーの線がカップの外面に沿って上がる溝の芯の、下端と上端（体の座標）。溝はカップの奥（カップの座標の +y・
+    センサー基板の J1 の側）の外面に沿い、軸に平行。下端は組んだカップのいちばん下、上端はカップの縁の面。"""
+    p = tb.P()
+    yv = p.r_out + S.TB_BODY_GAP + TB_WIRE_SLOT[1] / 2
+    return tb._vec_to_body(p, (0.0, yv, tb.lowest_z(p) - 1.0)), tb._vec_to_body(p, (0.0, yv, p.rim))
+
+
+def _tb_tunnel_z():
+    """翼の中を体へ向かう線のトンネルの芯の高さ（体の床に沿う線と同じ）。"""
+    return FLOOR_TOP + pod_geom.CABLE[1] / 2
+
+
 def wire_slot():
-    """センサーの線の溝（体の座標）。カップの奥の外面に沿って、組んだカップのいちばん下から体の床の上まで。
-    体と**台の両方**から引く（体にだけ開けていて、台の天板が線を 0.3mm の隙で挟んでいた。独立の見直し 2026-12-14）。"""
-    bx, by, _ = S.TB_BALL_CENTER
+    """センサーの線の通り道（体の座標）。カップの奥の外面に沿う溝（軸に平行）＋翼の中を体の内側の壁ぎわの溝まで
+    横に通るトンネル。幅は SH 7 ピンのハウジング（約 9）が通る TB_WIRE_SLOT[0]（組むとき差し込む側ごと通す）。"""
+    p = tb.P()
     sw, sd = TB_WIRE_SLOT
-    yb = by + tb.P().r_out + S.TB_BODY_GAP
-    low = tb.body_cutout().bounding_box().min.Z
-    hi = plate_dims("right")[1] / 2 + S.CASE_GAP
-    return box(bx - sw / 2, yb - 1.0, low, bx + sw / 2, max(yb + sd, -hi + S.LEDGE_W + 1), FLOOR_TOP + 2.0)
+    y0 = p.r_out + S.TB_BODY_GAP - 1.0
+    slot = tb.to_body(Pos(0, y0 + (sd + 1.0) / 2, 0) * _zbox(sw, sd + 1.0, tb.lowest_z(p) - 2.0, p.rim + 4.0), p)
+    (_, ys, _), (xr, _, _) = _tb_slot_points()[1], _tb_slot_points()[1]
+    w, _ = plate_dims("right")
+    cx = -(w / 2 + S.CASE_GAP - S.POD_CHANNEL_W / 2)
+    zt = _tb_tunnel_z()
+    tunnel = box(xr - sw / 2, ys - sw / 2, zt - 2.0, cx, ys + sw / 2, zt + 2.0)
+    return slot + tunnel
+
+
+def _zbox(w, d, z0, z1):
+    return Pos(0, 0, (z0 + z1) / 2) * Box(w, d, z1 - z0)
 
 
 def tb_route_points():
-    """右のセンサーの線の芯の通り道（体の座標・折れ点）。溝のいちばん下 → 溝を上って体の床 → 手前の帯（本体基板の
-    手前の縁と手前の棚の間）を内側の壁へ → 壁ぎわの溝（side_channel("right")）を奥へ → 本体基板の奥の縁と奥の棚
-    の間の隙を J_ACC の前まで → プラグの前の、線を曲げる所（plug_boxes の 2 つめ）へ上がって入る。
+    """右のセンサーの線の芯の通り道（体の座標・折れ点）。カップの溝の下端 → 溝を軸に沿って縁の面まで → 翼の中の
+    トンネルを体の内側の壁ぎわの溝（side_channel("right")）まで → 溝を奥へ → 本体基板の奥の縁と奥の棚の間の隙を
+    J_ACC の前まで → プラグの前の、線を曲げる所（plug_boxes の 2 つめ）へ上がって入る。
     カップの中で J1 から溝の下までは TB_CABLE_IN_CUP で足す（route の外）。島の線（pod_geom.route_points）と同じ考え。
 
-    2026-12-14 まで、本体基板の下（ソケットの下端と床の間 1.0）を真っすぐ奥へ通し、コブの床で FFC を横切る道
-    だった。長さしか測っておらず、形の検査に入っていなかった（左の島の線の道を直したときに気づいた）。
-    右の J_ACC は FFC と内側の壁の間にあるので、壁ぎわを通れば FFC を越えずに届く。"""
-    bx, by, _ = S.TB_BALL_CENTER
-    yb = by + tb.P().r_out + S.TB_BODY_GAP + TB_WIRE_SLOT[1] / 2
-    low = tb.body_cutout().bounding_box().min.Z
-    cw, ct = pod_geom.CABLE
-    zf = FLOOR_TOP + ct / 2
+    2026-12-15: 玉を体の手前（y −84）から体の内側の角の外の翼へ移した（open-gaps #29）。線は手前の帯を通らず、
+    翼の中のトンネルから直に壁ぎわの溝へ入る。"""
+    lo, hi_pt = _tb_slot_points()
+    zf = _tb_tunnel_z()
     w, h = plate_dims("right")
     wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
     cx = -(wi - S.POD_CHANNEL_W / 2)                       # 壁ぎわの溝の真ん中
     pcb_y = h / 2 - S.PCB_INSET_Y                          # 本体基板の手前・奥の縁
-    yf = -(pcb_y + hi - S.LEDGE_W) / 2                     # 手前の帯の真ん中
     yo = (pcb_y + hi - S.LEDGE_W) / 2                      # 奥の隙の真ん中
     ax, _ = db_to_body("right", *db_board()["parts"]["J_ACC"])
     a = plug_boxes("right")[1]
-    return [(bx, yb, low), (bx, yb, zf), (bx, yf, zf), (cx, yf, zf), (cx, yo, zf), (ax, yo, zf),
+    ys = hi_pt[1]
+    return [lo, hi_pt, (hi_pt[0], ys, zf), (cx, ys, zf), (cx, yo, zf), (ax, yo, zf),
             (ax, a[1], (a[2] + a[5]) / 2)]
 
 
@@ -403,11 +466,6 @@ def tb_cable_length():
     return S.TB_CABLE_IN_CUP + sum(math.dist(a, b) for a, b in zip(p, p[1:]))
 
 
-def tb_seat_z():
-    """カップの耳が当たる体の座面の z（体の座標）。"""
-    return min(q["pos"][2] for q in tb.body_insert_points())
-
-
 def body_part(half):
     w, h = plate_dims(half)
     x0, y0, x1, y1 = body_rect(half)
@@ -418,9 +476,10 @@ def body_part(half):
     sp = L["spine"]
     body = body + rounded_box(x0, sp[1] - S.CASE_WALL, BODY_BOTTOM, x1, y1, sp[5] + S.FLOOR_T, 4.0)
     # 親指の張り出し
-    ex0, ey0, ex1, ey1 = thumb_extension(half)
-    # 左の角は 2.0: 天板の段（壁の内側 1.0）の角が 6.0 の丸みから外へ抜けないように（壁が 1.15 残る）
-    body = body + rounded_box(ex0, ey0, BODY_BOTTOM, ex1, ey1 + 3.0, top, 12.0 if half == "right" else 2.0)
+    if half == "left":
+        ex0, ey0, ex1, ey1 = thumb_extension(half)
+        # 角は 2.0: 天板の段（壁の内側 1.0）の角が 6.0 の丸みから外へ抜けないように（壁が 1.15 残る）
+        body = body + rounded_box(ex0, ey0, BODY_BOTTOM, ex1, ey1 + 3.0, top, 2.0)
     # 中をくり抜く: プレートの下（棚を残す）
     wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
     body = body - box(-wi, -hi, PLATE_BOTTOM, wi, hi, top + 1)                      # プレートが入る
@@ -463,7 +522,7 @@ def body_part(half):
         body = body - pod_slot() - side_channel()
         body = body + channel_rib()
     if half == "right":
-        body = body - tb.body_cutout() - wire_slot() - side_channel("right")
+        body = body - wire_slot() - side_channel("right") - wing_screw_holes()
         body = body + channel_rib("right")
     # プレートを留めるボス（棚から床まで）とインサートの下穴。くり抜きのあとに足す（島の通り道に削られない）
     for x, y in case_screws(half):
@@ -482,13 +541,7 @@ def magnet_points(half):
     ym = -plate_dims(half)[1] / 2 + 2.5                 # 手前の縁の帯（プレートの縁の 2.5 内・基板の外）
     yr = (spine_layout(half)["spine"][1] + spine_layout(half)["spine"][4]) / 2
     xs = [x0 + 35, x1 - 35]
-    if half == "right":
-        # 手前の内側の磁石は、体の下へ出るカップ（と台の切り欠き）を避けて中ほどへ
-        bx = S.TB_BALL_CENTER[0]
-        keep = tb.P().r_out + S.TB_BODY_GAP + S.MAGNET[0] / 2 + 3.0 + TB_WIRE_SLOT[0] / 2
-        front = [bx + keep if abs(x - bx) < keep else x for x in xs]
-    else:
-        front = xs
+    front = xs           # 玉の受けは体の外の翼（tb_wing）にあり、体の底の下へは出ない（2026-12-15 まで右は避けていた）
     # 奥は電池の下（子基板のインサートの下穴と床の中で重ならない）
     b = spine_layout(half)["battery"]
     return [(x, ym) for x in front] + [(b[0] + 15.0, yr), (b[3] - 15.0, yr)]
@@ -591,7 +644,7 @@ def palm_part(half, deg):
     part = Pos(0, yb, 0) * extrude(Plane.XZ * poly, amount=S.PALM_D, dir=(0, 1, 0))
     # 欠き: 体の手前へ出る物の、台の高さより下の部分の外 3mm。台を体まで（gap → 0.5）寄せても当たらない
     ex0, ey0, ex1, ey1 = thumb_extension(half)
-    front = tb.body_cutout() if half == "right" else box(ex0, ey0, BODY_BOTTOM, ex1, ey1, 0)
+    front = (tb.body_cutout() + tb_wing()) if half == "right" else box(ex0, ey0, BODY_BOTTOM, ex1, ey1, 0)
     lb = ((body_to_desk(half, deg) * front) & box(x0 - 50, -300, -1, x1 + 50, 300, top(W) + 1)).bounding_box()
     ny = lb.min.Y - 3.0 - (gap - 0.5)
     if half == "left":
@@ -655,6 +708,8 @@ def print_pose(name, part):
         part = Rot(90, 0, 0) * part
     elif name == "plate":
         part = Rot(180, 0, 0) * part        # 柱が下へ出るので、上面をベッドに
+    elif name == "wing":
+        part = Rot(0, 90, 0) * part         # 体の外面に当たる平らな面（x = 体の内側の縁）をベッドに
     return Pos(0, 0, -part.bounding_box().min.Z) * part
 
 
@@ -669,6 +724,8 @@ def main(argv=None):
         if a.no_stl:
             continue
         parts = {"plate": plate_part(half), "body": body_part(half), "lid": lid_part(half)}
+        if half == "right":
+            parts["wing"] = tb_wing()
         for deg in S.TENT_SET:
             parts[f"tent{int(deg)}"] = tent_part(half, deg)
             parts[f"palm{int(deg)}"] = palm_part(half, deg)

@@ -73,7 +73,7 @@ def mocks(half):
     if half == "left":
         out.update(pod_mocks())
     if half == "right":
-        out["ball"] = Pos(*S.TB_BALL_CENTER) * Sphere(S.TB_BALL_D / 2)
+        out["ball"] = Pos(*g.tb.P().center) * Sphere(S.TB_BALL_D / 2)
         out["cup"] = g.tb.to_body(g.tb.cup())
         out["cable"] = g.tb_cable()      # センサーの線（体の中の、床に沿う区間）
     return out
@@ -119,7 +119,7 @@ def pod_mocks():
     return out
 
 
-COLORS = {"body": "#3b3f46", "plate": "#9aa3ad", "lid": "#555b63", "tent": "#c8b38a", "pcb": "#2e7d32", "sockets": "#7cb342",
+COLORS = {"body": "#3b3f46", "wing": "#5c6bc0", "plate": "#9aa3ad", "lid": "#555b63", "tent": "#c8b38a", "pcb": "#2e7d32", "sockets": "#7cb342",
           "caps": "#e8e4da", "battery": "#d84315", "db": "#1565c0", "ball": "#b0bec5", "cup": "#7e57c2", "palm": "#a1887f", "xiao": "#0d47a1",
           "ffc": "#ff8f00", "pod_pcb": "#2e7d32", "pod_sockets": "#7cb342", "pod_switches": "#bdbdbd",
           "encoder": "#455a64", "knob": "#212121", "pod_conn": "#fafafa", "pod_plug": "#fff176", "pod_screws": "#9e9e9e",
@@ -141,6 +141,8 @@ def scene(deg, gap=40.0):
         x0, _, x1, _ = g.body_rect(half)
         shift = (-x1 - gap / 2) if half == "left" else (-x0 + gap / 2)
         parts = {"body": g.body_part(half), "plate": g.plate_part(half), "lid": g.lid_part(half), **mocks(half)}
+        if half == "right":
+            parts["wing"] = g.tb_wing()
         for name, p in parts.items():
             meshes[f"{half}_{name}"] = tmesh(Pos(shift, 0, 0) * (L * p), tmp / f"{half}_{name}.stl")
         meshes[f"{half}_tent"] = tmesh(Pos(shift, 0, 0) * g.tent_part(half, deg), tmp / f"{half}_tent.stl")
@@ -177,7 +179,7 @@ def section(meshes, y, path, title):
     ax.axhline(0, color="k", lw=0.8)
     ax.autoscale()
     for kind, c in COLORS.items():
-        ax.plot([], [], color=c, lw=3, label={"body": "体", "plate": "プレート", "lid": "コブの蓋", "tent": "テントの台",
+        ax.plot([], [], color=c, lw=3, label={"body": "体", "wing": "玉の受けの翼", "plate": "プレート", "lid": "コブの蓋", "tent": "テントの台",
                                                "pcb": "本体基板", "sockets": "基板の裏の部品", "caps": "キーキャップ", "battery": "電池",
                                                "db": "子基板", "ball": "玉", "cup": "玉の受け", "palm": "手のひらの台",
                                                "xiao": "XIAO", "ffc": "FFC",
@@ -208,7 +210,7 @@ def main():
     fig.savefig(p, dpi=100)
     plt.close(fig)
     print("描いた", p)
-    for y, what in ((0.0, "ホーム段"), (S.TB_BALL_CENTER[1], "玉の中心"), (70.0, "奥のコブ"), (-150.0, "手のひらの台"),
+    for y, what in ((0.0, "ホーム段"), (g.tb.P().center[1], "玉の中心"), (70.0, "奥のコブ"), (-150.0, "手のひらの台"),
                     (-67.0, "親指の島のキー"), (-59.0, "親指の島の口"), (50.35, "本体基板の奥の縁と棚の間・線の道")):
         p = OUT / f"section_{int(deg)}_y{int(y)}.png"
         section(meshes, y, p, f"断面 y = {y:g}（{what}）・テント {deg:g}°")

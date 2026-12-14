@@ -10,6 +10,7 @@ import json
 import re
 import sys
 
+import numpy as np
 import pytest
 
 from conftest import ROOT
@@ -39,6 +40,8 @@ MOCK_PAIRS = ({"battery", "db"}, {"ball", "cup"}, {"battery", "xiao"}, {"battery
 def overlaps(half):
     """{(a, b): 重なりの体積 mm³}。刷る部品と仮部品の組み合わせ全部（体の座標）。"""
     parts = {"body": g.body_part(half), "plate": g.plate_part(half), "lid": g.lid_part(half)}
+    if half == "right":
+        parts["wing"] = g.tb_wing()
     m = r.mocks(half)
     m.pop("caps")
     out = {}
@@ -83,7 +86,7 @@ def test_the_interference_check_notices_a_tight_ball_opening(monkeypatch):
     # 玉が抜ける穴を玉より細く。ケースと玉の受けが同じ spec を読んでいないと、これが効かない（実際に起きた）
     assert g.S is g.tb.S
     monkeypatch.setattr(S, "TB_BALL_OPENING_GAP", -0.5)
-    assert overlaps("right")[("body", "ball")] > TOUCH
+    assert overlaps("right")[("wing", "ball")] > TOUCH
 
 
 def ffc_offsets():
@@ -219,16 +222,44 @@ def test_the_desk_check_notices_a_flat_keyboard():
     assert lowest_under("right", 0.0) < CUP_TO_DESK_MIN
 
 
-def test_the_magnets_keep_away_from_the_cup():
-    bx, by, _ = S.TB_BALL_CENTER
-    keep = g.tb.P().r_out + S.TB_BODY_GAP + S.MAGNET[0] / 2
-    for mx, my in g.magnet_points("right"):
-        assert ((mx - bx) ** 2 + (my - by) ** 2) ** 0.5 > keep + 2.0, (mx, my)
+def wing_insert_walls(wing=None):
+    """翼の、カップの耳のインサート 3 個の周りの肉（下穴の周り 1.2 の輪のうち、翼にある割合）。"""
+    wing = wing or g.tb_wing()
+    out = []
+    for q in g.tb.body_insert_points():
+        a, pos = np.array(q["axis"]), np.array(q["pos"])
+        depth = q["hole_depth"]
+        mid = pos + a * depth / 2
+        ring = g.Cylinder(q["hole_d"] / 2 + 1.2, depth) - g.Cylinder(q["hole_d"] / 2 + 0.05, depth + 1)
+        pl = g.Plane(origin=tuple(mid), z_dir=tuple(a))
+        ring = pl.location * ring
+        out.append((wing & ring).volume / ring.volume)
+    return out
 
 
-def test_the_cup_seat_is_the_body_bottom():
-    """体の底が 1 枚の平面（ベッドに伏せて刷れる）。カップの耳の座面が体の底と同じ高さ。"""
-    assert abs(g.tb_seat_z() - g.BODY_BOTTOM) < 1e-6, (g.tb_seat_z(), g.BODY_BOTTOM)
+@pytest.mark.slow
+def test_the_cup_ears_screw_into_the_wing():
+    """カップの耳の 3 本のネジは翼のインサートへ。インサートの周りに肉が全部ある（翼を体から別の部品にしたとき、
+    座面が体の底だった頃の前提が消えた。2026-12-15）。"""
+    walls = wing_insert_walls()
+    assert min(walls) >= 0.98, walls
+
+
+@pytest.mark.slow
+def test_the_ear_check_notices_a_wing_cut_short():
+    cut = g.tb_wing() - g.box(-1000, -1000, -1000, g.tb.P().center[0], 1000, 1000)
+    assert min(wing_insert_walls(cut)) < 0.98
+
+
+@pytest.mark.slow
+def test_the_wing_meets_the_body_on_a_wide_face():
+    """翼は体の内側の外面に面で当たる（ネジ 2 本で引き寄せる）。当たる面が 500mm² 以上・ネジの穴の周りが翼の中。"""
+    x0 = g.body_rect("right")[0]
+    face = g.tb_wing() & g.box(x0 - 0.1, -1000, -1000, x0, 1000, 1000)
+    assert face.volume / 0.1 >= 500.0, face.volume / 0.1
+    for y, z in S.TB_WING_SCREWS:
+        probe = g.Pos(x0 - 2.0, y, z) * g.Box(4.0, S.M2_INSERT_D + 2.4, S.M2_INSERT_D + 2.4)
+        assert (g.tb_wing() & probe).volume >= 0.7 * probe.volume, (y, z)
 
 
 @pytest.mark.slow
@@ -319,60 +350,88 @@ def test_the_ffc_mock_starts_at_the_ordered_connector():
         assert abs(x - (JDB[h]["x"] - 150.0)) < 1e-3 and abs(y + (JDB[h]["y"] - 100.0)) < 1e-3, h
 
 
-def cable_path():
-    """センサーの線の仮部品（体の座標・3mm 角）: カップの奥の外面のすぐ後ろを、組んだカップのいちばん下から
-    体の床の上まで。"""
-    bx, by, _ = S.TB_BALL_CENTER
-    yb = by + g.tb.P().r_out + S.TB_BODY_GAP
-    low = g.tb.body_cutout().bounding_box().min.Z
-    return g.box(bx - 1.5, yb + 0.2, low + 0.5, bx + 1.5, yb + 3.2, g.FLOOR_TOP + 1.0)
+def wing_head_hits():
+    """翼を留めるネジ（M2 なべ: 頭 φ3.8 × 1.6）の頭を、ざぐりの底に置いた仮部品が、本体基板・裏の部品・プレートに当たる体積。"""
+    xl = -(g.plate_dims("right")[0] / 2 + S.CASE_GAP - S.LEDGE_W)
+    m = r.mocks("right")
+    heads = None
+    for y, z in S.TB_WING_SCREWS:
+        h = g.Pos(xl - g.WING_HEAD_SINK + 0.8, y, z) * g.Rot(0, 90, 0) * g.Cylinder(1.9, 1.6)
+        heads = h if heads is None else heads + h
+    return {"pcb": (heads & m["pcb"]).volume, "sockets": (heads & m["sockets"]).volume,
+            "plate": (heads & g.plate_part("right")).volume, "body": (heads & g.body_part("right")).volume}
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("deg", S.TENT_SET)
-def test_the_sensor_cable_has_a_way_into_the_body(deg):
-    """線が通る 3mm 角の道を、体・台・カップのどれも塞がない（体にだけ溝を開け、台の天板が線を挟んでいた）。"""
-    c = cable_path()
-    L = g.body_to_desk("right", deg)
-    hits = {"body": (g.body_part("right") & c).volume,
-            "tent": (g.tent_part("right", deg) & (L * c)).volume,
-            "cup": (r.mocks("right")["cup"] & c).volume}
+def test_the_wing_screw_heads_have_room():
+    hits = wing_head_hits()
     assert all(v <= TOUCH for v in hits.values()), hits
 
 
 @pytest.mark.slow
-def test_the_cable_check_notices_a_stand_without_the_slot(monkeypatch):
+def test_the_head_check_notices_a_shallow_counterbore(monkeypatch):
+    monkeypatch.setattr(g, "WING_HEAD_SINK", 0.0)
+    assert wing_head_hits()["pcb"] > TOUCH
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", S.TENT_SET)
+def test_the_sensor_cable_clears_the_stand_and_the_wing(deg):
+    """線の道（tb_cable）を、傾けの台と翼のどちらも塞がない（翼の溝とトンネルが線を通す）。"""
+    c = g.tb_cable()
+    L = g.body_to_desk("right", deg)
+    hits = {"tent": (g.tent_part("right", deg) & (L * c)).volume, "wing": (g.tb_wing() & c).volume}
+    assert all(v <= TOUCH for v in hits.values()), hits
+
+
+@pytest.mark.slow
+def test_the_cable_check_notices_a_wing_without_the_slot(monkeypatch):
     monkeypatch.setattr(g, "wire_slot", lambda: g.box(0, 0, 0, 0.1, 0.1, 0.1))
-    L = g.body_to_desk("right", S.TENT_DEG)
-    assert (g.tent_part("right", S.TENT_DEG) & (L * cable_path())).volume > TOUCH
+    assert (g.tb_wing() & g.tb_cable()).volume > TOUCH
 
 
-def support_shares(deg, az=None):
-    """傾けた右の体で、玉の重さを 3 つの支持球が受け持つ割合（静的なつり合い）。"""
-    import numpy as np
-    p = g.math.radians(S.TB_SUPPORT_POLAR_DEG)
+def support_shares(deg, polar=None, az=None, push=0.0, side=None, p=None):
+    """傾けた右の体で、玉にかかる力を 3 つの支持球が受け持つ割合（静的なつり合い・カップの座標）。
+    力 = 重さ（机の下向き）＋親指が軸に沿って押し込む力 push（重さの倍数）＋その摩擦 0.5 × push の横向き side（方位°）。"""
+    p = p or g.tb.P()
+    polar = polar or S.TB_SUPPORT_POLAR_DEG
     az = az or S.TB_SUPPORT_AZ_DEG
-    n = np.array([[g.math.sin(p) * g.math.cos(g.math.radians(a)), g.math.sin(p) * g.math.sin(g.math.radians(a)),
-                   -g.math.cos(p)] for a in az]).T
-    d = g.math.radians(deg)
+    n = np.array([g.tb.unit(po, a) for po, a in zip(polar, az, strict=True)]).T
     # 右の体は内側（−x）が上がる。体の座標で見た重力は +x へ傾く（body_to_desk の向きと同じ）
-    down = (g.body_to_desk("right", deg).inverse() * g.Pos(0, 0, -1)).position \
-        - (g.body_to_desk("right", deg).inverse() * g.Pos(0, 0, 0)).position
-    gvec = np.array([down.X, down.Y, down.Z])
-    assert abs(gvec[0] - g.math.sin(d)) < 1e-6
-    f = np.linalg.solve(n, gvec)
+    L = g.body_to_desk("right", deg).inverse()
+    down = (L * g.Pos(0, 0, -1)).position - (L * g.Pos(0, 0, 0)).position
+    gb = np.array([down.X, down.Y, down.Z])
+    assert abs(gb[0] - g.math.sin(g.math.radians(deg))) < 1e-6
+    R = np.array([g.tb._rotate(p, e) for e in ((1, 0, 0), (0, 1, 0), (0, 0, 1))]).T   # カップ → 体
+    F = R.T @ gb + push * np.array([0.0, 0.0, -1.0])
+    if side is not None:
+        F = F + 0.5 * push * np.array([g.math.cos(g.math.radians(side)), g.math.sin(g.math.radians(side)), 0.0])
+    f = np.linalg.solve(n, F)
     return f / f.sum()
 
 
 @pytest.mark.parametrize("deg", S.TENT_SET)
 def test_every_support_carries_the_ball_when_tilted(deg):
-    """傾けても 3 点とも玉を受ける（1 点が浮くと玉がカップの内面に寄りかかり、レンズとの距離が押し方で変わる）。"""
-    # 下限 8%: 0 で玉が浮く。親指で押す力の揺れのぶん余裕を取る（35° で 10.0%・22° で 19.9%）
+    """傾けても 3 点とも玉を受ける（1 点が浮くと玉がカップの内面に寄りかかり、レンズとの距離が押し方で変わる）。
+    軸を親指の側へ倒したので（TB_AXIS_TILT_DEG）、重さはカップの横へ寄る。下限 8%（親指の力の揺れの分）。"""
     assert min(support_shares(deg)) >= 0.08, support_shares(deg)
 
 
+@pytest.mark.parametrize("deg", S.TENT_SET)
+def test_every_support_carries_the_ball_under_the_thumb(deg):
+    """親指で軸に沿って重さの 1〜2 倍押し込み、摩擦（0.5）で横へ引いても 3 点とも受ける（どの向きに転がしても）。"""
+    worst = min(min(support_shares(deg, push=k, side=a)) for k in (1.0, 2.0) for a in range(0, 360, 15))
+    assert worst >= 0.05, worst
+
+
 def test_the_support_check_notices_the_old_directions():
-    assert min(support_shares(35.0, az=(90.0, 210.0, 330.0))) < 0.08
+    # 以前の向き（真下から 45° に 3 点）のまま軸を倒すと、重さが 3 点の外へ出る
+    assert min(support_shares(35.0, polar=(45.0, 45.0, 45.0))) < 0.08
+
+
+def test_the_thumb_check_notices_low_supports():
+    assert min(min(support_shares(28.0, polar=(60.0, 45.0, 45.0), push=k, side=a))
+               for k in (1.0, 2.0) for a in range(0, 360, 15)) < 0.05
 
 
 @pytest.mark.slow
@@ -467,14 +526,15 @@ def test_the_sensor_cable_has_a_clear_route():
 
 
 @pytest.mark.slow
-def test_the_sensor_route_check_notices_a_blocking_boss(monkeypatch):
-    monkeypatch.setattr(S, "CASE_SCREW_X", {**S.CASE_SCREW_X, "right": (-70.0, 0.0, 70.0)})
+def test_the_sensor_route_check_notices_a_blocked_channel(monkeypatch):
+    # 壁ぎわの溝を彫らないと、体が線を塞ぐ
+    monkeypatch.setattr(g, "side_channel", lambda half: g.box(0, 0, 0, 0.1, 0.1, 0.1))
     assert sensor_cable_hits()["body"] > TOUCH
 
 
 @pytest.mark.slow
 def test_the_sensor_route_check_notices_the_old_route_under_the_board(monkeypatch):
-    bx, by, _ = S.TB_BALL_CENTER
+    bx = -55.0   # 以前の玉の中心の x（本体基板の下を通っていたころの道）
     old = [(bx, -50.35, g.FLOOR_TOP + 0.8), (bx, 50.35, g.FLOOR_TOP + 0.8)]
     monkeypatch.setattr(g, "tb_route_points", lambda: [(0, 0, 0)] + old)
     assert sensor_cable_hits()["sockets"] > TOUCH

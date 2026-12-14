@@ -150,8 +150,8 @@ def measure(mesh, board, p=g.P()):
     """カップの形から測る: 支持球の中心 3 つ・カップの底（シムの当たる面）の z・インサートの下穴の深さ。
     支持点の向きと基板の穴の位置は**意図**（spec と基板の実物）から取り、そこに形があるかを突く。"""
     sup = []
-    for az in S.TB_SUPPORT_AZ_DEG:
-        u = np.array(g.unit(S.TB_SUPPORT_POLAR_DEG, az))
+    for polar, az in zip(S.TB_SUPPORT_POLAR_DEG, S.TB_SUPPORT_AZ_DEG, strict=True):
+        u = np.array(g.unit(polar, az))
         t = first_hit(mesh, (0, 0, 0), u)                      # 穴の底（空洞から穴を通って）
         sup.append(u * (t - S.TB_SUPPORT_D / 2))
     bottoms, depths = [], []
@@ -306,7 +306,7 @@ def test_three_supports_below_the_equator_120_degrees_apart(sockets):
     _check_supports(sockets)
 
 
-@pytest.mark.parametrize("broken", [dict(sup_az=(90.0, 150.0, 330.0)), dict(sup_polar=85.0)],
+@pytest.mark.parametrize("broken", [dict(sup_az=(90.0, 150.0, 330.0)), dict(sup_polar=(85.0, 65.0, 65.0))],
                          ids=["bunched", "above_equator"])
 def test_the_support_check_notices_bad_supports(board, tmp_path_factory, broken):
     mesh = _mesh(g.cup(g.P(**broken), board), tmp_path_factory, "bad")
@@ -514,18 +514,27 @@ def test_the_flange_and_the_body_inserts(built):
 # 8. 体の座標: 球の頂上と耳の座面・体の切り欠きが組んだ物を全部含む
 # ---------------------------------------------------------------------------
 def test_the_ball_and_the_flange_seat_sit_where_the_body_expects(built):
-    """球の頂上は球の中心＋55/2（Perixx の直径）。耳の座面（体の底に揃える面）は中心 −1.0。
-    頂上はキートップの高さの近く（プレート上面 +12〜+18）に置く（親の決定 2026-12-14: +15.7）。"""
-    bb = g.to_body(built["mocks"]["ball"]).bounding_box()
-    assert bb.max.Z == pytest.approx(S.TB_BALL_CENTER[2] + BALL_D / 2, abs=0.01)
-    assert 12.0 <= bb.max.Z <= 18.0, f"球の頂上がプレート上面 {bb.max.Z:+.1f}"
-    _check_seat(g.body_insert_points(built["p"]))
-    assert (bb.center().X, bb.center().Y) == pytest.approx(S.TB_BALL_CENTER[:2], abs=0.01)
+    """球は親指から決めた所にある（spec の TB_THUMB_TURN_DEG・TB_THUMB_Z・TB_AXIS_TILT_DEG・open-gaps #29）:
+    球の面で軸が通る点（軸の頂）が、休めた親指を付け根のまわりに回した先。その点は付け根から楽に押せる距離
+    （THUMB_BAND）にあり、高さはスペースのキャップの上面の近く（プレート上面 +8〜+16）。耳の座面は軸に垂直な 1 枚の面。"""
+    p = built["p"]
+    ball = g.to_body(built["mocks"]["ball"])
+    c = ball.bounding_box().center()
+    assert (c.X, c.Y, c.Z) == pytest.approx(p.center, abs=0.01)
+    top = np.array(p.center) + BALL_D / 2 * np.array(p.axis)
+    assert top == pytest.approx(np.array(p.top), abs=0.01)
+    d = g.hand.dist("right", top[:2])
+    # 付け根に近すぎない（Trudeau 2012 の下限）・休めた親指より遠くない（伸ばしきらない）
+    assert S.THUMB_BAND[0] <= d <= g.hand.reach() + 0.01, f"軸の頂が親指の付け根から {d:.1f}mm"
+    assert 8.0 <= top[2] <= 16.0, f"軸の頂がプレート上面 {top[2]:+.1f}"
+    _check_seat(g.body_insert_points(p))
 
 
-def _check_seat(points):
-    seat = {round(q["pos"][2], 3) for q in points}
-    assert seat == {round(S.TB_BALL_CENTER[2] + S.TB_CUP_RIM, 3)}, f"耳の座面 {seat}"
+def _check_seat(points, p=None):
+    """耳の座面（インサートの穴の中心）が、球の中心から軸に沿って TB_CUP_RIM の面に揃う。"""
+    p = p or g.P()
+    seat = {round(float(np.dot(np.array(q["pos"]) - np.array(p.center), np.array(p.axis))), 3) for q in points}
+    assert seat == {round(S.TB_CUP_RIM, 3)}, f"耳の座面 {seat}"
 
 
 def test_the_seat_check_notices_a_moved_rim():

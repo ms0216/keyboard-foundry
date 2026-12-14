@@ -46,7 +46,7 @@ def sheet(half):
     ax.plot([hx], [0], "+", color="#c00", ms=14, mew=1.2)
     ax.text(hx, 3, "手の中心（ホーム段）", ha="center", fontsize=7, color="#c00")
     if half == "right":
-        bx, by, _ = S.TB_BALL_CENTER
+        bx, by, _ = g.tb.P().center
         ax.add_patch(Circle((bx, by), S.TB_BALL_D / 2, fill=True, fc="#fff3c4", ec="#a07800", lw=1.0))
         ax.plot([bx], [by], "+", color="#a07800", ms=10)
         ax.text(bx, by - 4, f"玉 φ{S.TB_BALL_D:g}\n中心 ({bx:g}, {by:g})", ha="center", va="top", fontsize=7)

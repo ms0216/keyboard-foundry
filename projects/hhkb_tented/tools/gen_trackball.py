@@ -11,7 +11,8 @@ M2 熱圧入インサートへ**下から**留める。球は上へ抜ける（�
 座標は 2 つ:
   カップの座標 … 球の中心が原点・露出の向き（軸）が +z。**刷る向きもこれ**（底が下・縁が上）。
   体の座標     … x 右・y 奥・z はプレートの法線で上。原点はプレート上面のキー領域の中心。
-                  カップの座標を y 軸まわりに TB_TILT_DEG だけ内側（−x）へ倒し、TB_BALL_CENTER へ移す。
+                  カップの座標の +z（軸）を、プレートの面の向き TB_AXIS_DIR_DEG の側へ TB_AXIS_TILT_DEG 倒し、
+                  球の中心（ball_center: 親指から導く）へ移す。
 
 親（体の生成器）が呼ぶもの:
   body_cutout()        … 体から引く立体（体の座標）。カップの外形＋隙・球の抜ける筒・インサートの下穴
@@ -30,7 +31,7 @@ import re
 import sys
 from pathlib import Path
 
-from build123d import Box, Cylinder, Location, Polygon, Pos, Rot, Sphere, export_stl, extrude
+from build123d import Box, Cylinder, Location, Plane, Polygon, Pos, Rot, Sphere, export_stl, extrude
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -39,6 +40,9 @@ from foundry.project import load             # noqa: E402
 
 PROJ = load("hhkb_tented")
 S = PROJ.spec
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hand                                  # noqa: E402  親指の付け根と届く所（球の位置はここから）
+hand.share(PROJ)
 OUT = BUILD / "hhkb_tented" / "trackball"
 EPS = 0.01
 
@@ -126,11 +130,13 @@ def read_board(path=None):
 @dataclasses.dataclass(frozen=True)
 class P:
     ball_d: float = S.TB_BALL_D
-    tilt: float = S.TB_TILT_DEG
-    center: tuple = S.TB_BALL_CENTER
+    tilt: float = S.TB_AXIS_TILT_DEG
+    tilt_dir: float = S.TB_AXIS_DIR_DEG
+    turn: float = S.TB_THUMB_TURN_DEG
+    thumb_z: float = S.TB_THUMB_Z
     sup_d: float = S.TB_SUPPORT_D
     sup_hole_d: float = S.TB_SUPPORT_HOLE_D
-    sup_polar: float = S.TB_SUPPORT_POLAR_DEG
+    sup_polar: tuple = S.TB_SUPPORT_POLAR_DEG
     sup_az: tuple = S.TB_SUPPORT_AZ_DEG
     gap: float = S.TB_CUP_GAP
     wall: float = S.TB_CUP_WALL
@@ -175,6 +181,19 @@ class P:
     @property
     def z_bottom(self):        # カップの底面（シムが当たる面・刷るときの床）
         return self.z_pcb_back + self.shim
+
+    @property
+    def axis(self):            # 球の軸（体の座標・単位ベクトル）
+        return _rotate(self, (0.0, 0.0, 1.0))
+
+    @property
+    def top(self):             # 軸の頂（球の面で軸が通る点）= 親指を回した先（体の座標）
+        x, y = hand.arc("right", self.turn)
+        return (x, y, self.thumb_z)
+
+    @property
+    def center(self):          # 球の中心（体の座標）
+        return tuple(t - self.r * a for t, a in zip(self.top, self.axis))
 
     @property
     def r_ear(self):           # 耳の穴の中心の半径
@@ -274,17 +293,30 @@ def ear_holes(p):
 def support_sockets(p):
     """支持球の圧入穴。軸は球の中心を向き、底は球の面から支持球 1 個ぶん外（＝止まった球の中心が原点）。"""
     out = None
-    for az in p.sup_az:
-        u = unit(p.sup_polar, az)
+    for polar, az in zip(p.sup_polar, p.sup_az, strict=True):
+        u = unit(polar, az)
         depth_end = p.r + p.sup_d              # 穴の底（中心から）
         start = p.r_in - 2.0                   # 空洞の中から
         length = depth_end - start
         mid = (start + depth_end) / 2
         c = Cylinder(p.sup_hole_d / 2, length)
         # +z の円柱を u へ向ける: y 軸まわりに (180 − polar)、z 軸まわりに az
-        h = Pos(u[0] * mid, u[1] * mid, u[2] * mid) * Rot(0, 0, az) * Rot(0, 180 - p.sup_polar, 0) * c
+        h = Pos(u[0] * mid, u[1] * mid, u[2] * mid) * Rot(0, 0, az) * Rot(0, 180 - polar, 0) * c
+        if polar > TEARDROP_FROM:
+            # 横に近い穴は上側をしずく形に（45° の屋根。刷る向きの上 = カップの +z）
+            r = p.sup_hole_d / 2
+            up = [0.0 - u[2] * k for k in u]
+            up[2] += 1.0
+            n = math.sqrt(sum(v * v for v in up))
+            up = [v / n for v in up]
+            xd = (up[1] * u[2] - up[2] * u[1], up[2] * u[0] - up[0] * u[2], up[0] * u[1] - up[1] * u[0])
+            pl = Plane(origin=(u[0] * mid, u[1] * mid, u[2] * mid), x_dir=xd, z_dir=u)
+            h += pl.location * Pos(0, r / math.sqrt(2), 0) * Rot(0, 0, 45) * Box(r, r, length)
         out = h if out is None else out + h
     return out
+
+
+TEARDROP_FROM = 50.0   # 真下からこの角より横の支持の穴は上側をしずく形にする（それより下向きの穴は支え無しで刷れる）
 
 
 def cup(p=P(), board=None):
@@ -327,8 +359,8 @@ def mocks(p=P(), board=None, shim=None):
     zb = p.z_bottom - s                       # 基板の裏 B（球の側）
     zf = zb - b.thickness                     # 基板の表 F
     out = {"ball": Sphere(p.r)}
-    for i, az in enumerate(p.sup_az):
-        u = unit(p.sup_polar, az)
+    for i, (polar, az) in enumerate(zip(p.sup_polar, p.sup_az, strict=True)):
+        u = unit(polar, az)
         d = p.r + p.sup_d / 2
         out[f"support{i}"] = Pos(u[0] * d, u[1] * d, u[2] * d) * Sphere(p.sup_d / 2)
     # 基板: 外形は角丸の矩形（4 隅を写す）、穴と U1 の切り欠きを抜く
@@ -374,8 +406,17 @@ def screw_engagement(p=P(), shim=None):
 # ---------------------------------------------------------------------------
 # 体の座標へ・親が呼ぶもの
 # ---------------------------------------------------------------------------
+def _rotate(p, v):
+    """カップの座標の向き → 体の座標の向き: z 軸まわりに −dir・y 軸まわりに tilt・z 軸まわりに dir（軸を dir の側へ倒す）。"""
+    d, t = math.radians(p.tilt_dir), math.radians(p.tilt)
+    x, y, z = v
+    x, y = x * math.cos(-d) - y * math.sin(-d), x * math.sin(-d) + y * math.cos(-d)
+    x, z = x * math.cos(t) + z * math.sin(t), -x * math.sin(t) + z * math.cos(t)
+    return (x * math.cos(d) - y * math.sin(d), x * math.sin(d) + y * math.cos(d), z)
+
+
 def body_location(p=P()):
-    return Pos(*p.center) * Rot(0, -p.tilt, 0)
+    return Pos(*p.center) * Rot(0, 0, p.tilt_dir) * Rot(0, p.tilt, 0) * Rot(0, 0, -p.tilt_dir)
 
 
 def to_body(shape, p=P()):
@@ -383,9 +424,7 @@ def to_body(shape, p=P()):
 
 
 def _vec_to_body(p, v, point=True):
-    t = math.radians(-p.tilt)
-    x, y, z = v
-    x, z = x * math.cos(t) + z * math.sin(t), -x * math.sin(t) + z * math.cos(t)
+    x, y, z = _rotate(p, v)
     if point:
         return (x + p.center[0], y + p.center[1], z + p.center[2])
     return (x, y, z)
@@ -527,8 +566,8 @@ def render_top(parts, out_png, p=P()):
     for q in body_insert_points(p):
         ax.add_patch(Circle(q["pos"][:2], p.insert_d / 2, color="k"))
         ax.add_patch(Circle(q["pos"][:2], p.ear_w / 2, fill=False, edgecolor="k", linewidth=0.6))
-    for i, az in enumerate(p.sup_az):
-        u = unit(p.sup_polar, az)
+    for i, (polar, az) in enumerate(zip(p.sup_polar, p.sup_az, strict=True)):
+        u = _rotate(p, unit(polar, az))
         d = p.r + p.sup_d / 2
         ax.add_patch(Circle((cx + u[0] * d, cy + u[1] * d), p.sup_d / 2, color=COLORS["support"],
                             label="支持球" if i == 0 else None))
@@ -537,7 +576,7 @@ def render_top(parts, out_png, p=P()):
     ax.set_ylim(cy - p.r_ear - 8, ph / 2 + 5)
     ax.grid(True, linewidth=0.3)
     ax.legend(fontsize=8, loc="upper right")
-    ax.set_title(f"上から（体の座標・傾き {p.tilt}°）: 黒丸 = 体の M2 インサート・破線 = センサー基板と下の逃げ", fontsize=10)
+    ax.set_title(f"上から（体の座標・軸の傾き {p.tilt}°）: 黒丸 = 体の M2 インサート・破線 = センサー基板と下の逃げ", fontsize=10)
     fig.tight_layout()
     fig.savefig(out_png)
     plt.close(fig)
@@ -556,7 +595,7 @@ def main():
           f"・耳の穴の半径 {p.r_ear:.1f}")
     print(f"レンズ基準面 z={p.z_lens:.2f}・基板の裏 {p.z_pcb_back:.2f}・カップの底 {p.z_bottom:.2f}（シム {p.shim}）")
     print(f"センサーのネジ: インサートにかかる {eng:.2f}・下穴の底まで {spare:.2f}")
-    print(f"いちばん下（カップの座標）{lowest_z(p, b):.2f} → 体の座標 z={p.center[2] + lowest_z(p, b):.2f}（傾き 0 のとき）")
+    print(f"いちばん下（カップの座標）{lowest_z(p, b):.2f} → 体の座標 z={p.center[2] + lowest_z(p, b):.2f}（軸が傾いていないとき）")
     for q in body_insert_points(p):
         print("体のインサート", tuple(round(v, 2) for v in q["pos"]), "軸", tuple(round(v, 3) for v in q["axis"]))
     if a.no_stl:
