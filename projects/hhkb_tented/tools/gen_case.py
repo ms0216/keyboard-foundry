@@ -189,7 +189,7 @@ def interior(half):
     """体の中（体の座標）。トレイは本体基板の下面から雄雌のスペーサー（TRAY_STANDOFF_L）で吊った小さな板で、子基板だけを
     載せる。子基板は XIAO の上面が天井（CEIL）に来る高さでトレイのボスに載り、J_DB の真下（FFC は下へ折れるだけ）で、
     XIAO の USB を奥の壁へ。トレイの外形は、子基板（TRAY_MARGIN 外）と、子基板の真ん中にいちばん近い吊るネジ 2 つ
-    （MOUNTS のうち子基板の手前の縁から TRAY_REACH より奥のもの・半径 TRAY_MOUNT_R）の凸包を、壁の内面の TRAY_TO_WALL 内で切った形。電池は底板に載る（battery）。
+    （MOUNTS のうち子基板の手前の縁から TRAY_REACH より奥で、スペーサーが子基板を貫かないもの・半径 TRAY_MOUNT_R）の凸包を、壁の内面の TRAY_TO_WALL 内で切った形。電池は底板に載る（battery）。
     返り値: db・tray（z0, z1, 多角形）・mounts [(x, y)]"""
     w, h = plate_dims(half)
     hi = h / 2 + S.CASE_GAP
@@ -203,7 +203,9 @@ def interior(half):
     db = (dx0, dy1 - dl, db_top - S.PCB_T, dx0 + dw, dy1, db_top)
     m, r = S.TRAY_MARGIN, S.TRAY_MOUNT_R
     cx, cy = (db[0] + db[3]) / 2, (db[1] + db[4]) / 2
-    near = [p for p in S.MOUNTS[half] if p[1] >= db[1] - S.TRAY_REACH]
+    g = S.TRAY_STANDOFF_D / 2 + S.FLOOR_CLEAR      # スペーサーは子基板を貫けない（子基板の外形からこれだけ離れたねじだけ）
+    near = [p for p in S.MOUNTS[half] if p[1] >= db[1] - S.TRAY_REACH
+            and not (db[0] - g < p[0] < db[3] + g and db[1] - g < p[1] < db[4] + g)]
     mounts = sorted(near, key=lambda p: math.hypot(p[0] - cx, p[1] - cy))[:2]
     pts = [(x, y) for x in (db[0] - m, db[3] + m) for y in (db[1] - m, db[4] + m)]
     pts += [(x + r * math.cos(k * math.pi / 4), y + r * math.sin(k * math.pi / 4)) for x, y in mounts for k in range(8)]
@@ -384,6 +386,41 @@ def plug_part(half):
 DB_BOSS_D = 5.6     # HHKB の DB_BOSS_D（インサート φ3.2 の周りに 1.2）
 
 
+def pwr_switch(half):
+    """電源スイッチの本体の箱（体の座標・x0, y0, z0, x1, y1, z1）。XIAO の真下でトレイの上面に寝かせ、面（+y）を奥の壁の
+    内面から PWR_SW_TO_WALL に置く。つまみは面の真ん中から +y へ出る。"""
+    w, d, h = S.PWR_SW
+    hi = plate_dims(half)[1] / 2 + S.CASE_GAP
+    x, z0 = xiao_x(half), interior(half)["tray"][1]
+    y1 = hi - S.PWR_SW_TO_WALL
+    return (x - w / 2, y1 - d, z0, x + w / 2, y1, z0 + h)
+
+
+def pwr_switch_part(half):
+    """電源スイッチの仮部品（体の座標）: 本体・つまみ（ストロークの両端を包む）・背面の端子と線の付け根。"""
+    b = pwr_switch(half)
+    x, z = (b[0] + b[3]) / 2, (b[2] + b[5]) / 2
+    k, out, travel = S.PWR_SW_KNOB
+    kw = (k + travel) / 2
+    tw, tl = S.PWR_SW_TAIL
+    return (box(b[0], b[1], b[2] + EPS, b[3], b[4], b[5])
+            + box(x - kw, b[4] - EPS, z - k / 2, x + kw, b[4] + out, z + k / 2)
+            + box(x - tw / 2, b[1] - tl, b[2] + EPS, x + tw / 2, b[1] + EPS, b[5]))
+
+
+def pwr_switch_holder(half):
+    """トレイの上の電源スイッチの受け（体の座標）。本体を左右と上から PWR_SW_RIB の壁で抱え、背面の左右の端を爪で押さえる。
+    前後は抜けていて、スイッチは奥の口から差す（端子は爪の間を抜ける）。付けたあとは奥の壁が抜け止め。"""
+    b = pwr_switch(half)
+    f, r = S.PWR_SW_FIT, S.PWR_SW_RIB
+    z1 = interior(half)["tray"][1]
+    hi = plate_dims(half)[1] / 2 + S.CASE_GAP
+    y0, y1 = b[1] - f - r, hi - S.TRAY_TO_WALL
+    x0, x1, top = b[0] - f, b[3] + f, b[5] + f
+    lips = box(x0, y0, z1 - EPS, x0 + S.PWR_SW_LIP, b[1] - f, top) + box(x1 - S.PWR_SW_LIP, y0, z1 - EPS, x1, b[1] - f, top)
+    return box(x0 - r, y0, z1 - EPS, x1 + r, y1, top + r) - box(x0, y0 - 1, z1, x1, y1 + 1, top) + lips
+
+
 def tray_part(half):
     """トレイ（体の座標）。板・子基板のボス（インサートを上から）・吊るネジの穴（下からのざぐり）。
     刷る向きは板を下（ボスが上へ立つ）。"""
@@ -396,7 +433,7 @@ def tray_part(half):
             - cyl(x, y, d[2] - (S.TB_INSERT_L + S.TB_INSERT_EXTRA), d[2] + 1, S.M2_INSERT_D)
     for x, y in L["mounts"]:
         tray = tray - cyl(x, y, z0 - 1, z1 + 1, S.M2_CLEAR_D) - cyl(x, y, z0 - 1, z0 + S.TRAY_T / 2, S.TB_CBORE_D)
-    return tray
+    return tray + pwr_switch_holder(half)
 
 
 # ---------------------------------------------------------------------------
@@ -688,12 +725,12 @@ def body_part(half, deg):
         body = body + (boss & shell_outer)
         body = body - cyl(x, y, S.BASE_PAD[1] - 1, S.BASE_PAD[1] + ins, S.M2_INSERT_D)
         body = body - cyl(x, y, S.BASE_T - 1, S.BASE_PAD[1], S.BASE_PAD[0] + 0.4)     # 底板のねじの台が入る所
-    # 奥の壁: USB の口（XIAO の中心）と、その真下（子基板の下・子基板のボスの間）の電源スイッチの穴
-    I = interior(half)
-    d = I["db"]
+    # 奥の壁: USB の口（XIAO の中心）と、その真下（トレイの上の受け）の電源スイッチのつまみの口
+    d = interior(half)["db"]
     ux = xiao_x(half)
     uz = d[5] + S.XIAO_H / 2
-    sz = (I["tray"][1] + d[2]) / 2
+    sw = pwr_switch(half)
+    sz = (sw[2] + sw[5]) / 2
     for (hw, hh), z in ((S.USB_HOLE, uz), (S.PWR_SWITCH_HOLE, sz)):
         body = body - L * box(ux - hw / 2, hi - 1, z - hh / 2, ux + hw / 2, hi + S.CASE_WALL + 1, z + hh / 2)
     if half == "right":

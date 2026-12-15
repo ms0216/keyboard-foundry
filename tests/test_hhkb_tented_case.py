@@ -39,7 +39,11 @@ MOCK_PAIRS = ({"battery", "db"}, {"ball", "cup"}, {"ball", "battery"}, {"battery
               {"sensor", "pcb"}, {"sensor", "sockets"}, {"sensor", "battery"}, {"sensor", "tray"}, {"sensor", "db"},
               # 左の角の部品と本体の基板・電池・トレイ
               *({a, k} for a in ("pod_pcb", "pod_sockets", "pod_screws", "encoder", "pod_plug", "pod_conn")
-                for k in ("pcb", "sockets", "battery", "tray", "db")))
+                for k in ("pcb", "sockets", "battery", "tray", "db")),
+              # 電源スイッチ（トレイの受けに入る・隙 PWR_SW_FIT）とトレイを吊るスペーサー
+              *({"pwr_sw", k} for k in ("tray", "db", "xiao", "plug", "ffc", "battery", "sockets", "cable", "standoffs")),
+              *({"standoffs", k} for k in ("db", "xiao", "plug", "ffc", "battery", "cable", "cup", "sensor",
+                                           "pod_pcb", "pod_sockets", "pod_screws", "encoder", "pod_plug", "pod_conn")))
 
 
 def overlaps(half, deg):
@@ -348,6 +352,69 @@ def test_the_usb_check_notices_a_small_hole(monkeypatch):
     monkeypatch.setattr(S, "USB_HOLE", (8.0, 4.0))
     with pytest.raises(AssertionError):
         test_the_usb_plug_reaches_the_xiao("left")
+
+
+@pytest.mark.parametrize("half", HALVES)
+def test_the_power_switch_knob_reaches_outside(half):
+    """電源スイッチのつまみが奥の壁の外面から 1.0 以上出る（HHKB の要求）。"""
+    b = g.pwr_switch(half)
+    hi = g.plate_dims(half)[1] / 2 + S.CASE_GAP
+    out = b[4] + S.PWR_SW_KNOB[1] - (hi + S.CASE_WALL)
+    assert out >= 1.0, (half, round(out, 2))
+
+
+def test_the_knob_check_notices_a_switch_far_from_the_wall(monkeypatch):
+    monkeypatch.setattr(S, "PWR_SW_TO_WALL", 1.0)
+    with pytest.raises(AssertionError):
+        test_the_power_switch_knob_reaches_outside("left")
+
+
+def slide_hits(half, deg, step=1.5):
+    """トレイ（子基板・XIAO・電源スイッチ・J_ACC のプラグごと）を手前へ PWR_SW_SLIDE ずらした所から奥へ滑らせて付けるあいだ、
+    動かない物（体・本体基板・裏の部品・スペーサー・玉や角の部品）に当たる体積 {(ずらし, 相手): mm³}。FFC と線は撓むので、
+    電池は底板と一緒に後から入るので見ない。"""
+    m = r.mocks(half, deg)
+    moving = ("tray", "db", "xiao", "pwr_sw", "plug")
+    still = {"body": g.body_part(half, deg)}
+    still.update({k: v for k, v in m.items() if k not in moving + ("ffc", "cable", "battery", "caps")})
+    L = g.to_desk(half, deg)
+    unit = None
+    for k in moving:      # 体の座標へ戻さずに、机の座標での体の −y の向きへずらす
+        unit = m[k] if unit is None else unit + m[k]
+    dy = np.array(g.desk_dir(half, deg, (0.0, -1.0, 0.0)))
+    out = {}
+    s = step
+    while s <= S.PWR_SW_SLIDE + 1e-9:
+        moved = Location(tuple(dy * s)) * unit
+        for k, v in still.items():
+            try:
+                x = moved & v
+                vol = 0.0 if x is None else x.volume
+            except Exception:
+                vol = float("inf")
+            if vol > TOUCH:
+                out[(round(s, 1), k)] = round(vol, 2)
+        s += step
+    return out
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", DEGS)
+@pytest.mark.parametrize("half", HALVES)
+def test_the_tray_slides_in_with_the_power_switch(half, deg):
+    """トレイは、電源スイッチのつまみの先が奥の壁の内面より手前にある所（PWR_SW_SLIDE 手前）から、何にも当たらずに奥へ
+    滑らせて付けられる（下から上げる途中でつまみが壁に当たらない）。外すときは逆。"""
+    b = g.pwr_switch(half)
+    hi = g.plate_dims(half)[1] / 2 + S.CASE_GAP
+    assert b[4] + S.PWR_SW_KNOB[1] - S.PWR_SW_SLIDE < hi - 0.5, "滑らせる長さが足りない（つまみが壁の内面に掛かる）"
+    hits = slide_hits(half, deg)
+    assert not hits, f"{half} {deg:g}°: {hits}"
+
+
+@pytest.mark.slow
+def test_the_slide_check_notices_a_small_knob_hole(monkeypatch):
+    monkeypatch.setattr(S, "PWR_SWITCH_HOLE", (1.0, 1.0))
+    assert any(k == "body" for _, k in slide_hits("left", S.TENT_DEG))
 
 
 # ---------------------------------------------------------------------------

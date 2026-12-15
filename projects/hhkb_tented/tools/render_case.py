@@ -68,6 +68,12 @@ def mocks(half, deg=S.TENT_DEG):
     out["ffc"] = down + top + under
     out["plug"] = g.plug_part(half)       # J_ACC に挿したプラグと線の逃げ
     out["tray"] = g.tray_part(half)
+    out["pwr_sw"] = g.pwr_switch_part(half)
+    so = None
+    for x, y in I["mounts"]:        # トレイを吊るスペーサー（本体基板の下面 → トレイの上面）
+        c = g.cyl(x, y, I["tray"][1] + g.EPS, g.PCB_BOTTOM - g.EPS, S.TRAY_STANDOFF_D)
+        so = c if so is None else so + c
+    out["standoffs"] = so
     if half == "right":
         p = g.tb.P(deg=deg)
         out["ball"] = Pos(*p.center) * Sphere(S.TB_BALL_D / 2)
@@ -125,15 +131,15 @@ COLORS = {"body": "#3b3f46", "base": "#6d4c41", "plate": "#9aa3ad", "tray": "#8d
           "caps": "#e8e4da", "battery": "#d84315", "db": "#1565c0", "ball": "#b0bec5", "cup": "#7e57c2", "xiao": "#0d47a1",
           "ffc": "#ff8f00", "plug": "#f06292", "sensor": "#2a9d8f", "cable": "#e53935", "pod_pcb": "#2e7d32",
           "pod_sockets": "#7cb342", "pod_switches": "#bdbdbd", "pod_caps": "#e8e4da", "encoder": "#455a64", "wheel": "#212121",
-          "plunger": "#ef6c00", "mid_switch": "#fafafa", "pod_conn": "#fafafa", "pod_plug": "#fff176", "pod_screws": "#9e9e9e"}
-NAMES = {"body": "ケース", "base": "底板", "plate": "プレート", "tray": "電池と子基板を載せる板", "pcb": "キーの基板",
+          "plunger": "#ef6c00", "mid_switch": "#fafafa", "pod_conn": "#fafafa", "pod_plug": "#fff176", "pod_screws": "#9e9e9e", "pwr_sw": "#c62828", "standoffs": "#616161"}
+NAMES = {"body": "ケース", "base": "底板", "plate": "プレート", "tray": "子基板を載せる板（トレイ）", "pcb": "キーの基板",
          "sockets": "キーの基板の裏の部品", "caps": "キーキャップ", "battery": "電池の箱（単3×2）", "db": "子基板",
          "ball": "玉", "cup": "玉の受け", "xiao": "XIAO（マイコン）", "ffc": "平たいケーブル（FFC）",
          "plug": "ケーブルの差し込み口", "sensor": "玉のセンサー基板", "cable": "ケーブル（JST SH 7 本）",
          "pod_pcb": "親指用の基板", "pod_sockets": "親指用の基板のソケット", "pod_switches": "クリックのスイッチ",
          "pod_caps": "クリックのキャップ", "encoder": "ホイールの回転を読む部品", "wheel": "ホイール",
          "plunger": "中クリックの押し棒", "mid_switch": "中クリックのスイッチ", "pod_conn": "親指用の基板の差し込み口",
-         "pod_plug": "ケーブルの差し込む側", "pod_screws": "親指用の基板のネジ"}
+         "pod_plug": "ケーブルの差し込む側", "pod_screws": "親指用の基板のネジ", "pwr_sw": "電源スイッチ", "standoffs": "トレイを吊るスペーサー"}
 
 
 def tmesh(part, path):
