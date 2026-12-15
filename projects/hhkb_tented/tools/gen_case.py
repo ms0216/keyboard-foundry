@@ -8,7 +8,7 @@
 座標:
   - 体の座標: x 右・y 奥・z はプレートの法線で上。原点はプレート上面のキー領域の中心。傾きによらない
     （プレート・本体基板・トレイ・子基板・電池はこの座標で置く）
-  - 机の座標: 机が z 0。体の座標を、外側の上の縁（キーの面の外側の縁）が高さ H_LOW に来るように、内側を deg 上げる
+  - 机の座標: 机が z 0。体の座標を、外側の上の縁（キーの面の外側の縁）が高さ h_low（中の物が当たらない最低）に来るように、内側を deg 上げる
     （to_desk）。殻と底板は傾きごとに形が違うので机の座標で作る
 体の外形: 上の縁の 4 隅・それをキーの面の下 SHELL_DEPTH へ下ろした点・角の面の八角形の枠と、それらを机へ真下に
 下ろした点の凸包（Omnis と同じ凹みの無い塊）を、角の面で切る。殻は外形の面をどれも壁の厚みだけ内へ寄せてくり抜き、
@@ -412,12 +412,54 @@ def rim(half):
     return -w / 2 - o, -h / 2 - o, w / 2 + o, h / 2 + o
 
 
+_trial_h = None   # h_low の探索中だけ、試す高さを入れる
+_h_cache = {}
+
+
+def h_low(half, deg):
+    """外側の上の縁の机からの高さ（mm）。中の物がどれも当たらない最低の高さを H_LOW_STEP 刻みで切り上げた値。
+    低いほど手が机から上がらない（手首を反らさない）ので、写した数字ではなく傾きと中の物から決める。"""
+    if _trial_h is not None:
+        return _trial_h
+    key = (half, float(deg))
+    if key not in _h_cache:
+        lo, hi = 0.0, 60.0
+        assert fits_at(half, deg, hi), (half, deg)
+        while hi - lo > 0.05:
+            mid = (lo + hi) / 2
+            lo, hi = (lo, mid) if fits_at(half, deg, mid) else (mid, hi)
+        _h_cache[key] = math.ceil(hi / S.H_LOW_STEP) * S.H_LOW_STEP
+    return _h_cache[key]
+
+
+def fits_at(half, deg, h):
+    """外側の縁を高さ h に置いたとき、中の物が test_the_inside_fits_in_the_shell と同じ余裕で殻の内に入り、本体基板の
+    裏のソケットの下端が底板の上面から FLOOR_CLEAR 離れるか。"""
+    global _trial_h
+    _trial_h = h
+    try:
+        m = interior_margin(half, deg)
+        return (m["db"] >= 0.5 and m["battery"] >= 0.5 and m["tray"] >= S.TRAY_TO_WALL
+                and socket_floor(half, deg) >= S.FLOOR_CLEAR)
+    finally:
+        _trial_h = None
+
+
+def socket_floor(half, deg):
+    """本体基板の裏のソケットの下端（基板の外形いっぱいに見込む）の、底板の上面からの最小の高さ（mm）。"""
+    w, h = plate_dims(half)
+    xs = (-w / 2 + S.PCB_INSET_X, w / 2 - S.PCB_INSET_X)
+    ys = (-h / 2 + S.PCB_INSET_Y, h / 2 - S.PCB_INSET_Y)
+    return min(desk_point(half, deg, (x, y, SOCKET_BOTTOM))[2] for x in xs for y in ys) - S.BASE_T
+
+
 def to_desk(half, deg):
-    """体の座標 → 机の座標の Location。外側の上の縁を机の上 H_LOW に置き、内側を deg 上げる（hand.desk_to_body の逆）。"""
+    """体の座標 → 机の座標の Location。外側の上の縁を机の上 h_low に置き、内側を deg 上げる（hand.desk_to_body の逆）。"""
     x0, _, x1, _ = rim(half)
+    z = h_low(half, deg)
     if half == "left":
-        return Pos(x0, 0, S.H_LOW) * Rot(0, -deg, 0) * Pos(-x0, 0, 0)
-    return Pos(x1, 0, S.H_LOW) * Rot(0, deg, 0) * Pos(-x1, 0, 0)
+        return Pos(x0, 0, z) * Rot(0, -deg, 0) * Pos(-x0, 0, 0)
+    return Pos(x1, 0, z) * Rot(0, deg, 0) * Pos(-x1, 0, 0)
 
 
 def desk_point(half, deg, p):
@@ -517,18 +559,31 @@ def inner_footprint(half, deg, z):
 
 def base_screws(half, deg):
     """底板を殻へ留める M2 の位置（机の xy）。内面の床の高さの断面の、上から見た 4 つの角（外側の手前・奥、内側の手前・
-    奥）から、ボスが壁に 1.0 食い込む所。"""
+    奥）から、ボスが壁に 1.0 食い込む所。そこでボス（頭の円錐まで）の上に本体基板の裏のソケットまで FLOOR_CLEAR が
+    無ければ、真ん中へ 0.5 mm ずつ寄せる（外側の縁を低くすると、外側の隅にはボスの高さが無い）。"""
     poly = np.array(inner_footprint(half, deg, S.BASE_T + 0.5))
     c = poly.mean(0)
     r = S.CASE_BOSS_D / 2
+    top = S.BASE_T + S.BASE_BOSS_H + r + S.FLOOR_CLEAR
     out = []
     for sx in (-1, 1):
         for sy in (-1, 1):
             k = int(np.argmax(poly[:, 0] * sx + poly[:, 1] * sy))
             corner = poly[k]
-            v = c - corner
-            out.append(tuple(corner + v / np.linalg.norm(v) * (r - 1.0) * math.sqrt(2)))
+            v = (c - corner) / np.linalg.norm(c - corner)
+            p = corner + v * (r - 1.0) * math.sqrt(2)
+            while min(socket_plane_z(half, deg, *(p + d)) for d in r * np.array([(1, 0), (-1, 0), (0, 1), (0, -1)])) < top:
+                p = p + v * 0.5
+                assert np.linalg.norm(p - c) > 1.0, (half, deg, "底板のボスの置き場が無い")
+            out.append(tuple(p))
     return out
+
+
+def socket_plane_z(half, deg, x, y):
+    """本体基板の裏のソケットの下端の面（体の座標の z = SOCKET_BOTTOM）の、机の (x, y) での高さ。"""
+    p0 = desk_point(half, deg, (0.0, 0.0, SOCKET_BOTTOM))
+    n = desk_dir(half, deg, (0.0, 0.0, 1.0))
+    return float(p0[2] - (n[0] * (x - p0[0]) + n[1] * (y - p0[1])) / n[2])
 
 
 def body_part(half, deg):

@@ -73,8 +73,7 @@ def provisional_mismatches(spec_path, doc_path):
     if doc_path.exists():
         for name, value in re.findall(r"^\|\s*`([A-Z_][A-Z0-9_]*)`\s*\|([^|]*)\|",
                                       doc_path.read_text(), re.M):
-            nums = re.findall(r"-?\d+(?:\.\d+)?", value)
-            rows[name] = float(nums[0]) if nums else None
+            rows[name] = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", value)] or None
     ns = {}
     exec(compile(spec_path.read_text(), str(spec_path), "exec"), ns)
     bad, live = [], set()
@@ -83,7 +82,10 @@ def provisional_mismatches(spec_path, doc_path):
             live.add(n)
             if n not in rows:
                 bad.append(f"{n}: 文書に無い")
-            elif isinstance(ns.get(n), (int, float)) and rows[n] is not None \
-                    and abs(ns[n] - rows[n]) > 1e-6:
-                bad.append(f"{n}: コード {ns[n]} / 文書 {rows[n]}")
+            elif rows[n] is not None and isinstance(ns.get(n), (int, float, tuple)):
+                # タプルも数値を全部、順に見る（以前は単独の数値だけで、タプルは照合されていなかった）
+                code = [float(v) for v in (ns[n] if isinstance(ns[n], tuple) else (ns[n],))]
+                doc = rows[n][:len(code)]
+                if len(doc) < len(code) or any(abs(a - b) > 1e-6 for a, b in zip(code, doc)):
+                    bad.append(f"{n}: コード {ns[n]} / 文書 {doc[0] if len(code) == 1 else tuple(doc)}")
     return bad + [f"{n}: もう暫定ではないのに文書に残っている" for n in sorted(set(rows) - live)]

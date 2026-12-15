@@ -122,12 +122,14 @@ COLORS = {"body": "#3b3f46", "base": "#6d4c41", "plate": "#9aa3ad", "tray": "#8d
           "ffc": "#ff8f00", "plug": "#f06292", "sensor": "#2a9d8f", "cable": "#e53935", "pod_pcb": "#2e7d32",
           "pod_sockets": "#7cb342", "pod_switches": "#bdbdbd", "pod_caps": "#e8e4da", "encoder": "#455a64", "wheel": "#212121",
           "plunger": "#ef6c00", "mid_switch": "#fafafa", "pod_conn": "#fafafa", "pod_plug": "#fff176", "pod_screws": "#9e9e9e"}
-NAMES = {"body": "殻", "base": "底板", "plate": "プレート", "tray": "トレイ", "pcb": "本体基板", "sockets": "基板の裏の部品",
-         "caps": "キーキャップ", "battery": "電池", "db": "子基板", "ball": "玉", "cup": "玉の受け", "xiao": "XIAO", "ffc": "FFC",
-         "plug": "付属品の線", "sensor": "センサー基板", "cable": "線（角の部品）", "pod_pcb": "角の基板",
-         "pod_sockets": "角のソケット", "pod_switches": "クリックの胴", "pod_caps": "クリックのキャップ", "encoder": "エンコーダ",
-         "wheel": "ホイール", "plunger": "中クリックの押し棒", "mid_switch": "中クリックのタクト", "pod_conn": "角の口",
-         "pod_plug": "線の差し込む側", "pod_screws": "角のネジ"}
+NAMES = {"body": "ケース", "base": "底板", "plate": "プレート", "tray": "電池と子基板を載せる板", "pcb": "キーの基板",
+         "sockets": "キーの基板の裏の部品", "caps": "キーキャップ", "battery": "電池の箱（単3×2）", "db": "子基板",
+         "ball": "玉", "cup": "玉の受け", "xiao": "XIAO（マイコン）", "ffc": "平たいケーブル（FFC）",
+         "plug": "ケーブルの差し込み口", "sensor": "玉のセンサー基板", "cable": "ケーブル（JST SH 7 本）",
+         "pod_pcb": "親指用の基板", "pod_sockets": "親指用の基板のソケット", "pod_switches": "クリックのスイッチ",
+         "pod_caps": "クリックのキャップ", "encoder": "ホイールの回転を読む部品", "wheel": "ホイール",
+         "plunger": "中クリックの押し棒", "mid_switch": "中クリックのスイッチ", "pod_conn": "親指用の基板の差し込み口",
+         "pod_plug": "ケーブルの差し込む側", "pod_screws": "親指用の基板のネジ"}
 
 
 def tmesh(part, path):
@@ -168,19 +170,22 @@ def draw(ax, meshes, elev, azim):
 
 
 def section(meshes, y, path, title):
-    fig, ax = plt.subplots(figsize=(14, 5))
+    fig, ax = plt.subplots(figsize=(14, 6.5))
+    seen = []
     for name, m in meshes.items():
         # 切り口の線分だけ描く（trimesh の section は networkx を要る。依存を増やさない）
         segs = trimesh.intersections.mesh_plane(m, plane_normal=(0, 1, 0), plane_origin=(0, y, 0))
         if len(segs) == 0:
             continue
         kind = name.split("_", 1)[1]
+        seen.append(kind)
         ax.add_collection(LineCollection(segs[:, :, [0, 2]], colors=COLORS.get(kind, "#888"), linewidths=1.4))
     ax.axhline(0, color="k", lw=0.8)
     ax.autoscale()
     for kind, c in COLORS.items():
-        ax.plot([], [], color=c, lw=3, label=NAMES[kind])
-    ax.legend(loc="upper left", fontsize=8, ncol=9)
+        if kind in seen:  # 断面に写った物だけ
+            ax.plot([], [], color=c, lw=3, label=NAMES[kind])
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), fontsize=9, ncol=5)
     ax.set_aspect("equal")
     ax.set_title(title)
     ax.set_xlabel("x (mm)")

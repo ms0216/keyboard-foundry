@@ -199,6 +199,11 @@ def test_the_tag_scanners_actually_find_tags(tmp_path):
     assert tags.provisional_mismatches(f, doc) == []
     doc.write_text("| `A` | 2 | x |\n")                  # 数値がずれたら気づく
     assert tags.provisional_mismatches(f, doc) == ["A: コード 1 / 文書 2.0"]
+    f.write_text("T = (-3.0, 7.5)  # [暫定] 推定\n")
+    doc.write_text("| `T` | -3.0 × 7.5 | x |\n")
+    assert tags.provisional_mismatches(f, doc) == []
+    doc.write_text("| `T` | -4.0 × 7.5 | x |\n")       # タプルの数値がずれても気づく
+    assert tags.provisional_mismatches(f, doc) == ["T: コード (-3.0, 7.5) / 文書 (-4.0, 7.5)"]
 
 
 # ---------------------------------------------------------------------------

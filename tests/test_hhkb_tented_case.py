@@ -129,6 +129,22 @@ def test_the_fit_check_notices_a_shallow_shell(monkeypatch):
     assert min(g.interior_margin("right", 50.0).values()) < 0.5
 
 
+@pytest.mark.parametrize("deg", DEGS)
+@pytest.mark.parametrize("half", HALVES)
+def test_the_outer_rim_is_as_low_as_the_inside_allows(half, deg):
+    """外側の縁の高さ h_low は、中の物が入る最低の高さ（1 刻み下げると入らない）。手が机から上がらないように。"""
+    h = g.h_low(half, deg)
+    assert g.fits_at(half, deg, h), (half, deg, h)
+    assert not g.fits_at(half, deg, h - S.H_LOW_STEP), (half, deg, h)
+
+
+def test_the_rim_check_notices_deeper_sockets(monkeypatch):
+    """ソケットの下端の見方が効いている: 50° はソケットで決まるので、ソケットを 2 mm 深くすると同じ高さでは入らない。"""
+    h = g.h_low("right", 50.0)
+    monkeypatch.setattr(g, "SOCKET_BOTTOM", g.SOCKET_BOTTOM - 2.0)
+    assert not g.fits_at("right", 50.0, h)
+
+
 def ffc_offsets():
     """{半分: ケースの子基板の FFC の口（J_MAIN）の x − 本体基板の J_DB の x}（キー領域の中心 KiCad x 150 が原点）。"""
     return {h: g.ffc_x(h) - (JDB[h]["x"] - 150.0) for h in HALVES}
