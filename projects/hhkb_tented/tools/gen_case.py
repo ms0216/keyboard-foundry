@@ -1,14 +1,22 @@
-"""hhkb_tented のケース: プレート（柱とネジ穴を足す）・体（トレイ＋奥のコブ＋親指の張り出し）・コブの蓋・テントの台。
+"""hhkb_tented のケース: 1 つの塊の体（殻）・プレート（柱とネジ穴を足す）・体の中のトレイ・底板。
 
-    .venv/bin/python3 projects/hhkb_tented/tools/gen_case.py            # 全部
-    .venv/bin/python3 projects/hhkb_tented/tools/gen_case.py --no-stl   # 形の数字だけ
+    .venv/bin/python3 projects/hhkb_tented/tools/gen_case.py [傾き ...]   # STL と数字（既定は SHELL_DEGS 全部）
+    .venv/bin/python3 projects/hhkb_tented/tools/gen_case.py --no-stl     # 数字だけ
 
-決定記録: docs/decisions/2026-12-14-case-architecture.md。寸法は spec.py の「ケース」の節。
-座標: x 右・y 奥・z はプレートの法線で上。原点はプレート上面のキー領域の中心。
+決定記録: docs/decisions/2026-12-15-monolith.md。寸法は spec.py の「ケース」「1 つの塊の体」の節。
 
-組み方（上から）: キーキャップ → スイッチ → プレート（1.5）→ 柱 → 本体基板（下からネジで柱へ）
-→ 体（トレイ）。プレートは体の棚に載り、前後の縁の M2 で体のインサートへ留める。体は台（テント）に
-磁石と外側のつばで載る。台は角度ごとに別の部品で、差し替える。
+座標:
+  - 体の座標: x 右・y 奥・z はプレートの法線で上。原点はプレート上面のキー領域の中心。傾きによらない
+    （プレート・本体基板・トレイ・子基板・電池はこの座標で置く）
+  - 机の座標: 机が z 0。体の座標を、外側の上の縁（キーの面の外側の縁）が高さ H_LOW に来るように、内側を deg 上げる
+    （to_desk）。殻と底板は傾きごとに形が違うので机の座標で作る
+体の外形: 上の縁の 4 隅・それをキーの面の下 SHELL_DEPTH へ下ろした点・角の面の八角形の枠と、それらを机へ真下に
+下ろした点の凸包（Omnis と同じ凹みの無い塊）を、角の面で切る。殻は外形の面をどれも壁の厚みだけ内へ寄せてくり抜き、
+底は底板（BASE_T）で閉じる。玉は角の面の窓から出る（hand.corner: 位置は親指から、向きは机に対して Omnis と同じ）。
+
+組み方（上から）: キーキャップ → スイッチ → プレート（1.5）→ 柱 → 本体基板（下からネジで柱へ。トレイを吊る所は
+ネジの代わりに雄雌のスペーサー）→ トレイ（電池の箱・子基板）。プレートは殻の棚に載り、前後の縁の M2 で殻のボスへ。
+玉のカップは殻の中から角の面の窓へ差し、耳 3 つで殻のインサートへ。底板は殻の底のボスへ M2 で（外すと電池を替えられる）。
 
 build123d の落とし穴（HHKB の gen_case.py の冒頭）: 形どうしをちょうど接する位置に置かない（非多様体）。
 ここでは代数の書き方（a + b・a − b）だけを使い、ビルダーの文脈に入らない。
@@ -21,25 +29,26 @@ import re
 import sys
 from pathlib import Path
 
-from build123d import (Align, Axis, Box, Cylinder, Location, Plane, Polygon, Pos, Rot, Vector, extrude,
-                       export_stl, fillet, mirror)  # noqa: F401
+import numpy as np
+from build123d import Box, Cone, Cylinder, Face, Location, Plane, Pos, Rot, Shell, Solid, Vector, Wire, export_stl
+from scipy.spatial import ConvexHull, HalfspaceIntersection
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from foundry.board_dump import AT, REF, _balanced   # noqa: E402
 from foundry.boardhash import _blocks       # noqa: E402
-from foundry.layout import centered          # noqa: E402
 from foundry.mech import switch_of           # noqa: E402
 from foundry.paths import BUILD              # noqa: E402
 from foundry.plate import build_plate, plate_size   # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_trackball as tb                   # noqa: E402
-import pod_geom                              # noqa: E402
+import hand                                  # noqa: E402
+import pod_geom as pg                        # noqa: E402
 
 P = tb.PROJ          # 玉の受けと同じ spec を読む（別々に load すると、片方を書き換えた検査がもう片方に効かない）
 S = P.spec
-pod_geom.share(P)
+pg.share(P)
 OUT = BUILD / "hhkb_tented" / "case"
 SW = switch_of(S)
 EPS = 0.01
@@ -51,30 +60,18 @@ def inner_sign(half):
 
 
 # ---------------------------------------------------------------------------
-# 高さ（spec から導く）
+# 高さ（spec から導く・体の座標）
 # ---------------------------------------------------------------------------
 PCB_TOP = -S.PLATE_TO_PCB_TOP
-SOCKET_BOTTOM = PCB_TOP - S.PCB_T - S.SOCKET_DROP
-FLOOR_TOP = SOCKET_BOTTOM - S.FLOOR_CLEAR
-BODY_BOTTOM = FLOOR_TOP - S.FLOOR_T
+PCB_BOTTOM = PCB_TOP - S.PCB_T
+SOCKET_BOTTOM = PCB_BOTTOM - S.SOCKET_DROP
+CEIL = SOCKET_BOTTOM - S.FLOOR_CLEAR       # 本体基板の下の物の上限（ソケットの下端から FLOOR_CLEAR）
 PLATE_BOTTOM = -SW.plate_t
-SPINE_RAISE = 1.3          # コブの床を上げる量（磁石の穴 2.1 の上に床を 1.2 残す＝0.4 ノズルで 6 層）
-SPINE_FLOOR = FLOOR_TOP + SPINE_RAISE
-LID_LAP = 1.0              # コブの開口の縁に残す天板の幅（蓋が載る）。3.0 だと子基板のネジの真上に 1.3 かかり、
-                           # インサートもネジも真上から入らなかった（独立の見直し 2026-12-14）。蓋は 2 本のネジのボスでも受ける
-LID_T = 1.6
 
 
 def plate_dims(half):
     keys = P.pieces()[half]
     return plate_size(S, keys)
-
-
-def body_rect(half):
-    """体の外形（トレイの部分・奥のコブを含む）(x0, y0, x1, y1)。"""
-    w, h = plate_dims(half)
-    o = S.CASE_GAP + S.CASE_WALL
-    return (-w / 2 - o, -h / 2 - o, w / 2 + o, h / 2 + S.CASE_GAP + S.CASE_WALL + spine_d() + S.CASE_WALL)
 
 
 def box(x0, y0, z0, x1, y1, z1):
@@ -83,11 +80,6 @@ def box(x0, y0, z0, x1, y1, z1):
 
 def cyl(x, y, z0, z1, d):
     return Pos(x, y, (z0 + z1) / 2) * Cylinder(d / 2, z1 - z0)
-
-
-def rounded_box(x0, y0, z0, x1, y1, z1, r):
-    b = box(x0, y0, z0, x1, y1, z1)
-    return fillet(b.edges().filter_by(Axis.Z), r) if r > 0 else b
 
 
 # ---------------------------------------------------------------------------
@@ -114,164 +106,7 @@ def plate_part(half):
 
 
 # ---------------------------------------------------------------------------
-# 左手の親指の翼（クリック 2 個・ホイール・中クリック）: 体と別の部品。体の内側の壁の外へ付く
-# 決定記録 docs/decisions/2026-12-15-left-thumb-wing.md。部品の置き方は pod_geom（親指の弧の上）
-# ---------------------------------------------------------------------------
-
-POD_BAND_W = 8.0      # 翼が体の内側の壁に沿って奥へ伸びる帯の幅（翼を留めるネジのインサートと、線の道）
-POD_LID_T = 1.6       # 翼の底の蓋の厚み
-POD_LID_LAP = 1.0     # 蓋が載る段の幅（壁の内側）
-
-
-def pod_cavity():
-    """翼の中（上から見た多角形・体の座標）: 基板の外形の 0.4 外・差し込む側と線の道・蓋のボスを包む凸包。
-    体の側は体の内側の壁の外面（翼に壁は無く、体の壁で閉じる）。"""
-    pg = pod_geom
-    pts = list(pg.offset(pg.outline(), 0.4))
-    pl = pg.plug().bounding_box()
-    pts += [(pl.min.X - 0.4, pl.min.Y - 0.4), (pl.min.X - 0.4, pl.max.Y + 0.4)]
-    xw = pg.body_x1()
-    # 線が差し込む側の後ろで床へ下り、壁ぎわを奥へ進む所（線の束の幅 ＋ 0.4）。体の手前の外面より前は、翼の壁が閉じる
-    pts += [(xw, pg.conn()[1] - pg.CABLE[0] / 2 - 0.4)]
-    yh = S.POD_WALL_HOLE_Y
-    pts += [(xw, yh - S.POD_SLOT_W / 2), (xw, yh + S.POD_SLOT_W / 2), (xw + POD_BAND_W - S.CASE_WALL, yh + S.POD_SLOT_W / 2)]
-    for x, y in pod_lid_screws():
-        pts += [(x + math.cos(k * math.pi / 4) * 3.0, y + math.sin(k * math.pi / 4) * 3.0) for k in range(8)]
-    return pg._clip_x(pg._hull(pts), xw)
-
-
-def pod_lid_screws():
-    """蓋を留める M2 の位置（体の座標）: 壁の穴の奥の帯と、右クリックの手前の外（ボス φ5.2 が基板の外形から 3.2 離れる
-    所。局所の (0, −12) では基板に 0.16 しか離れず、ボスが基板に当たった・2026-12-15）。"""
-    pg = pod_geom
-    return [(pg.body_x1() + 3.0, S.POD_WALL_HOLE_Y + S.POD_SLOT_W / 2 + 3.0), pg.local("right_click", 8.0, -12.0)]
-
-
-def pod_outer():
-    """翼の外形（上から見た多角形）。中の 1 壁分外。体の奥行の中では体の外面で切る（体と面で当たる）。
-    奥は壁に沿う帯（翼を留めるネジ）。"""
-    pg = pod_geom
-    xw = pg.body_x1()
-    back = max(y for y, _ in S.POD_WING_SCREWS) + S.M2_INSERT_D / 2 + 3.0
-    pts = list(pg.offset(pod_cavity(), S.CASE_WALL))
-    pts += [(xw, back), (xw + POD_BAND_W, back)]
-    return pg._hull(pts)
-
-
-def pod_wing():
-    """左の翼（体の座標）。上は天板（プレートの上面と同じ高さ・厚み POD_TOP_T）で、クリックの MX の穴・ホイールと
-    EC10E と押し棒の窓。下は開いていて、蓋（pod_lid）で閉じる。天板の下に翼の基板を吊る柱（インサート）と、
-    蓋のボス。体の内側の壁の外面に面で当たり、壁の中から M2 で引き寄せる（右の翼と同じ）。
-    刷る向きは天板を下（上面が平らで、MX の穴もそのまま刷れる）。"""
-    pg = pod_geom
-    xw = pg.body_x1()
-    yf = -(plate_dims("left")[1] / 2 + S.CASE_GAP + S.CASE_WALL)       # 体の手前の外面
-    z0 = BODY_BOTTOM
-    wing = pg.prism(pod_outer(), z0, 0.0)
-    # 体の奥行の中は体の外面まで。0.005 だけ翼の側で切る（中の空洞も x = xw で終わるので、同じ面で切ると厚み 0 の膜が
-    # 残った・2026-12-15 の inspect_mesh）
-    wing = wing - box(xw - 100, yf, z0 - 1, xw + 0.005, 300, 1)
-    cav = pod_cavity()
-    wing = wing - pg.prism(cav, z0 + POD_LID_T, -S.POD_TOP_T)
-    wing = wing - pg.prism(pg.offset(cav, POD_LID_LAP), z0 - 1, z0 + POD_LID_T)   # 蓋の段
-    # 天板の穴
-    for n in ("left_click", "right_click"):
-        c = SW.cutout / 2
-        wing = wing - pg.prism(pg.rect(n, -c, -c, c, c), -S.POD_TOP_T - 1, 1)
-    wing = wing - pg.prism(wheel_window(), -S.POD_TOP_T - 1, 1)
-    # 柱（翼の基板）と蓋のボス
-    for x, y in pg.holes():
-        wing = wing + cyl(x, y, PCB_TOP + EPS, -S.POD_TOP_T + 0.5, S.POD_POST_D)
-        wing = wing - cyl(x, y, PCB_TOP - 1, PCB_TOP + S.POD_INSERT_DEPTH, S.M2_INSERT_D)
-    lid_top = z0 + POD_LID_T
-    for x, y in pod_lid_screws():
-        wing = wing + cyl(x, y, lid_top + EPS, -S.POD_TOP_T + 0.5, CASE_BOSS)
-        wing = wing - cyl(x, y, lid_top - 1, lid_top + S.TB_INSERT_L + S.TB_INSERT_EXTRA, S.M2_INSERT_D)
-    # 翼を体へ留める M2 のインサート（体の壁を内から抜けてくる）
-    for y, z in S.POD_WING_SCREWS:
-        L = S.TB_INSERT_L + S.TB_INSERT_EXTRA
-        wing = wing - Pos(xw + L / 2 - EPS, y, z) * Rot(0, 90, 0) * Cylinder(S.M2_INSERT_D / 2, L)
-    return wing
-
-
-CASE_BOSS = 5.2       # 蓋のボスの径（インサート φ3.2 の周りに 1.0）
-
-
-def wheel_window():
-    """天板の、ホイール・EC10E・押し棒が抜ける窓（体の座標の多角形）。押し棒の所は押し棒の 0.2 外（押し棒の案内）。
-    ホイールの所は天板の上面でのホイールの弦の 0.6 外。"""
-    pg = pod_geom
-    r, zc = pg.wheel_r(), pg.wheel_axis_z()
-    h = math.sqrt(r * r - zc * zc) + 0.6
-    f = pg.enc_face()
-    sx, _ = pg.mid_sw()
-    w2 = S.WHEEL_W / 2 + 0.6
-    ew = S.EC10E_BODY[0] / 2 + 0.4
-    loc = [(sx - 2.75, -2.75), (-w2, -2.75), (-w2, -h), (w2, -h), (w2, -ew), (f + S.EC10E_BODY[1] + 0.4, -ew),
-           (f + S.EC10E_BODY[1] + 0.4, ew), (w2, ew), (w2, h), (-w2, h), (-w2, 2.75), (sx - 2.75, 2.75)]
-    return [pg.local("wheel", x, y) for x, y in loc]
-
-
-def pod_lid():
-    """翼の底の蓋（体の座標）。段に載り、M2 2 本でボスへ。"""
-    pg = pod_geom
-    z0 = BODY_BOTTOM
-    lid = pg.prism(pg.offset(pod_cavity(), POD_LID_LAP - 0.2), z0, z0 + POD_LID_T)
-    lid = lid & pg.prism(pod_outer(), z0 - 1, z0 + POD_LID_T + 1)
-    lid = lid - box(pg.body_x1() - 100, -300, z0 - 1, pg.body_x1(), 300, z0 + POD_LID_T + 1)   # 体の外面まで
-    for x, y in pod_lid_screws():
-        lid = lid - cyl(x, y, z0 - 1, z0 + POD_LID_T + 1, S.M2_CLEAR_D)
-    return lid
-
-
-def pod_wall_hole():
-    """体の内側の壁と棚の、翼の線を通す穴（床から 4.0。組むとき差し込む側（幅 10.0）ごと通す幅 POD_SLOT_W）。"""
-    wi = plate_dims("left")[0] / 2 + S.CASE_GAP
-    yh = S.POD_WALL_HOLE_Y
-    return box(wi - S.LEDGE_W - EPS, yh - S.POD_SLOT_W / 2, FLOOR_TOP, pod_geom.body_x1() + EPS,
-               yh + S.POD_SLOT_W / 2, FLOOR_TOP + 4.0)
-
-
-def pod_wing_screw_holes():
-    """体の内側の壁の、左の翼を留める M2 のバカ穴と、頭を沈めるざぐり（右の wing_screw_holes の鏡）。"""
-    h = _wing_screw_holes(S.POD_WING_SCREWS, "left")
-    return mirror(h, Plane.YZ) if h is not None else box(0, 0, 0, EPS, EPS, EPS)
-
-
-def side_channel(half="left"):
-    """体の内側の壁ぎわの線の溝（手前の棚の内面から奥の棚の内面まで）。本体基板の縁と壁の間の 1.0 に、
-    棚の下を削って幅 POD_CHANNEL_W にする。天井は 45°（壁ぎわが低い）で、支え無しで刷れる。
-    左は翼の線、右はセンサーの線が通る（右は左の鏡。内側の壁は左が +x・右が −x）。右は翼のトンネルから奥だけ。"""
-    w, h = plate_dims(half)
-    wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
-    hw, hin = S.POD_CHANNEL_H
-    xa = wi - S.POD_CHANNEL_W
-    pts = [(xa, FLOOR_TOP), (wi + EPS, FLOOR_TOP), (wi + EPS, FLOOR_TOP + hw),
-           (wi - S.LEDGE_W, FLOOR_TOP + hin), (xa, FLOOR_TOP + hin)]
-    y0, y1 = -hi + S.LEDGE_W - EPS, hi - S.LEDGE_W + EPS
-    if half == "right":
-        # 右の線は翼のトンネルから入る。その手前は使わない（翼を留めるネジの頭がある）
-        y0 = _tb_slot_points()[1][1] - TB_WIRE_SLOT[0] / 2
-    poly = Polygon(*pts, align=None)
-    out = Pos(0, y0, 0) * extrude(Plane.XZ * poly, amount=y1 - y0, dir=(0, 1, 0))
-    return out if half == "left" else mirror(out, Plane.YZ)
-
-
-POD_RIB = (0.5, 0.9)   # 溝の内側の縁の低い堤（幅・床からの高さ）。本体基板の下（ソケットの下端の 0.1 下まで）で線を溝に留める
-
-
-def channel_rib(half="left"):
-    w, h = plate_dims(half)
-    wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
-    xa = wi - S.POD_CHANNEL_W
-    # 両端は本体基板の縁まで（その外で線が内側へ折れて、基板と棚の間の隙を通る。pod_geom.route_points・tb_route_points）
-    s = 1 if half == "left" else -1
-    x0, x1 = sorted((s * (xa - POD_RIB[0]), s * xa))
-    return box(x0, -h / 2 + S.PCB_INSET_Y, FLOOR_TOP - EPS, x1, h / 2 - S.PCB_INSET_Y, FLOOR_TOP + POD_RIB[1])
-
-
-# ---------------------------------------------------------------------------
-# 奥のコブの中身の配置（電池・子基板・USB・電源スイッチ）
+# 子基板（左右共通・発注する板のファイルから読む）
 # ---------------------------------------------------------------------------
 
 DB_FILE = P.root / "pcb" / "db.kicad_pcb"     # 左右共通の子基板（gen_db.py が作る・発注する板そのもの）
@@ -305,14 +140,10 @@ def db_size():
     return x1 - x0, y1 - y0
 
 
-def spine_d():
-    """コブの内側の奥行: 子基板の長さ＋USB の出＋手前の隙。"""
-    return db_size()[1] + S.DB_USB_OUT + S.SPINE_FRONT_ROOM
-
-
-def jdb_x(half):
-    """本体基板の J_DB の x（体の座標。キー領域の中心 KiCad x 150 が原点）。"""
-    return S.MAIN_JDB_KICAD[half][0] - 150.0
+def jdb_xy(half):
+    """本体基板の J_DB の (x, y)（体の座標。キー領域の中心 KiCad (150, 100) が原点・y は上下が逆）。"""
+    x, y = S.MAIN_JDB_KICAD[half]
+    return x - 150.0, -(y - 100.0)
 
 
 def db_jmain_x(half):
@@ -324,45 +155,109 @@ def db_jmain_x(half):
     wall_in = plate_dims(half)[0] / 2 + S.CASE_GAP
     lo = -wall_in + S.DB_FROM_INNER_WALL + (jm - x0)
     hi = wall_in - S.DB_FROM_INNER_WALL - (x1 - jm)
-    return min(max(jdb_x(half), lo), hi)
+    return min(max(jdb_xy(half)[0], lo), hi)
+
+
+def ffc_x(half):
+    """子基板の FFC の口（J_MAIN）の x。"""
+    return db_jmain_x(half)
+
+
+# ---------------------------------------------------------------------------
+# 体の中（体の座標・傾きによらない）: 子基板・電池・トレイ
+# ---------------------------------------------------------------------------
+
+def clip_rect(poly, x0, y0, x1, y1):
+    """凸の多角形を矩形で切る（Sutherland–Hodgman）。"""
+    for axis, lim, keep_lo in ((0, x0, False), (0, x1, True), (1, y0, False), (1, y1, True)):
+        out = []
+        for i, p in enumerate(poly):
+            q = poly[i - 1]
+            pin = p[axis] <= lim if keep_lo else p[axis] >= lim
+            qin = q[axis] <= lim if keep_lo else q[axis] >= lim
+            if pin != qin:
+                t = (lim - q[axis]) / (p[axis] - q[axis])
+                out.append(tuple(q[k] + t * (p[k] - q[k]) for k in (0, 1)))
+            if pin:
+                out.append(tuple(p))
+        poly = out
+    return poly
+
+
+def interior(half):
+    """体の中（体の座標）。トレイは本体基板の下面から雄雌のスペーサー（TRAY_STANDOFF_L）で吊った 1 枚の板。
+    電池の箱はトレイに載り（口を下へ・トレイの窓から電池だけを抜く）、子基板は XIAO の上面が天井（CEIL）に来る高さで
+    トレイのボスに載る。子基板は J_DB の真下（FFC は下へ折れるだけ）で、XIAO の USB を奥の壁へ。
+    トレイの外形は、子基板・電池の箱（それぞれ TRAY_MARGIN 外）と、吊るネジ（MOUNTS のうち電池と子基板の範囲の中で、
+    手前へ TRAY_REACH までのもの・半径 TRAY_MOUNT_R）の凸包を、壁の内面の TRAY_TO_WALL 内で切った形。
+    返り値: db・battery（箱）・tray（z0, z1, 多角形）・mounts [(x, y)]"""
+    w, h = plate_dims(half)
+    hi = h / 2 + S.CASE_GAP
+    wi = w / 2 + S.CASE_GAP
+    s = inner_sign(half)
+    B = db_board()
+    dw, dl = db_size()
+    tray_top = PCB_BOTTOM - S.TRAY_STANDOFF_L
+    dx0 = db_jmain_x(half) - (B["parts"]["J_MAIN"][0] - B["outline"][0])
+    dy1 = hi - S.DB_USB_OUT
+    db_top = CEIL - S.XIAO_H
+    db = (dx0, dy1 - dl, db_top - S.PCB_T, dx0 + dw, dy1, db_top)
+    bl, bw, bh = S.BATT_BOX
+    if S.BATT_BAND[half] == "front":        # 子基板の手前（口 J_ACC のプラグと線の前）・内側の壁ぎわ
+        bx_in = s * (wi - S.BATT_WIRE_ROOM)
+        by1 = db[1] - S.ACC_PLUG_OUT - S.ACC_CABLE_BEND - S.BATT_TO_DB
+    else:                                   # 奥の壁ぎわ・子基板の外側
+        bx_in = (db[0] if half == "left" else db[3]) - s * S.BATT_TO_DB
+        by1 = hi - S.BATT_TO_WALL
+    bx_out = bx_in - s * bl
+    batt = (min(bx_in, bx_out), by1 - bw, tray_top, max(bx_in, bx_out), by1, tray_top + bh)
+    m, r = S.TRAY_MARGIN, S.TRAY_MOUNT_R
+    y_lo, y_hi = min(db[1], batt[1]) - S.TRAY_REACH, hi
+    x_lo, x_hi = min(db[0], batt[0]), max(db[3], batt[3])
+    # 吊るネジは電池と子基板の x の範囲の中だけ（外側へ広げると、浅い外側でトレイが殻から出た: 28° で 7.4 mm）
+    mounts = [(x, y) for x, y in S.MOUNTS[half] if y_lo + r <= y <= y_hi - r and x_lo <= x <= x_hi]
+    pts = [(x, y) for b in (db, batt) for x in (b[0] - m, b[3] + m) for y in (b[1] - m, b[4] + m)]
+    pts += [(x + r * math.cos(k * math.pi / 4), y + r * math.sin(k * math.pi / 4)) for x, y in mounts for k in range(8)]
+    hull = ConvexHull(np.array(pts))
+    g = S.TRAY_TO_WALL
+    poly = clip_rect([tuple(hull.points[i]) for i in hull.vertices], -wi + g, -hi + g, wi - g, hi - g)
+    return {"db": db, "battery": batt, "tray": (tray_top - S.TRAY_T, tray_top, poly), "mounts": mounts}
+
+
+def clip_half(poly, a, b, c):
+    """凸の多角形を半平面 a x + b y + c <= 0 で切る。"""
+    out = []
+    for i, p in enumerate(poly):
+        q = poly[i - 1]
+        fp, fq = a * p[0] + b * p[1] + c, a * q[0] + b * q[1] + c
+        if (fp <= 0) != (fq <= 0):
+            t = fq / (fq - fp)
+            out.append((q[0] + t * (p[0] - q[0]), q[1] + t * (p[1] - q[1])))
+        if fp <= 0:
+            out.append(tuple(p))
+    return out
+
+
+def tray_outline(half):
+    """トレイの外形（体の座標の xy）。interior の多角形を、刷って試すどの傾き（SHELL_DEGS）の殻の内面からも、トレイの
+    上下の面の高さで TRAY_TO_WALL 内に入るよう切る（トレイは傾きによらず 1 つ。外側の低い所で殻の底に近づく）。"""
+    z0, z1, poly = interior(half)["tray"]
+    for deg in S.SHELL_DEGS:
+        o = desk_point(half, deg, (0.0, 0.0, 0.0))
+        R = np.array([desk_dir(half, deg, e) for e in ((1, 0, 0), (0, 1, 0), (0, 0, 1))])   # 行 = 体の軸の机での向き
+        for e in inner_planes(half, deg):
+            nb = R @ e[:3]
+            for z in (z0, z1):
+                poly = clip_half(poly, nb[0], nb[1], nb[2] * z + float(e[:3] @ o) + e[3] + S.TRAY_TO_WALL)
+    return poly
 
 
 def db_to_body(half, kx, ky):
-    """子基板の KiCad の座標 → 体の座標。裏返さず、USB の端（KiCad の y の小さい側）を奥（+y）へ。"""
+    """子基板の KiCad の座標 → 体の座標（x・y）。部品の面（XIAO）を上に、USB の端（KiCad の y の小さい側）を奥（+y）へ。"""
     B = db_board()
     jm = B["parts"]["J_MAIN"][0]
-    d = spine_layout(half)["db"]
+    d = interior(half)["db"]
     return db_jmain_x(half) + (kx - jm), d[4] - (ky - B["outline"][1])
-
-
-def spine_layout(half):
-    """{名前: (x0, y0, z0, x1, y1, z1)}。電池は外側。子基板は J_MAIN を本体基板の J_DB にそろえる。"""
-    w, h = plate_dims(half)
-    s = inner_sign(half)
-    y0 = h / 2 + S.CASE_GAP + S.CASE_WALL      # コブの内側の手前端（プレートの奥の縁の後ろに壁 1 枚）
-    y1 = y0 + spine_d()
-    wall_in = w / 2 + S.CASE_GAP               # 左右の壁の内面の |x|
-    bl, bw, bh = S.BATT_BOX
-    bx_out = -s * (wall_in - S.BATT_WIRE_ROOM)            # 電池の外側の端
-    bx_in = bx_out + s * bl
-    by = (y0 + y1) / 2
-    batt = (min(bx_out, bx_in), by - bw / 2, SPINE_FLOOR, max(bx_out, bx_in), by + bw / 2, SPINE_FLOOR + bh)
-    B = db_board()
-    kx0, _, kx1, _ = B["outline"]
-    dw, dl = db_size()
-    jm = B["parts"]["J_MAIN"][0]
-    dx0 = db_jmain_x(half) - (jm - kx0)
-    db_y1 = y1 - S.DB_USB_OUT                  # USB の出を奥の壁の内面まで
-    db_z0 = SPINE_FLOOR + S.DB_BOSS_H
-    db = (dx0, db_y1 - dl, db_z0, dx0 + dw, db_y1, db_z0 + S.PCB_T)
-    dx_out = db[0] if half == "left" else db[3]          # 子基板の電池の側の端
-    # 蓋のネジ: 手前の帯（電池の前）の外側の端と、電池と子基板の間
-    lid_screws = [(bx_out + s * 3.5, y0 + 4.0), ((bx_in + dx_out) / 2, y0 + 4.0)]
-    return {"spine": (-wall_in, y0, FLOOR_TOP, wall_in, y1, S.SPINE_TOP_IN), "battery": batt, "db": db,
-            "lid_screws": lid_screws}
-
-
-DB_BOSS_D = 5.6     # HHKB の DB_BOSS_D（インサート φ3.2 の周りに 1.2）
 
 
 def db_holes(half):
@@ -375,11 +270,6 @@ def xiao_x(half):
     return db_to_body(half, *db_board()["parts"]["U_MCU"])[0]
 
 
-def ffc_x(half):
-    """子基板の FFC の口（J_MAIN）の x。"""
-    return db_jmain_x(half)
-
-
 def antenna_rect(half):
     """アンテナの禁止域（チップ＋2.0mm・板のファイルの ANTENNA_KEEPOUT）の体の座標 (x0, y0, x1, y1)。"""
     a = db_board()["antenna"]
@@ -388,15 +278,25 @@ def antenna_rect(half):
 
 
 def antenna_to_battery(half):
-    """XIAO のアンテナ（禁止域の縁）と電池の箱の x の隙（下限の検査に使う）。電池は外側にある。"""
-    b = spine_layout(half)["battery"]
-    a = antenna_rect(half)
-    return b[0] - a[2] if half == "right" else a[0] - b[3]
+    """XIAO のアンテナ（禁止域の縁）と電池の箱の、上から見た距離（mm）。"""
+    a, b = antenna_rect(half), interior(half)["battery"]
+    dx = max(b[0] - a[2], a[0] - b[3], 0.0)
+    dy = max(b[1] - a[3], a[1] - b[4], 0.0)
+    return math.hypot(dx, dy)
 
 
-# J_ACC（付属品の口・JST SH 7 ピン横向き）に挿すプラグとその線が占める所。プラグの幅は口の箱の外形（KiCad の足跡の
-# Fab ±4.55。プラグは口の中に入るのでこれより細い）、高さは口の高さ 2.95（JST SH のカタログ）。プラグが口から出る
-# 長さ ACC_PLUG_OUT の先は線の束（7 本・1.0 ピッチで幅 7）が ACC_CABLE_BEND だけ進んで床へ曲がる
+def ffc_length(half):
+    """本体基板の J_DB から子基板の J_MAIN までの FFC の道の長さ（mm）: 本体基板の下面から子基板の高さまで下り、
+    子基板の手前の縁を回って裏の J_MAIN へ（子基板の口は裏・本体基板の口は下面）。x のずれは撓みで吸う（FFC_SLACK）。"""
+    jx, jy = jdb_xy(half)
+    d = interior(half)["db"]
+    _, my = db_to_body(half, *db_board()["parts"]["J_MAIN"])
+    return (PCB_BOTTOM - d[2]) + abs(jy - d[1]) + abs(my - d[1]) + math.pi * 1.0
+
+
+# J_ACC（付属品の口・JST SH 7 ピン横向き・子基板の裏）に挿すプラグとその線が占める所。プラグの幅は口の箱の外形
+# （KiCad の足跡の Fab ±4.55。プラグは口の中に入るのでこれより細い）、高さは口の高さ 2.95（JST SH のカタログ）。
+# プラグが口から出る長さ ACC_PLUG_OUT の先は線の束（7 本・1.0 ピッチで幅 7）が ACC_CABLE_BEND だけ進んで曲がる
 ACC_HALF_W = 4.55
 ACC_H = 2.95
 CABLE_HALF_W = 3.5
@@ -405,7 +305,7 @@ CABLE_HALF_W = 3.5
 def plug_boxes(half):
     """J_ACC の口の前の、プラグと線が要る所（体の座標）[(x0, y0, z0, x1, y1, z1)]。"""
     ax, _ = db_to_body(half, *db_board()["parts"]["J_ACC"])
-    d = spine_layout(half)["db"]
+    d = interior(half)["db"]
     z0, z1 = d[2] - ACC_H, d[2] - 0.05
     y_plug = d[1] - S.ACC_PLUG_OUT
     return [(ax - ACC_HALF_W, y_plug, z0, ax + ACC_HALF_W, d[1], z1),
@@ -417,372 +317,365 @@ def plug_part(half):
     return box(*a) + box(*b)
 
 
+DB_BOSS_D = 5.6     # HHKB の DB_BOSS_D（インサート φ3.2 の周りに 1.2）
+
+
+def tray_part(half):
+    """トレイ（体の座標）。板・子基板のボス（インサートを上から）・吊るネジの穴（下からのざぐり）・電池の窓。
+    刷る向きは板を下（ボスが上へ立つ）。"""
+    L = interior(half)
+    z0, z1, _ = L["tray"]
+    tray = Pos(0, 0, z0) * _prism(tray_outline(half), z1 - z0)
+    d = L["db"]
+    for x, y in db_holes(half):
+        tray = tray + cyl(x, y, z1 - EPS, d[2], DB_BOSS_D) \
+            - cyl(x, y, d[2] - (S.TB_INSERT_L + S.TB_INSERT_EXTRA), d[2] + 1, S.M2_INSERT_D)
+    for x, y in L["mounts"]:
+        tray = tray - cyl(x, y, z0 - 1, z1 + 1, S.M2_CLEAR_D) - cyl(x, y, z0 - 1, z0 + S.TRAY_T / 2, S.TB_CBORE_D)
+    b = L["battery"]
+    ww, wd = S.BATT_WINDOW
+    cx, cy = (b[0] + b[3]) / 2, (b[1] + b[4]) / 2
+    tray = tray - box(cx - ww / 2, cy - wd / 2, z0 - 1, cx + ww / 2, cy + wd / 2, z1 + 1)
+    if half == "right":
+        return tray
+    # 左: 角の部品の線がトレイの下から子基板の口 J_ACC のプラグの前へ上がる溝（プラグの線を曲げる所の真下・cable_route）
+    a = plug_boxes(half)[1]
+    ax = (a[0] + a[3]) / 2
+    return tray - box(ax - S.CABLE_D / 2 - 1.0, a[1], z0 - 1, ax + S.CABLE_D / 2 + 1.0, a[4], z1 + 1)
+
+
 # ---------------------------------------------------------------------------
-# 体（トレイ＋コブ＋親指の張り出し）
+# 角の部品の置き方（体の座標）と線の道
 # ---------------------------------------------------------------------------
 
-def thumb_extension(half):
-    """親指の張り出しの外形 (x0, y0, x1, y1)（上から見た外接の矩形）。右は玉の受けの翼（tb_wing）、左は
-    クリックとホイールの翼（pod_wing）。"""
-    bb = (pod_wing() if half == "left" else tb_wing()).bounding_box()
-    return (bb.min.X, bb.min.Y, bb.max.X, bb.max.Y)
+def pod_location(deg):
+    """左の角の部品の面の座標（pod_geom）→ 体の座標の Location。原点は角の面の真ん中、z は面の法線、x は面の中で下向き。"""
+    q, n, _ = hand.corner("left", deg)
+    _, ey, _ = hand.cup_frame("left", deg)
+    return Location(Plane(origin=q, x_dir=tuple(-a for a in ey), z_dir=n))
 
 
-def tb_wing():
-    """右の玉の受けの翼（体の座標）。体の手前・内側の角から外へ張り出す（open-gaps #29・spec の TB_THUMB_TURN_DEG と
-    TB_AXIS_TILT_DEG）。
-      - 襟: 軸のまわりの円板。カップの縁（耳の上面）から、球が TB_BALL_PROTRUDE 出る高さまで。耳のインサートが入る
-      - 橋: 体の内側の壁から襟まで。上はプレートの上面（親指はキャップの上面の高さで玉へ渡る。橋はその下）、
-        下はカップの縁の面（カップを軸に沿って下から抜き差しする向きを塞がない）。体の底より下は、台の内側の面から
-        1mm 離す（台は体の底の全面の下にある）
-    はじめは橋の上を襟の面（軸に垂直）で切っていたが、その面は体の内側の縁で体の底より 4.5 下を通り、翼が体に
-    点でしか触れていなかった（2026-12-15 に絵で見た）。
-    """
-    p = tb.P()
-    top = p.r - S.TB_BALL_PROTRUDE
-    rw = p.r_ear + p.ear_w / 2 + S.CASE_WALL
-    collar = tb.to_body(Pos(0, 0, (p.rim + top) / 2) * Cylinder(rw, top - p.rim), p)
-    x0 = body_rect("right")[0]
-    cx, cy, _ = p.center
-    big = 1000.0
-    above_rim = tb.to_body(Pos(0, 0, p.rim + big / 2) * Box(big, big, big), p)
-    yb = max([cy + rw] + [y + S.M2_INSERT_D / 2 + 3.0 for y, _ in S.TB_WING_SCREWS])   # 奥はネジの周りまで
-    bridge = (box(cx - rw, cy - rw, BODY_BOTTOM, x0 + S.CASE_WALL, yb, 0.0)
-              + box(cx - rw, cy - rw, -big, x0 - 1.0, yb, BODY_BOTTOM + EPS)) & above_rim
-    # 体の外面まで（体と別の部品。体の外面に面で当たる）
-    wing = (collar + bridge) & box(-big, -big, -big, x0, big, big)
-    wing = wing - tb.body_cutout() - wire_slot()
-    for y, z in S.TB_WING_SCREWS:      # 体の壁を抜けてくる M2 のインサート（翼の側）
-        wing = wing - (Pos(x0 - (S.TB_INSERT_L + S.TB_INSERT_EXTRA) / 2 + EPS, y, z) * Rot(0, 90, 0)
-                       * Cylinder(S.M2_INSERT_D / 2, S.TB_INSERT_L + S.TB_INSERT_EXTRA))
-    return wing
+def cable_route(half, deg):
+    """角の部品から子基板の口 J_ACC のプラグの前（線を曲げる所）までの線の芯の折れ点（体の座標）。
+    左: 角の基板の口に挿した差し込む側の後ろ → まっすぐ下（トレイの外の縁より外）→ トレイの下をくぐる → トレイの溝を上がる。
+        電池がプラグの前に置いてあり、電池の上は基板の裏まで 1 mm しか無いので、下をくぐる。
+    右: 組んだカップのいちばん下 → 玉の軸の逆へ CABLE_EXIT → プラグの前へまっすぐ（右のトレイは子基板より後ろにしか無い）。
+    右はカップの中（センサー基板の J1 から出口まで）を TB_CABLE_IN_CUP で足す（cable_length）。"""
+    a = plug_boxes(half)[1]
+    end = ((a[0] + a[3]) / 2, (a[1] + a[4]) / 2, (a[2] + a[5]) / 2)
+    if half == "left":
+        cx, _ = pg.conn()
+        s0 = tuple(float(v) for v in (pod_location(deg) * Pos(cx, pg.mouth_y() + S.POD_PLUG_ROOM, pg.plug_z())).position)
+        zu = interior(half)["tray"][0] - S.CABLE_D / 2 - 0.5
+        return [s0, (s0[0], s0[1], zu), (end[0], end[1], zu), end]
+    p = tb.P(deg=deg)
+    n = np.array(p.axis)
+    s0 = np.array(tuple((tb.body_location(p) * Pos(0, 0, tb.lowest_z(p) - S.CABLE_D / 2 - 0.5)).position))
+    s1 = s0 - n * S.CABLE_EXIT
+    return [tuple(map(float, s0)), tuple(map(float, s1)), end]
 
 
-WING_HEAD_SINK = 1.8   # 翼のネジの頭（M2 なべ 高さ 1.6）を棚の柱へ沈める深さ
+def cable_length(half, deg):
+    """線に要る長さ（mm）: 道の長さ（右はカップの中の分を足す）。"""
+    pts = cable_route(half, deg)
+    return sum(math.dist(a, b) for a, b in zip(pts, pts[1:])) + (S.TB_CABLE_IN_CUP if half == "right" else 0.0)
 
 
-def wing_screw_holes():
-    """体の内側の壁の、右の翼を留める M2 のバカ穴と、頭を沈めるざぐり（棚の柱の内面から WING_HEAD_SINK 沈める。
-    頭が柱の面に出ると本体基板の縁に当たる。プレートと本体基板の間には頭の入る高さが無い）。"""
-    return _wing_screw_holes(S.TB_WING_SCREWS, "right")
-
-
-def _wing_screw_holes(screws, half):
-    """右の体の座標で（左は呼ぶ側で鏡にする）。"""
-    w = plate_dims(half)[0]
-    x0 = -(w / 2 + S.CASE_GAP + S.CASE_WALL)
-    wi = w / 2 + S.CASE_GAP
+def cable_part(half, deg):
+    """線の束（径 CABLE_D の筒を折れ点ごとに。最後の区間はプラグの前に入るので、子基板の口の手前で止める）。体の座標。"""
+    pts = [np.array(p) for p in cable_route(half, deg)]
     out = None
-    xa, xb = x0 - 1.0, -(wi - S.LEDGE_W) + 1.0          # 壁の外面の外 → 棚の柱の内面の内
-    for y, z in screws:
-        h = Pos((xa + xb) / 2, y, z) * Rot(0, 90, 0) * Cylinder(S.M2_CLEAR_D / 2, xb - xa) \
-            + Pos(-(wi - S.LEDGE_W) - WING_HEAD_SINK + 2.0, y, z) * Rot(0, 90, 0) * Cylinder(S.TB_CBORE_D / 2, 4.0)
-        out = h if out is None else out + h
+    for i, (a, b) in enumerate(zip(pts, pts[1:])):
+        if i == len(pts) - 2:
+            b = b + (a - b) / np.linalg.norm(a - b) * (S.CABLE_D / 2 + 0.5)
+        v = b - a
+        L = float(np.linalg.norm(v))
+        seg = Location(Plane(origin=tuple((a + b) / 2), z_dir=tuple(v / L))) * Cylinder(S.CABLE_D / 2, L)
+        out = seg if out is None else out + seg
     return out
 
 
-TB_WIRE_SLOT = (10.0, 4.0)  # センサーの線（JST SH 7 本）をカップの奥から体の中へ通す溝（幅・カップの外面から奥へ）。
-                            # 幅は SH 7 ピンのハウジング（約 9）が通る 10
+def _prism(poly, height):
+    """xy の凸の多角形を z 0..height に押し出す。"""
+    from build123d import Plane, Polygon, extrude
+    return extrude(Plane.XY * Polygon(*poly, align=None), amount=height, dir=(0, 0, 1))
 
 
-def _tb_slot_points():
-    """センサーの線がカップの外面に沿って上がる溝の芯の、下端と上端（体の座標）。溝はカップの奥（カップの座標の +y・
-    センサー基板の J1 の側）の外面に沿い、軸に平行。下端は組んだカップのいちばん下、上端はカップの縁の面。"""
-    p = tb.P()
-    yv = p.r_out + S.TB_BODY_GAP + TB_WIRE_SLOT[1] / 2
-    return tb._vec_to_body(p, (0.0, yv, tb.lowest_z(p) - 1.0)), tb._vec_to_body(p, (0.0, yv, p.rim))
+# ---------------------------------------------------------------------------
+# 殻（机の座標・傾きごと）
+# ---------------------------------------------------------------------------
 
-
-def _tb_tunnel_z():
-    """翼の中を体へ向かう線のトンネルの芯の高さ（体の床に沿う線と同じ）。"""
-    return FLOOR_TOP + pod_geom.CABLE[1] / 2
-
-
-def wire_slot():
-    """センサーの線の通り道（体の座標）。カップの奥の外面に沿う溝（軸に平行）＋翼の中を体の内側の壁ぎわの溝まで
-    横に通るトンネル。幅は SH 7 ピンのハウジング（約 9）が通る TB_WIRE_SLOT[0]（組むとき差し込む側ごと通す）。"""
-    p = tb.P()
-    sw, sd = TB_WIRE_SLOT
-    y0 = p.r_out + S.TB_BODY_GAP - 1.0
-    slot = tb.to_body(Pos(0, y0 + (sd + 1.0) / 2, 0) * _zbox(sw, sd + 1.0, tb.lowest_z(p) - 2.0, p.rim + 4.0), p)
-    (_, ys, _), (xr, _, _) = _tb_slot_points()[1], _tb_slot_points()[1]
-    w, _ = plate_dims("right")
-    cx = -(w / 2 + S.CASE_GAP - S.POD_CHANNEL_W / 2)
-    zt = _tb_tunnel_z()
-    tunnel = box(xr - sw / 2, ys - sw / 2, zt - 2.0, cx, ys + sw / 2, zt + 2.0)
-    return slot + tunnel
-
-
-def _zbox(w, d, z0, z1):
-    return Pos(0, 0, (z0 + z1) / 2) * Box(w, d, z1 - z0)
-
-
-def tb_route_points():
-    """右のセンサーの線の芯の通り道（体の座標・折れ点）。カップの溝の下端 → 溝を軸に沿って縁の面まで → 翼の中の
-    トンネルを体の内側の壁ぎわの溝（side_channel("right")）まで → 溝を奥へ → 本体基板の奥の縁と奥の棚の間の隙を
-    J_ACC の前まで → プラグの前の、線を曲げる所（plug_boxes の 2 つめ）へ上がって入る。
-    カップの中で J1 から溝の下までは TB_CABLE_IN_CUP で足す（route の外）。翼の線（pod_geom.route_points）と同じ考え。
-
-    2026-12-15: 玉を体の手前（y −84）から体の内側の角の外の翼へ移した（open-gaps #29）。線は手前の帯を通らず、
-    翼の中のトンネルから直に壁ぎわの溝へ入る。"""
-    lo, hi_pt = _tb_slot_points()
-    zf = _tb_tunnel_z()
-    w, h = plate_dims("right")
-    wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
-    cx = -(wi - S.POD_CHANNEL_W / 2)                       # 壁ぎわの溝の真ん中
-    pcb_y = h / 2 - S.PCB_INSET_Y                          # 本体基板の手前・奥の縁
-    yo = (pcb_y + hi - S.LEDGE_W) / 2                      # 奥の隙の真ん中
-    ax, _ = db_to_body("right", *db_board()["parts"]["J_ACC"])
-    a = plug_boxes("right")[1]
-    ys = hi_pt[1]
-    return [lo, hi_pt, (hi_pt[0], ys, zf), (cx, ys, zf), (cx, yo, zf), (ax, yo, zf),
-            (ax, a[1], (a[2] + a[5]) / 2)]
-
-
-def tb_cable():
-    """右のセンサーの線の束（体の中の、床に沿う区間）。検査で体・本体基板・FFC・プラグなどと当てる。"""
-    return pod_geom.cable(tb_route_points()[1:])
-
-
-def tb_cable_length():
-    """右のセンサーの線に要る長さ（mm）: 道の長さ＋カップの中の分。"""
-    p = tb_route_points()
-    return S.TB_CABLE_IN_CUP + sum(math.dist(a, b) for a, b in zip(p, p[1:]))
-
-
-def body_part(half):
+def rim(half):
+    """体の上の縁（キーの面の外形＝プレート＋隙＋壁）(x0, y0, x1, y1)（体の座標）。"""
     w, h = plate_dims(half)
-    x0, y0, x1, y1 = body_rect(half)
-    top = 0.0
-    body = rounded_box(x0, y0, BODY_BOTTOM, x1, y1, top, 4.0)
-    # 奥のコブは天井まで高い
-    L = spine_layout(half)
-    sp = L["spine"]
-    body = body + rounded_box(x0, sp[1] - S.CASE_WALL, BODY_BOTTOM, x1, y1, sp[5] + S.FLOOR_T, 4.0)
-    # 中をくり抜く: プレートの下（棚を残す）
-    wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
-    body = body - box(-wi, -hi, PLATE_BOTTOM, wi, hi, top + 1)                      # プレートが入る
-    body = body - box(-wi + S.LEDGE_W, -hi + S.LEDGE_W, FLOOR_TOP, wi - S.LEDGE_W, hi - S.LEDGE_W, PLATE_BOTTOM + EPS)
-    # コブの中。プレートの下の空間とは基板より下の高さだけでつなぐ（FFC の通り道。上は棚と壁を残す）
-    body = body - box(sp[0], sp[1], sp[2], sp[3], sp[4], sp[5])
-    body = body - box(sp[0], hi - S.LEDGE_W - EPS, sp[2], sp[3], sp[1] + EPS, PCB_TOP - S.PCB_T)
-    # 子基板の前だけは子基板の下面まで開ける: J_ACC のプラグの頂（子基板の下面 −0.05）が、本体基板の高さで止めた
-    # 通り道（上の行）の天井より 0.55 高い。本体基板はここまで来ない（基板の奥の縁は棚より手前）
-    d = L["db"]
-    body = body - box(d[0], hi - S.LEDGE_W - EPS, sp[2], d[3], sp[1] + EPS, d[2])
-    o = LID_LAP
-    body = body - box(sp[0] + o, sp[1] + o, sp[5] - 1, sp[3] - o, sp[4] - o, sp[5] + S.FLOOR_T + 1)  # 蓋の開口
-    # 前の面は棚の下まで出す（sp[1] ちょうどだとボスの円柱と接して面が非多様体になった）
-    body = body + box(sp[0] - EPS, hi - S.LEDGE_W - 2 * EPS, FLOOR_TOP - EPS, sp[3] + EPS, sp[4] + EPS, SPINE_FLOOR)
-    for lx, ly in L["lid_screws"]:
-        body = body + cyl(lx, ly, SPINE_FLOOR - EPS, sp[5] + EPS, 5.2) - cyl(lx, ly, sp[5] - 6.0, sp[5] + S.FLOOR_T + 1, S.M2_INSERT_D)
-    # 子基板のボス（板の M2 の穴の真下。インサートを上から）
-    d = L["db"]
-    for cx, cy in db_holes(half):
-        body = body + cyl(cx, cy, SPINE_FLOOR - EPS, d[2], DB_BOSS_D) \
-            - cyl(cx, cy, d[2] - (S.TB_INSERT_L + S.TB_INSERT_EXTRA), d[2] + 1, S.M2_INSERT_D)
-    # 奥の壁: USB の口（XIAO の中心）と電源スイッチの溝
-    s = inner_sign(half)
-    usb_x = xiao_x(half)
-    usb_z = d[5] + 1.2 + 1.6                   # [暫定] 左右とも面実装: XIAO の板 1.2 の上に USB-C の中心（高さ 3.2 の半分）
-    body = body - box(usb_x - 6.5, y1 - S.CASE_WALL - 1, usb_z - 4.0, usb_x + 6.5, y1 + 1, usb_z + 4.0)
-    b = L["battery"]
-    sw_x = (b[0] + b[3]) / 2 - s * 20.0
-    body = body - box(sw_x - 2.2, y1 - S.CASE_WALL - 1, 1.0, sw_x + 2.2, y1 + 1, 5.0)
-    # 親指の翼へ（左右とも翼は別の部品。体には線の通り道と、翼を留めるネジの穴だけ）
+    o = S.CASE_GAP + S.CASE_WALL
+    return -w / 2 - o, -h / 2 - o, w / 2 + o, h / 2 + o
+
+
+def to_desk(half, deg):
+    """体の座標 → 机の座標の Location。外側の上の縁を机の上 H_LOW に置き、内側を deg 上げる（hand.desk_to_body の逆）。"""
+    x0, _, x1, _ = rim(half)
     if half == "left":
-        body = body - pod_wall_hole() - side_channel() - pod_wing_screw_holes()
-        body = body + channel_rib()
-    if half == "right":
-        body = body - wire_slot() - side_channel("right") - wing_screw_holes()
-        body = body + channel_rib("right")
-    # プレートを留めるボス（棚から床まで）とインサートの下穴。くり抜きのあとに足す（線の通り道に削られない）
+        return Pos(x0, 0, S.H_LOW) * Rot(0, -deg, 0) * Pos(-x0, 0, 0)
+    return Pos(x1, 0, S.H_LOW) * Rot(0, deg, 0) * Pos(-x1, 0, 0)
+
+
+def desk_point(half, deg, p):
+    return np.array(tuple((to_desk(half, deg) * Pos(*p)).position))
+
+
+def desk_dir(half, deg, v):
+    return desk_point(half, deg, v) - desk_point(half, deg, (0, 0, 0))
+
+
+def facet(half, deg):
+    """角の面 (面の上の点, 外向きの法線) と玉の中心（机の座標）。体の座標の値は hand.corner。"""
+    q, n, c = hand.corner(half, deg)
+    return desk_point(half, deg, q), desk_dir(half, deg, n), desk_point(half, deg, c)
+
+
+def frame(half, deg):
+    """角の面の八角形の枠（机の座標の 8 点）。面の中で水平な向き u と、それに直角な v。"""
+    q, n, _ = facet(half, deg)
+    u = np.cross((0.0, 0.0, 1.0), n)
+    u /= np.linalg.norm(u)
+    v = np.cross(n, u)
+    return [q + S.FACET_FRAME_R * (math.cos(a) * u + math.sin(a) * v)
+            for a in (math.pi / 8 + k * math.pi / 4 for k in range(8))]
+
+
+def hull_points(half, deg):
+    """体の外形の凸包の点: 上の縁の 4 隅と、それをキーの面の法線の下向きに SHELL_DEPTH 下ろした点（机より下へは出さない）、
+    角の面の八角形の枠、それらを机へ真下に下ろした点。キーの面の下 SHELL_DEPTH までは壁がキーの面に直角（電池・子基板を
+    キーの面の下の奥まで置ける。机まで直角にすると底が 50° で 265〜309 mm に広がった）、その下は机へ真っすぐ。"""
+    x0, y0, x1, y1 = rim(half)
+    top = [desk_point(half, deg, (x, y, 0.0)) for x in (x0, x1) for y in (y0, y1)]
+    dn = -desk_dir(half, deg, (0.0, 0.0, 1.0))
+    deep = [p + dn * min(S.SHELL_DEPTH, p[2] / -dn[2]) for p in top]
+    pts = top + deep + frame(half, deg)
+    return np.array(pts + [p * (1, 1, 0) for p in pts])
+
+
+def planes(half, deg):
+    """外形の面（凸包の面の方程式 a·x + d <= 0 を中とする）に、角の面そのものを足した組。"""
+    h = ConvexHull(hull_points(half, deg))
+    eq = [tuple(e) for e in h.equations]
+    q, n, _ = facet(half, deg)
+    eq.append((*n, -float(n @ q)))
+    return np.array(eq)
+
+
+def _is_desk(eq):
+    return np.isclose(eq[:, 2], -1.0) & np.isclose(eq[:, 3], 0.0, atol=1e-6)
+
+
+def inner_planes(half, deg):
+    """殻の内面の組: 机の面は底板の上面（BASE_T）へ、ほかは壁 CASE_WALL だけ内へ。"""
+    eq = planes(half, deg).copy()
+    eq[:, 3] += np.where(_is_desk(eq), S.BASE_T, S.CASE_WALL)
+    return eq
+
+
+def solid_from_planes(eq, inside):
+    """面の組の中（凸）を Solid に。inside は中の 1 点。"""
+    hs = HalfspaceIntersection(eq, inside)
+    h = ConvexHull(hs.intersections)
+    faces = []
+    for simplex in h.simplices:
+        pts = [Vector(*hs.intersections[i]) for i in simplex]
+        faces.append(Face(Wire.make_polygon(pts, close=True)))
+    return Solid(Shell(faces))
+
+
+def inside_point(half, deg):
+    x0, y0, x1, y1 = rim(half)
+    return desk_point(half, deg, ((x0 + x1) / 2, (y0 + y1) / 2, -20.0))
+
+
+def outer(half, deg):
+    return solid_from_planes(planes(half, deg), inside_point(half, deg))
+
+
+def footprint(half, deg):
+    """体の机の上の外形（机の座標の xy の凸の多角形・反時計回り）。底板の外形。"""
+    pts = hull_points(half, deg)[:, :2]
+    h = ConvexHull(pts)
+    return [tuple(pts[i]) for i in h.vertices]
+
+
+def inner_footprint(half, deg, z):
+    """殻の内面の、机からの高さ z での断面（xy の凸の多角形）。"""
+    eq = inner_planes(half, deg)
+    a, b, c, d = eq[:, 0], eq[:, 1], eq[:, 2], eq[:, 3]
+    eq2 = np.column_stack([a, b, c * z + d])                 # 平面 z の上の半平面 a x + b y + (c z + d) <= 0
+    eq2 = eq2[np.hypot(eq2[:, 0], eq2[:, 1]) > 1e-9]
+    ip = inside_point(half, deg)[:2]
+    hs = HalfspaceIntersection(eq2, ip)
+    h = ConvexHull(hs.intersections)
+    return [tuple(hs.intersections[i]) for i in h.vertices]
+
+
+def base_screws(half, deg):
+    """底板を殻へ留める M2 の位置（机の xy）。内面の床の高さの断面の、上から見た 4 つの角（外側の手前・奥、内側の手前・
+    奥）から、ボスが壁に 1.0 食い込む所。"""
+    poly = np.array(inner_footprint(half, deg, S.BASE_T + 0.5))
+    c = poly.mean(0)
+    r = S.CASE_BOSS_D / 2
+    out = []
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            k = int(np.argmax(poly[:, 0] * sx + poly[:, 1] * sy))
+            corner = poly[k]
+            v = c - corner
+            out.append(tuple(corner + v / np.linalg.norm(v) * (r - 1.0) * math.sqrt(2)))
+    return out
+
+
+def body_part(half, deg):
+    """殻（机の座標）。外形の面をどれも壁 CASE_WALL だけ内へ寄せた形でくり抜き、机の面は底板の上面（BASE_T）まで
+    上げる（殻は BASE_T より下に無い）。上はプレートの穴。
+    中に足す物: プレートの縁を受ける棚（壁ぎわの幅 LEDGE_W の環を、プレートの下面からソケットの下端まで）・プレートを
+    留めるボス・底板を留めるボス・玉のカップの耳の座（右）。奥の壁に XIAO の USB の口と、その下に電源スイッチの穴。"""
+    eq = planes(half, deg).copy()
+    eq[:, 3] += np.where(_is_desk(eq), S.BASE_T, 0.0)
+    L = to_desk(half, deg)
+    ip = inside_point(half, deg)
+    shell_outer = solid_from_planes(eq, ip)
+    body = shell_outer - solid_from_planes(inner_planes(half, deg), ip)
+    w, h = plate_dims(half)
+    wi, hi = w / 2 + S.CASE_GAP, h / 2 + S.CASE_GAP
+    lw = S.LEDGE_W
+    # 殻の天井（キーの面の下 CASE_WALL）のうち、プレートの下になる所を抜く（環とボスを足す前に）
+    body = body - L * box(-wi, -hi, -S.CASE_WALL - 1.0, wi, hi, 1.0)
+    ring = box(-wi - 1, -hi - 1, SOCKET_BOTTOM, wi + 1, hi + 1, PLATE_BOTTOM) \
+        - box(-wi + lw, -hi + lw, SOCKET_BOTTOM - 1, wi - lw, hi - lw, PLATE_BOTTOM + 1)
+    ins = S.TB_INSERT_L + S.TB_INSERT_EXTRA
+    for x, y in case_screws(half):        # プレートを留めるボスとインサートの下穴（上から）
+        ring = ring + cyl(x, y, SOCKET_BOTTOM, PLATE_BOTTOM, S.CASE_BOSS_D)
+    body = body + ((L * ring) & shell_outer)
     for x, y in case_screws(half):
-        body = body + cyl(x, y, FLOOR_TOP - EPS, PLATE_BOTTOM, S.CASE_BOSS_D)
-        body = body - cyl(x, y, PLATE_BOTTOM - 5.0, PLATE_BOTTOM + 1, S.M2_INSERT_D)
-    # 台と合わせる磁石の穴（底から）。電池の下と手前の縁の帯（基板の外）
-    for mx, my in magnet_points(half):
-        body = body - cyl(mx, my, BODY_BOTTOM - 1, BODY_BOTTOM + S.MAGNET[1] + 0.1, S.MAGNET[0] + 0.2)
-        if my < 0:      # 手前の帯だけ当て板（コブの床は全体を SPINE_RAISE 上げてある）。基板の裏の部品の下端で止める
-            body = body + cyl(mx, my, FLOOR_TOP - EPS, min(FLOOR_TOP + SPINE_RAISE, SOCKET_BOTTOM - 0.1), S.MAGNET[0] + 3.0)
+        body = body - L * cyl(x, y, PLATE_BOTTOM - ins, PLATE_BOTTOM + 1, S.M2_INSERT_D)
+    # 底板を留めるボス（底板の上面から上へ BASE_BOSS_H・頭は 45° の円錐で、刷るときに支え無しで閉じる）
+    r = S.CASE_BOSS_D / 2
+    for x, y in base_screws(half, deg):
+        boss = Pos(x, y, S.BASE_T - EPS) * (Pos(0, 0, S.BASE_BOSS_H / 2) * Cylinder(r, S.BASE_BOSS_H)
+                                             + Pos(0, 0, S.BASE_BOSS_H + r / 2 - EPS) * Cone(r, 0.0, r))
+        body = body + (boss & shell_outer)
+        body = body - cyl(x, y, S.BASE_T - 1, S.BASE_T + ins, S.M2_INSERT_D)
+    # 奥の壁: USB の口（XIAO の中心）と、その真下（子基板の下・子基板のボスの間）の電源スイッチの穴
+    I = interior(half)
+    d = I["db"]
+    ux = xiao_x(half)
+    uz = d[5] + S.XIAO_H / 2
+    sz = (I["tray"][1] + d[2]) / 2
+    for (hw, hh), z in ((S.USB_HOLE, uz), (S.PWR_SWITCH_HOLE, sz)):
+        body = body - L * box(ux - hw / 2, hi - 1, z - hh / 2, ux + hw / 2, hi + S.CASE_WALL + 1, z + hh / 2)
+    if half == "right":
+        body = body + (cup_seat(deg) & shell_outer) - L * tb.body_cutout(tb.P(deg=deg))
+    else:
+        body = body - L * (pod_location(deg) * pod_cuts()) + L * (pod_location(deg) * pod_posts())
     return body
 
 
-def magnet_points(half):
-    x0, y0, x1, y1 = body_rect(half)
-    ym = -plate_dims(half)[1] / 2 + 2.5                 # 手前の縁の帯（プレートの縁の 2.5 内・基板の外）
-    yr = (spine_layout(half)["spine"][1] + spine_layout(half)["spine"][4]) / 2
-    xs = [x0 + 35, x1 - 35]
-    front = xs           # 玉の受けは体の外の翼（tb_wing）にあり、体の底の下へは出ない（2026-12-15 まで右は避けていた）
-    # 奥は電池の下（子基板のインサートの下穴と床の中で重ならない）
-    b = spine_layout(half)["battery"]
-    return [(x, ym) for x in front] + [(b[0] + 15.0, yr), (b[3] - 15.0, yr)]
+def pod_cuts():
+    """左の角の面から引く物（面の座標）: 角の基板の上の面の壁を POD_TOP_T まで薄くする窪み（基板の外形の 0.4 外）・
+    クリックの MX の穴・ホイールと EC10E と押し棒の窓。"""
+    out = pg.prism(pg.offset(pg.outline(), 0.4), -S.CASE_WALL - 1.0, -S.POD_TOP_T)
+    for n in ("left_click", "right_click"):
+        c = SW.cutout / 2
+        out = out + pg.prism(pg.rect(n, -c, -c, c, c), -S.POD_TOP_T - 1, 1)
+    return out + pg.prism(wheel_window(), -S.POD_TOP_T - 1, 1)
 
 
-def lid_part(half):
-    x0, y0, x1, y1 = body_rect(half)
-    sp = spine_layout(half)["spine"]
-    # 蓋はコブの天板の上に載る（開口より LID_LAP − 0.2 だけ広い）。ネジ 2 本で天板の下のボスへ
-    top = sp[5] + S.FLOOR_T
-    o = LID_LAP
-    lid = rounded_box(sp[0] + 0.2, sp[1] + 0.2, top + EPS, sp[3] - 0.2, sp[4] - 0.2, top + LID_T, 2.0)
-    for lx, ly in spine_layout(half)["lid_screws"]:
-        lid = lid - cyl(lx, ly, top - 1, top + LID_T + 1, S.M2_CLEAR_D)
-    del o
-    return lid
+def pod_posts():
+    """角の基板を吊る柱（面の壁の内面から基板の上面まで）とインサートの下穴（面の座標）。"""
+    out = None
+    for x, y in pg.holes():
+        post = cyl(x, y, pg.PCB_TOP + EPS, -S.POD_TOP_T + 0.5, S.POD_POST_D) \
+            - cyl(x, y, pg.PCB_TOP - 1, pg.PCB_TOP + S.POD_INSERT_DEPTH, S.M2_INSERT_D)
+        out = post if out is None else out + post
+    return out
+
+
+def wheel_window():
+    """面の壁の、ホイール・EC10E・押し棒が抜ける窓（面の座標の多角形）。押し棒の所は押し棒の 0.2 外（押し棒の案内）。
+    ホイールの所は面の外面でのホイールの弦の 0.6 外。"""
+    r, zc = pg.wheel_r(), pg.wheel_axis_z()
+    h = math.sqrt(r * r - zc * zc) + 0.6
+    f = pg.enc_face()
+    sx, _ = pg.mid_sw()
+    w2 = S.WHEEL_W / 2 + 0.6
+    ew = S.EC10E_BODY[0] / 2 + 0.4
+    loc = [(sx - 2.75, -2.75), (-w2, -2.75), (-w2, -h), (w2, -h), (w2, -ew), (f + S.EC10E_BODY[1] + 0.4, -ew),
+           (f + S.EC10E_BODY[1] + 0.4, ew), (w2, ew), (w2, h), (-w2, h), (-w2, 2.75), (sx - 2.75, 2.75)]
+    return [pg.local("wheel", x, y) for x, y in loc]
+
+
+def cup_seat(deg):
+    """右の玉のカップの耳が当たる座（机の座標）: 耳ごとの台で、カップの縁の面（耳の上面）から角の面まで。
+    耳のインサートが入る肉（殻の壁 2.4 だけではインサート 3.0＋1.5 が入らない）。耳の無い方位には出さない
+    （上の方位は本体基板が近い）。"""
+    p = tb.P(deg=deg)
+    top = p.r - S.TB_BALL_PROTRUDE
+    w = p.ear_w / 2 + S.CASE_WALL
+    seat = None
+    for az in p.flange_az:
+        pad = Rot(0, 0, az) * box(p.r_out - 1.0, -w, p.rim, p.r_ear + w, w, top)
+        seat = pad if seat is None else seat + pad
+    return to_desk("right", deg) * tb.to_body(seat, p)
+
+
+def interior_margin(half, deg):
+    """体の中の物（子基板とその上の XIAO・電池の箱・トレイ）の隅が、殻の内面（底は底板の上面）から離れている最小の
+    距離（mm）。中の物は凸の箱・板で殻の内は凸なので、隅で見れば足りる。"""
+    eq = inner_planes(half, deg)
+    I = interior(half)
+    z0, z1, _ = I["tray"]
+    poly = tray_outline(half)
+    d, b = I["db"], I["battery"]
+    corners = {"db": [(x, y, z) for x in (d[0], d[3]) for y in (d[1], d[4]) for z in (d[2], d[5] + S.XIAO_H)],
+               "battery": [(x, y, z) for x in (b[0], b[3]) for y in (b[1], b[4]) for z in (b[2], b[5])],
+               "tray": [(x, y, z) for x, y in poly for z in (z0, z1)]}
+    return {k: round(float(min(-(eq[:, :3] @ desk_point(half, deg, c) + eq[:, 3]).max() for c in cs)), 2)
+            for k, cs in corners.items()}
 
 
 # ---------------------------------------------------------------------------
-# テントの台（角度ごと）
+# 底板（机の座標・傾きごと）
 # ---------------------------------------------------------------------------
 
-def tent_profile(half, deg):
-    """台の断面（机の座標: 外側の縁から内側へ u・上へ v）。体の底は (0, TENT_EDGE_H) を通って deg 傾いた直線。
-    返り値: (外形, くり抜き)。くり抜きは壁 TENT_WALL を残す（手前の端は閉じ、奥は開ける。手前の端を下に
-    立てて刷るので張り出しが無く、閉じた端が接地面になる）。"""
-    x0, _, x1, _ = body_rect(half)
-    B = x1 - x0
-    t = math.radians(deg)
-    c, s = math.cos(t), math.sin(t)
-    h0, W = S.TENT_EDGE_H, S.TENT_WALL
-    lt, lh = S.TENT_LIP
-
-    def m(sb, hb):          # 体の座標（底に沿って sb・底から法線へ hb）→ 机
-        return (sb * c - hb * s, h0 + sb * s + hb * c)
-
-    a = m(-lt, (lt * s - h0) / c)       # つばの外の面と机の交点
-    outline = [(a[0], 0.0), m(-lt, lh), m(0, lh), m(0, 0), m(B, 0), (m(B, 0)[0], 0.0)]
-
-    def under(u):                       # 体の底から W 下がった線
-        return h0 + u * math.tan(t) - W / c
-
-    ub = m(B, 0)[0] - W
-    ua = (W + 2.0 - h0 + W / c) / math.tan(t)
-    hole = [(ua, W), (ub, W), (ub, under(ub)), (ua, under(ua))] if ub - ua > 5 else None
-    return outline, hole
-
-
-def tent_part(half, deg):
-    x0, y0, x1, y1 = body_rect(half)
-    outline, hole = tent_profile(half, deg)
-    sgn, edge = (1.0, x0) if half == "left" else (-1.0, x1)
-
-    def placed(pts):
-        poly = Polygon(*[(edge + sgn * u, v) for u, v in pts], align=None)
-        # 向きを明示する（多角形の回り方で面の法線が逆になり、くり抜きが反対へ伸びた）
-        return Pos(0, y0, 0) * extrude(Plane.XZ * poly, amount=y1 - y0, dir=(0, 1, 0))
-
-    part = placed(outline)
-    if hole:
-        # 手前の端は壁 TENT_WALL で閉じる: 立てて刷るときの接地面（ブリムを使わない）。奥の端は開けたまま
-        part = part - Pos(0, y0 + S.TENT_WALL, 0) * extrude(
-            Plane.XZ * Polygon(*[(edge + sgn * u, v) for u, v in hole], align=None),
-            amount=y1 - y0 - S.TENT_WALL + 5, dir=(0, 1, 0))
-    L = body_to_desk(half, deg)
-    if half == "right":
-        part = part - L * (tb.body_cutout() + wire_slot())      # 体の下へ出るカップと線の逃げ
-    # 磁石の穴（体の底の穴と向かい合う）
-    for mx, my in magnet_points(half):
-        part = part - L * Pos(mx, my, BODY_BOTTOM - (S.MAGNET[1] + 0.1) / 2 + EPS) * Cylinder(
-            (S.MAGNET[0] + 0.2) / 2, S.MAGNET[1] + 0.1)
-    return part
-
-
-def home_x(half):
-    """ホーム段の手の中心の x（ホーム段のキーの x の平均。体の座標）。"""
-    keys = P.pieces()[half]
-    pos, _ = centered(keys)
-    home = [p[0] for p, k in zip(pos, keys) if abs(p[1]) < 1e-6]
-    return sum(home) / len(home)
-
-
-def palm_part(half, deg):
-    """手のひらの台（机の座標・体の外側の縁が x0/x1 にある姿。y は体の手前 5mm に置いた一例）。
-    上面 = プレートの面の延長 + PALM_RISE。幅は外側の縁から手の中心を PALM_PAST_HAND 越えるまで。
-    体に寄せたときに玉の受け（右）・左の翼（左）が来る**奥の内側の角だけ**を欠く（幅を切ると手の中心まで
-    届かなかった。独立の見直し 2026-12-14）。中身ありの形にし、中の密度はスライサーの充填に任せる。"""
-    x0, y0, x1, _ = body_rect(half)
-    t = math.radians(deg)
-    lift = (0 - BODY_BOTTOM + S.PALM_RISE) / math.cos(t)       # 体の底の線からプレートの面まで（鉛直）
-
-    def top(u):
-        return S.TENT_EDGE_H + u * math.tan(t) + lift
-
-    W = (home_x(half) - x0 if half == "left" else x1 - home_x(half)) + S.PALM_PAST_HAND
-    sgn, edge = (1.0, x0) if half == "left" else (-1.0, x1)
-    gap = 5.0
-    yb = y0 - gap - S.PALM_D
-    poly = Polygon(*[(edge + sgn * u, v) for u, v in [(0, 0), (W, 0), (W, top(W)), (0, top(0))]], align=None)
-    part = Pos(0, yb, 0) * extrude(Plane.XZ * poly, amount=S.PALM_D, dir=(0, 1, 0))
-    # 欠き: 体の手前へ出る物の、台の高さより下の部分の外 3mm。台を体まで（gap → 0.5）寄せても当たらない
-    front = (tb.body_cutout() + tb_wing()) if half == "right" else pod_wing()
-    lb = ((body_to_desk(half, deg) * front) & box(x0 - 50, -300, -1, x1 + 50, 300, top(W) + 1)).bounding_box()
-    ny = lb.min.Y - 3.0 - (gap - 0.5)
-    if half == "left":
-        part = part - box(lb.min.X - 3.0, ny, -1, x1 + 50, y0 + 1, 300)
-    else:
-        part = part - box(x0 - 50, ny, -1, lb.max.X + 3.0, y0 + 1, 300)
-    return part
-
-
-def palm_notch(half, deg):
-    """欠いたあとに残る内側の部分の奥行（mm）。薄すぎると折れる（検査が 15 以上を見る）。"""
-    bb = palm_part(half, deg).bounding_box()
-    x0, y0, x1, _ = body_rect(half)
-    W = (home_x(half) - x0 if half == "left" else x1 - home_x(half)) + S.PALM_PAST_HAND
-    inner = x0 + W - 1.0 if half == "left" else x1 - W + 1.0
-    probe = Pos(inner, (bb.min.Y + bb.max.Y) / 2, 0) * Box(0.5, 1000, 0.5)
-    sl = palm_part(half, deg) & (Pos(0, 0, 1.0) * probe)
-    return round(sl.bounding_box().max.Y - sl.bounding_box().min.Y, 1)
-
-
-def body_to_desk(half, deg):
-    """体の座標 → 机の座標の Location（外側の底の縁が机の外側の縁 (0, TENT_EDGE_H) に来る）。"""
-    x0, y0, x1, y1 = body_rect(half)
-    if half == "left":
-        # 外側は −x。外側の底の縁 (x0, BODY_BOTTOM) を原点へ寄せ、y 軸まわりに −deg（内側 +x が上がる）
-        return Pos(x0, 0, S.TENT_EDGE_H) * Rot(0, -deg, 0) * Pos(-x0, 0, -BODY_BOTTOM)
-    return Pos(x1, 0, S.TENT_EDGE_H) * Rot(0, deg, 0) * Pos(-x1, 0, -BODY_BOTTOM)
+def base_part(half, deg):
+    """底板: 体の机の上の外形（footprint）を BASE_T。殻の底のボスへ M2 で（頭は下からざぐりに沈める）。"""
+    base = _prism(footprint(half, deg), S.BASE_T)
+    for x, y in base_screws(half, deg):
+        base = base - cyl(x, y, -1, S.BASE_T + 1, S.M2_CLEAR_D) - cyl(x, y, -1, S.BASE_HEAD_SINK, S.TB_CBORE_D)
+    return base
 
 
 # ---------------------------------------------------------------------------
 
-def facts(half, deg=S.TENT_DEG):
+def facts(half, deg):
     """形から読んだ数字（検査と報告が読む）。"""
-    x0, y0, x1, y1 = body_rect(half)
-    t = math.radians(deg)
-    B = x1 - x0
-    keys = P.pieces()[half]
-    pos, _ = centered(keys)
-    home = [p for p, k in zip(pos, keys) if abs(p[1]) < 1e-6]
-    s = inner_sign(half)
-    # ホーム段の中心（x の平均）の、机からの高さ（プレート上面）
-    hx = sum(p[0] for p in home) / len(home)
-    dist = (hx - x0) if half == "left" else (x1 - hx)          # 外側の縁から
-    plate_h = S.TENT_EDGE_H + dist * math.sin(t) + (0 - BODY_BOTTOM) * math.cos(t)
-    return dict(plate_w_h=plate_dims(half), body=(round(B, 2), round(y1 - y0, 2)),
-                body_bottom=round(BODY_BOTTOM, 2), floor_top=round(FLOOR_TOP, 2),
-                socket_bottom=round(SOCKET_BOTTOM, 2), tent_deg=deg,
-                inner_edge_height=round(S.TENT_EDGE_H + B * math.sin(t), 1),
-                ffc_x=round(xiao_x(half), 2),
-                home_plate_height=round(plate_h, 1), antenna_to_battery=round(antenna_to_battery(half), 2),
-                spine=spine_layout(half), palm_inner_depth=palm_notch(half, deg))
+    bb = outer(half, deg).bounding_box()
+    I = interior(half)
+    return dict(deg=deg, height=round(bb.max.Z, 1), width=round(bb.max.X - bb.min.X, 1), depth=round(bb.max.Y - bb.min.Y, 1),
+                plate_w_h=plate_dims(half), antenna_to_battery=round(antenna_to_battery(half), 2),
+                ffc_length=round(ffc_length(half), 1), ffc_x=round(ffc_x(half), 2),
+                battery=[round(v, 2) for v in I["battery"]], db=[round(v, 2) for v in I["db"]],
+                tray_mounts=I["mounts"])
 
 
 PRINT_DIR = BUILD / "hhkb_tented"     # tools/kb hhkb_tented slice が読む場所（刷る向きに置く）
 
 
-def print_pose(name, part, half="right"):
-    """刷る向き。体・蓋は底を下（体の座標のまま）、プレートは上面を下。台は端（y の小さい側）を下に立てる:
-    断面がそのまま床の形になり、張り出しが無い（くり抜きも縦の筒になる）。"""
-    if name.startswith(("tent", "palm")):
-        part = Rot(90, 0, 0) * part
+def print_pose(name, part, half="right", deg=None):
+    """刷る向き。殻はキーの面を下（プレートの棚と穴がベッドに載り、キーの面に直角な壁は真っすぐ立つ）。
+    プレートは上面を下（柱が上へ）。トレイと底板は板を下（体の座標・机の座標のまま）。ホイールと押し棒は軸を縦に。"""
+    if name == "body":
+        part = to_desk(half, deg).inverse() * part
+        part = Rot(180, 0, 0) * part
     elif name == "plate":
         part = Rot(180, 0, 0) * part        # 柱が下へ出るので、上面をベッドに
-    elif name == "wing" and half == "right":
-        part = Rot(0, 90, 0) * part         # 体の外面に当たる平らな面（x = 体の内側の縁）をベッドに
-    elif name == "wing":
-        part = Rot(180, 0, 0) * part        # 左の翼は天板を下（上面が平ら・MX の穴もそのまま刷れる）
     elif name in ("wheel", "plunger"):
         part = Rot(0, -90, 0) * part        # 軸を縦に・局所の −x の面を下（ホイールは穴の面・押し棒は軸の反対の面）
     return Pos(0, 0, -part.bounding_box().min.Z) * part
@@ -790,27 +683,24 @@ def print_pose(name, part, half="right"):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
+    ap.add_argument("degs", nargs="*", type=float)
     ap.add_argument("--no-stl", action="store_true")
     a = ap.parse_args(argv)
+    degs = a.degs or list(S.SHELL_DEGS)
     OUT.mkdir(parents=True, exist_ok=True)
     report = {}
     for half in S.PIECES:
-        report[half] = facts(half)
+        report[half] = {f"{d:g}": facts(half, d) for d in degs}
         if a.no_stl:
             continue
-        parts = {"plate": plate_part(half), "body": body_part(half), "lid": lid_part(half)}
-        if half == "right":
-            parts["wing"] = tb_wing()
-        else:
-            parts["wing"] = pod_wing()
-            parts["wing_lid"] = pod_lid()
-            parts["plunger"] = pod_geom.plunger(body=False)
-            parts["wheel"] = pod_geom.wheel(body=False)
-        for deg in S.TENT_SET:
-            parts[f"tent{int(deg)}"] = tent_part(half, deg)
-            parts[f"palm{int(deg)}"] = palm_part(half, deg)
-        for name, part in parts.items():
-            part = print_pose(name, part, half)
+        parts = {"plate": (plate_part(half), None), "tray": (tray_part(half), None)}
+        if half == "left":
+            parts.update(wheel=(pg.wheel(body=False), None), plunger=(pg.plunger(body=False), None))
+        for d in degs:
+            parts[f"body{d:g}"] = (body_part(half, d), d)
+            parts[f"base{d:g}"] = (base_part(half, d), d)
+        for name, (part, d) in parts.items():
+            part = print_pose(re.sub(r"\d+$", "", name), part, half, d)
             path = PRINT_DIR / f"case_{half}_{name}.stl"
             export_stl(part, str(path))
             print("書いた", path, f"体積 {part.volume / 1000:.1f} cm³")

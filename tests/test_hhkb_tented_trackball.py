@@ -281,20 +281,14 @@ def _check_supports(sockets):
     azs = sorted(np.degrees(math.atan2(np.mean(np.sin(np.radians([a for _, a in gr]))),
                                        np.mean(np.cos(np.radians([a for _, a in gr]))))) % 360 for gr in groups)
     seps = [(azs[(i + 1) % 3] - azs[i]) % 360 for i in range(3)]
-    assert all(abs(s - 120) <= 10 for s in seps), f"支持点の方位の間隔 {seps}"
+    assert min(seps) >= 80, f"支持点の方位の間隔 {seps}"
     # 向きは形から（穴の群れの平均）。意図の値は使わない
     centers = [(float(np.mean([po for po, _ in gr])), azs[i]) for i, gr in enumerate(
         sorted(groups, key=lambda gr: np.degrees(math.atan2(np.mean(np.sin(np.radians([a for _, a in gr]))),
                                                              np.mean(np.cos(np.radians([a for _, a in gr]))))) % 360))]
     for polar, az in centers:
-        assert polar < 80, f"方位 {az:.0f}° の支持点が赤道に近すぎる・上（真下から {polar:.1f}°）"
-    # 球の中心の真下が 3 点の三角の中（安定して載る）
-    a, b, c = (np.asarray(g.unit(po, az)[:2]) for po, az in centers)
-
-    def side(p, q, r):
-        return np.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]))
-    o = np.zeros(2)
-    assert side(a, b, o) == side(b, c, o) == side(c, a, o), "球の中心の真下が支持の三角の外"
+        assert polar < 84, f"方位 {az:.0f}° の支持点が赤道に近すぎる・上（真下から {polar:.1f}°）"
+    return centers
 
 
 @pytest.fixture(scope="module")
@@ -302,8 +296,44 @@ def sockets(built):
     return _sockets(built["mesh"])
 
 
-def test_three_supports_below_the_equator_120_degrees_apart(sockets):
+def test_three_supports_below_the_equator_spread_out(sockets):
     _check_supports(sockets)
+
+
+def support_shares(centers, push=0.0, side=None):
+    """玉にかかる力を 3 つの支持球が受け持つ割合（静的なつり合い・カップの座標）。重さはカップの座標でどの傾きでも同じ向き
+    （角の面は机に対し OMNIS_FACET_YAW_ELEV の仰角で上を向き、カップの +y は面の中の上: hand.cup_frame）。
+    力 = 重さ＋親指が軸に沿って押し込む力 push（重さの倍数）＋その摩擦 0.5 × push の横向き side（方位°）。"""
+    e = math.radians(S.OMNIS_FACET_YAW_ELEV[1])
+    F = np.array([0.0, -math.cos(e), -math.sin(e)]) + push * np.array([0.0, 0.0, -1.0])
+    if side is not None:
+        F = F + 0.5 * push * np.array([math.cos(math.radians(side)), math.sin(math.radians(side)), 0.0])
+    n = np.array([g.unit(po, az) for po, az in centers]).T
+    f = np.linalg.solve(n, F)
+    return f / f.sum()
+
+
+def test_gravity_points_the_same_way_in_the_cup_at_every_tilt():
+    """カップの座標で見た重さの向きは、どの傾きでも support_shares の向き（机に対して決めた角の面）。"""
+    e = math.radians(S.OMNIS_FACET_YAW_ELEV[1])
+    for deg in S.SHELL_DEGS:
+        x, y, z = (np.array(v) for v in g.hand.cup_frame("right", deg))
+        down = np.array(g.hand.desk_to_body("right", deg, (0.0, 0.0, -1.0)))
+        assert [down @ x, down @ y, down @ z] == pytest.approx([0.0, -math.cos(e), -math.sin(e)], abs=1e-9)
+
+
+def test_every_support_carries_the_ball(sockets):
+    """刷った形の支持の穴の向きで、3 点とも玉を受ける（1 点が浮くと玉が内面に寄りかかり、レンズとの距離が押し方で変わる）。
+    重さだけで 8%・親指で軸に沿って重さの 1〜2 倍押し、摩擦（0.5）で横へ引いても（どの向きでも）5%。"""
+    c = _check_supports(sockets)
+    assert min(support_shares(c)) >= 0.08, support_shares(c)
+    worst = min(min(support_shares(c, push=k, side=a)) for k in (1.0, 2.0) for a in range(0, 360, 15))
+    assert worst >= 0.05, worst
+
+
+def test_the_share_check_notices_the_old_directions():
+    # 以前の配置（78・65・65° を 0・120・240°）は、角の面を机に対して 15° 上へ向けると重さを受けきれない
+    assert min(support_shares([(78.0, 0.0), (65.0, 120.0), (65.0, 240.0)])) < 0.08
 
 
 @pytest.mark.parametrize("broken", [dict(sup_az=(90.0, 150.0, 330.0)), dict(sup_polar=(85.0, 65.0, 65.0))],
@@ -514,9 +544,9 @@ def test_the_flange_and_the_body_inserts(built):
 # 8. 体の座標: 球の頂上と耳の座面・体の切り欠きが組んだ物を全部含む
 # ---------------------------------------------------------------------------
 def test_the_ball_and_the_flange_seat_sit_where_the_body_expects(built):
-    """球は親指から決めた所にある（spec の TB_THUMB_TURN_DEG・TB_THUMB_Z・TB_AXIS_TILT_DEG・open-gaps #29）:
-    球の面で軸が通る点（軸の頂）が、休めた親指を付け根のまわりに回した先。その点は付け根から楽に押せる距離
-    （THUMB_BAND）にあり、高さはスペースのキャップの上面の近く（プレート上面 +8〜+16）。耳の座面は軸に垂直な 1 枚の面。"""
+    """球は体の角の面にある（決定記録 2026-12-15-monolith・hand.corner: Omnis の玉の所を休めた親指からキーの面の
+    座標で写したもの）: 軸は角の面の外向きの法線で、球は面から TB_BALL_PROTRUDE 出る。軸の頂は付け根から楽に押せる
+    距離（THUMB_BAND）にあり、休めた親指より遠くない。耳の座面は軸に垂直な 1 枚の面。"""
     p = built["p"]
     ball = g.to_body(built["mocks"]["ball"])
     c = ball.bounding_box().center()
@@ -526,7 +556,9 @@ def test_the_ball_and_the_flange_seat_sit_where_the_body_expects(built):
     d = g.hand.dist("right", top[:2])
     # 付け根に近すぎない（Trudeau 2012 の下限）・休めた親指より遠くない（伸ばしきらない）
     assert S.THUMB_BAND[0] <= d <= g.hand.reach() + 0.01, f"軸の頂が親指の付け根から {d:.1f}mm"
-    assert 8.0 <= top[2] <= 16.0, f"軸の頂がプレート上面 {top[2]:+.1f}"
+    q, n, _ = g.hand.corner("right", p.deg)
+    assert np.allclose(p.axis, n)
+    assert float(np.dot(top - np.array(q), n)) == pytest.approx(S.TB_BALL_PROTRUDE, abs=0.01)
     _check_seat(g.body_insert_points(p))
 
 

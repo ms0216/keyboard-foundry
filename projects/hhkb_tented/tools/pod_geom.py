@@ -1,12 +1,16 @@
-"""左手の親指の翼（クリック 2 個・ホイール・中クリック）の、部品の置き方と基板の外の形。体の座標。
+"""左手の親指の角の部品（クリック 2 個・ホイール・中クリック）の、部品の置き方と基板の外の形。**面の座標**で持つ。
 
-部品の位置は**親指から**: 休めた親指の先を付け根（CMC）のまわりに内側へ回した弧（tools/hand.py の arc）の上に、
-POD_ORDER の順で POD_PITCH おきに置く。どの部品も手前の縁（局所の −y）が付け根を向く（親指がまっすぐ来る向き）。
-決定記録 docs/decisions/2026-12-15-left-thumb-wing.md。
+面の座標: 左の体の角の面（hand.corner("left", 傾き)）の上の 2 次元＋法線。原点は面の真ん中（面の外面）、z は面の
+外向きの法線（z 0 が面の外面＝キーのプレートの上面にあたる。高さの式は体の座標のプレートと同じ）、x は面の中で
+下向き（hand.cup_frame の −y）、y は面の中で机に水平（cup_frame の +x・親指の付け根と反対の向き）。
+部品は x の向きに POD_ORDER の順で POD_PITCH おきに並べ、真ん中のホイールを面の真ん中に置く。
+親指は付け根（面の座標で y −120 前後）のまわりに回るので、休めた親指の先は面の上を x に沿って動く（2026-12-15 に
+測った: 休めた親指の先は面の座標で x −32〜−37・y −15〜−22）。だから並びは x、休めた親指に近い −x の端に左クリック。
+どの部品も局所の −y が付け根を向く（回さない）。決定記録 docs/decisions/2026-12-15-monolith.md。
 
-数字の関数（place・local・holes・conn・outline・route_points ほか）は**標準ライブラリだけ**で書く:
+数字の関数（place・local・holes・conn・outline ほか）は**標準ライブラリだけ**で書く:
 基板の生成器（gen_pod.py・KiCad の Python 3.9）も同じ関数で部品を置く（同じ値を 2 か所に持たない）。
-形（build123d）は関数の中で読む。
+形（build123d）は関数の中で読む。体の座標へ置くのは gen_case（pod_location）。
 """
 
 import math
@@ -32,10 +36,8 @@ FLOOR_TOP = SOCKET_BOTTOM - S.FLOOR_CLEAR
 
 J_MOUTH = 2.575        # KiCad の JST_SH_SM07B-SRSS-TB の足跡: 中心から口の面まで（足跡の +y・F.Fab の胴の縁）。
                        # JST の SH の図（側面）で信号の足は口の反対の面から 0.7 出て、固定の金具が口の側（右の gen_tb_sensor と同じ）
-CABLE = (3.0, 1.6)     # 線 7 本（被覆 φ0.4〜0.8）を寝かせた束の幅・厚み（検査で通す角棒）
-EDGE_GAP = 0.6         # 翼の基板の外形と、部品の外の縁（スイッチの胴・ソケット・口）の隙
+EDGE_GAP = 0.6         # 角の基板の外形と、部品の外の縁（スイッチの胴・ソケット・口）の隙
 SOCKET_EDGE = 1.4      # クリックのスイッチの箱の外の隙（ソケットの外の端子から縁沿いに GND の太い線（0.4）が通れる幅）
-WALL_CLEAR = 1.0       # 翼の基板と体の内側の壁の外面の隙
 # MX のスイッチの胴（14）と裏のソケット（KiCad の足跡 x −8.36〜7.12・y −6.9〜−0.8 を、体の局所 y 0.8〜6.9 へ）を包む
 MX_BOX = (-8.6, -7.6, 7.4, 7.6)
 
@@ -51,40 +53,33 @@ def share(project):
 # 置き方
 # ---------------------------------------------------------------------------
 
-def turns():
-    """{部品: 休めた親指から内側へ回す角（°）}。弧に沿って POD_PITCH おき。"""
-    d = math.degrees(S.POD_PITCH / hand.reach())
-    return {n: S.POD_TURN0_DEG + i * d for i, n in enumerate(S.POD_ORDER)}
-
-
 def place(name):
-    """(x, y, 回す角°)。回す角は体の座標で反時計回り（KiCad の角度と同じ向き）。局所の −y が付け根を向く。"""
-    t = turns()[name]
-    x, y = hand.arc("left", t)
-    return x, y, -(S.THUMB_YAW + t)
+    """(x, y, 回す角°)（面の座標）。x に POD_ORDER の順で POD_PITCH おき、真ん中が 0。回さない（局所の −y が付け根）。"""
+    i = S.POD_ORDER.index(name)
+    return (i - (len(S.POD_ORDER) - 1) / 2) * S.POD_PITCH, 0.0, 0.0
 
 
 def local(name, lx, ly):
-    """部品の局所の (lx, ly) → 体の (x, y)。"""
+    """部品の局所の (lx, ly) → 面の (x, y)。"""
     x, y, r = place(name)
     a = math.radians(r)
     return x + lx * math.cos(a) - ly * math.sin(a), y + lx * math.sin(a) + ly * math.cos(a)
 
 
 def rect(name, x0, y0, x1, y1):
-    """局所の矩形 → 体の座標の 4 点（反時計回り）。"""
+    """局所の矩形 → 面の座標の 4 点（反時計回り）。"""
     return [local(name, x, y) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
 
 
 def holes():
-    """翼の基板の取付穴（体の座標）。"""
+    """角の基板の取付穴（面の座標）。"""
     return [local(n, x, y) for n, x, y in S.POD_HOLES]
 
 
 # ---- ホイール（局所の x が軸。+x に EC10E、−x に押し棒と中クリックのタクト）----
 
 def wheel_axis_z():
-    """ホイールの軸の高さ（プレートの上面から）= 基板の上面 + EC10E の取付面から軸の中心。"""
+    """ホイールの軸の高さ（面の外面から）= 基板の上面 + EC10E の取付面から軸の中心。"""
     return PCB_TOP + S.EC10E_H
 
 
@@ -114,7 +109,7 @@ def mid_sw():
 
 
 def wheel_cut():
-    """翼の基板の、ホイールが落ち込む切り欠き（局所の矩形 x0, y0, x1, y1）。ホイールの下端は基板の上面より下へ来る。"""
+    """角の基板の、ホイールが落ち込む切り欠き（局所の矩形 x0, y0, x1, y1）。ホイールの下端は基板の上面より下へ来る。"""
     r, zc = wheel_r(), wheel_axis_z()
     h = math.sqrt(max(r * r - (zc - PCB_TOP) ** 2, 0.0))
     return -(S.WHEEL_W / 2 + 0.5), -(h + 0.5), S.WHEEL_W / 2 + 0.5, h + 0.5
@@ -123,23 +118,17 @@ def wheel_cut():
 # ---- 口と基板の外形 ----
 
 def conn():
-    """J_POD の中心（体の座標）。口は体の −x（内側の壁）へ向く。"""
+    """J_POD の中心（面の座標）。口は +y（付け根と反対・子基板のある側）へ向く。"""
     return local(*S.POD_CONN_AT)
 
 
-def mouth_x():
-    """口（差し込む面）の x。"""
-    return conn()[0] - J_MOUTH
-
-
-def body_x1():
-    """左の体の内側の壁の外面の x。"""
-    return _plate_half()[0] + S.CASE_GAP + S.CASE_WALL
+def mouth_y():
+    """口（差し込む面）の y。"""
+    return conn()[1] + J_MOUTH
 
 
 def outline():
-    """翼の基板の外形（体の座標・反時計回りの凸多角形）。部品の外の縁と取付穴の周りを包む凸包を、体の内側の壁の
-    外面から WALL_CLEAR 外（x ≥）で切る。"""
+    """角の基板の外形（面の座標・反時計回りの凸多角形）。部品の外の縁と取付穴の周りと口を包む凸包。"""
     pts = []
     g = EDGE_GAP
     for n in ("left_click", "right_click"):
@@ -154,8 +143,8 @@ def outline():
         pts += [(x + math.cos(k * math.pi / 4) * 3.2, y + math.sin(k * math.pi / 4) * 3.2) for k in range(8)]
     cx, cy = conn()
     w = S.SH_HEADER[0] / 2 + 1.4
-    pts += [(cx - J_MOUTH - 0.4, cy - w), (cx + 3.5, cy - w), (cx + 3.5, cy + w), (cx - J_MOUTH - 0.4, cy + w)]
-    return _clip_x(_hull(pts), body_x1() + WALL_CLEAR)
+    pts += [(cx - w, cy - 3.5), (cx + w, cy - 3.5), (cx + w, cy + J_MOUTH + 0.4), (cx - w, cy + J_MOUTH + 0.4)]
+    return _hull(pts)
 
 
 def _hull(pts):
@@ -173,21 +162,6 @@ def _hull(pts):
             hi.pop()
         hi.append(p)
     return lo[:-1] + hi[:-1]
-
-
-def _clip_x(poly, x0):
-    """凸多角形の x ≥ x0 の側（Sutherland–Hodgman の 1 辺）。"""
-    out = []
-    n = len(poly)
-    for i in range(n):
-        a, b = poly[i], poly[(i + 1) % n]
-        ia, ib = a[0] >= x0, b[0] >= x0
-        if ia:
-            out.append(a)
-        if ia != ib:
-            t = (x0 - a[0]) / (b[0] - a[0])
-            out.append((x0, a[1] + (b[1] - a[1]) * t))
-    return out
 
 
 def inside(poly, x, y):
@@ -221,66 +195,6 @@ def offset(poly, d):
     return out
 
 
-# ---- 線の道 ----
-
-def route_points():
-    """線の芯の通り道（体の座標・折れ点）。翼の口の差し込む側の後ろ → 翼の床まで下りる → 体の内側の壁の外面ぎわ
-    → 壁沿いに奥へ、壁の穴（POD_WALL_HOLE_Y）まで → 穴を抜けて体の内側の壁ぎわの溝 → 本体基板の奥の縁と奥の棚の
-    間の隙（幅 3.35）へ折れる → FFC の手前で上がり、FFC とプラグの上（子基板の裏の高さ）を越える → 子基板の口の
-    プラグの前の、線を曲げる所（gen_case.plug_boxes の 2 つめ）へ下りて入る。
-
-    コブの床の上は FFC（子基板の J_MAIN から本体基板へ）が塞いでいて、J_ACC は FFC の向こう（内側）にある。
-    だから床を這わずに、FFC の上を越える（2026-12-14。床を這わせた道は FFC とプラグに 30・16mm³ 食い込んでいた）。"""
-    import gen_case as g
-    xa, wi = channel_x()
-    cx = (xa + wi) / 2
-    cw, ct = CABLE
-    zf = FLOOR_TOP + ct / 2
-    back = _plate_half()[1] + S.CASE_GAP - S.LEDGE_W      # 奥の棚の内面
-    pcb_back = _plate_half()[1] - S.PCB_INSET_Y            # 本体基板の奥の縁（基板と裏の部品はここまで）
-    yo = (pcb_back + back) / 2                             # 隙の真ん中
-    d = g.spine_layout("left")["db"]
-    zo = d[2] + ct / 2 + 0.05                              # 子基板の裏の高さ（プラグの上・FFC の上）に線の下面
-    jx = S.MAIN_JDB_KICAD["left"][0] - 150.0
-    mx = g.db_jmain_x("left")
-    x_up = max(jx, mx) + 3.25 + cw / 2 + 0.3                # FFC（幅 6.5）の外側で上がる
-    a = g.plug_boxes("left")[1]                            # プラグの前の、線を曲げる所
-    dbx, _ = db_end()
-    _, cy = conn()
-    xw = body_x1() + WALL_CLEAR + cw / 2                   # 翼の中の、体の壁の外面ぎわ
-    x_back = mouth_x() - S.POD_PLUG_ROOM
-    yh = S.POD_WALL_HOLE_Y
-    return [(x_back, cy, PCB_BOTTOM - S.SH_HEADER[2] / 2), (x_back, cy, zf), (xw, cy, zf), (xw, yh, zf),
-            (cx, yh, zf), (cx, yo, zf), (x_up, yo, zf), (x_up, yo, zo), (dbx, yo, zo),
-            (dbx, a[1], (a[2] + a[5]) / 2)]
-
-
-def route_length():
-    p = route_points()
-    return sum(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5 for a, b in zip(p, p[1:]))
-
-
-def _plate_half():
-    """左のプレートの (幅 / 2, 奥行 / 2)（foundry.plate.plate_size と同じ式。build123d を読まないために写す）。"""
-    from foundry.layout import centered
-    _, (kw, kh) = centered(P.pieces()["left"])
-    return (kw + S.PLATE_MARGIN_X * 2) / 2, (kh + S.PLATE_MARGIN_Y * 2) / 2
-
-
-def channel_x():
-    """体の内側の壁ぎわの溝の (内側の縁, 壁の内面)。"""
-    wi = _plate_half()[0] + S.CASE_GAP
-    return wi - S.POD_CHANNEL_W, wi
-
-
-def db_end():
-    """左の子基板の口 J_ACC の口の真ん中（体の座標・口の面の y）。**子基板のファイルから**（gen_case.db_board・
-    db_to_body）。"""
-    import gen_case as g      # gen_case が先にこのモジュールを読むので、呼ばれる時には読み終わっている
-    ax, _ = g.db_to_body("left", *g.db_board()["parts"]["J_ACC"])
-    return ax, g.spine_layout("left")["db"][1]
-
-
 # ---------------------------------------------------------------------------
 # 形（build123d）
 # ---------------------------------------------------------------------------
@@ -291,14 +205,14 @@ def _box(x0, y0, z0, x1, y1, z1):
 
 
 def at(name, shape):
-    """部品の局所の形を体の座標へ（中心へ動かし、回す）。"""
+    """部品の局所の形を面の座標へ（中心へ動かし、回す）。"""
     from build123d import Pos, Rot
     x, y, r = place(name)
     return Pos(x, y, 0) * Rot(0, 0, r) * shape
 
 
 def prism(poly, z0, z1):
-    """体の座標の多角形を z0〜z1 に押し出す。"""
+    """面の座標の多角形を z0〜z1 に押し出す。"""
     from build123d import Plane, Polygon, Pos, extrude
     return Pos(0, 0, z0) * extrude(Plane.XY * Polygon(*poly, align=None), amount=z1 - z0)
 
@@ -353,34 +267,22 @@ def mid_switch():
 
 
 def header():
-    """J_POD の箱（裏・口を −x へ。幅 SH_HEADER[0]・奥行 4.25・高さ 2.9。固定の金具の分 0.4 ずつ広く見込む）。"""
+    """J_POD の箱（裏・口を +y へ。幅 SH_HEADER[0]・奥行 4.25・高さ 2.9。固定の金具の分 0.4 ずつ広く見込む）。"""
     w, dp, h = S.SH_HEADER
-    m = mouth_x()
-    _, cy = conn()
-    return _box(m, cy - w / 2 - 0.4, PCB_BOTTOM - h, m + dp, cy + w / 2 + 0.4, PCB_BOTTOM - 0.01)
+    m = mouth_y()
+    cx, _ = conn()
+    return _box(cx - w / 2 - 0.4, m - dp, PCB_BOTTOM - h, cx + w / 2 + 0.4, m, PCB_BOTTOM - 0.01)
 
 
 def plug():
     """差し込む側と線の根元が占める所（口の前 POD_PLUG_ROOM・幅 SH_PLUG[0]・厚み SH_PLUG[2]）。"""
     w, _l, t = S.SH_PLUG
-    h = S.SH_HEADER[2]
-    zc = PCB_BOTTOM - h / 2
-    m = mouth_x()
-    _, cy = conn()
-    return _box(m - S.POD_PLUG_ROOM, cy - w / 2, zc - t / 2, m - 0.01, cy + w / 2, zc + t / 2)
+    zc = plug_z()
+    m = mouth_y()
+    cx, _ = conn()
+    return _box(cx - w / 2, m + 0.01, zc - t / 2, cx + w / 2, m + S.POD_PLUG_ROOM, zc + t / 2)
 
 
-def cable(p=None):
-    """線の束（CABLE の角棒）を折れ点（既定は route_points）ごとに箱でつないだもの（検査で通す）。最初の区間（差し込む
-    側のすぐ後ろ）は plug() が、高さの変わる所は線が撓んで越えるので、箱にしない。p を渡すときは最初の区間を除いて渡す。"""
-    if p is None:
-        p = route_points()[1:]
-    cw, ct = CABLE
-    out = None
-    for a, b in zip(p, p[1:]):
-        if a[2] != b[2]:
-            continue
-        seg = _box(min(a[0], b[0]) - cw / 2, min(a[1], b[1]) - cw / 2, a[2] - ct / 2,
-                   max(a[0], b[0]) + cw / 2, max(a[1], b[1]) + cw / 2, a[2] + ct / 2)
-        out = seg if out is None else out + seg
-    return out
+def plug_z():
+    """差し込む側の真ん中の高さ（面の座標）。"""
+    return PCB_BOTTOM - S.SH_HEADER[2] / 2

@@ -1,4 +1,4 @@
-"""子基板と左の翼の基板の面付け（pcb/panel_db_pod.kicad_pcb・tools/panelize.py・決定記録 2026-12-14-co-order）。
+"""子基板と左の角の基板の面付け（pcb/panel_db_pod.kicad_pcb・tools/panelize.py・決定記録 2026-12-14-co-order）。
 
 発注するのは面付けした板。だから「面付けした板が、検査を通した 2 枚そのものか」と「桟が口の前に無いか」を見る。
 """
@@ -50,7 +50,7 @@ def test_the_panel_orders_exactly_the_parts_of_the_two_boards(panel):
     for s in SOURCES:
         want.update(ordered(footprints(s.read_text())))
     assert ordered(panel) == want
-    # 子基板 6・翼 7（ソケット 2・J_POD・1MΩ 2・1nF 2。エンコーダと中クリックのタクトは手ではんだ）（2026-12-15）
+    # 子基板 6・角 7（ソケット 2・J_POD・1MΩ 2・1nF 2。エンコーダと中クリックのタクトは手ではんだ）（2026-12-15）
     assert len(want) == 13
 
 
@@ -87,7 +87,7 @@ def only_side_edges(lines):
 
 
 def db_lines(panel, lines):
-    """子基板の切れ目だけ（翼の基板は多角形で、桟が斜めの縁にも付く）。切れ目の真ん中に一番近い部品がどちらの板の物か。"""
+    """子基板の切れ目だけ（角の基板は多角形で、桟が斜めの縁にも付く）。切れ目の真ん中に一番近い部品がどちらの板の物か。"""
     db = set(footprints(SOURCES[0].read_text())) - {r for r in panel if re.fullmatch(r"H\d+(_\d+)?", r)}
     pod = set(footprints(SOURCES[1].read_text())) - {r for r in panel if re.fullmatch(r"H\d+(_\d+)?", r)}
 
@@ -103,8 +103,8 @@ def nearest_bite(panel, lines, ref):
 
 
 def test_tabs_are_off_every_mouth(panel):
-    """子基板の口（J_ACC・FFC・XIAO の USB）は上下の縁にある → 子基板の桟は左右の縁だけ。翼の J_POD の口は外形から
-    6.2mm 内（プラグは基板の下に収まる）→ 桟がプラグの長さ（5）＋口の半分の奥行より近くに無い。
+    """子基板の口（J_ACC・FFC・XIAO の USB）は上下の縁にある → 子基板の桟は左右の縁だけ。角の J_POD の口は外形の縁
+    （0.4 内）にあり、プラグは縁の外へ出る → 桟がプラグの長さ（5）＋口の半分の奥行より近くに無い（口の前の縁に無い）。
     桟の跡が口の前に残るとプラグが奥まで入らない。"""
     lines = bite_lines(panel)
     assert len(lines) >= 8, lines.keys()
@@ -140,7 +140,7 @@ def drc_record(tmp_path_factory):
 
 
 def test_the_panel_has_no_drc_violation(drc_record):
-    """違反 0・未配線 0。警告はミシン目の穴どうし（0.3mm・わざと）と、翼の Kailh の足跡の 2 件（元の板と同じ）だけ。"""
+    """違反 0・未配線 0。警告はミシン目の穴どうし（0.3mm・わざと）と、角の Kailh の足跡の 2 件（元の板と同じ）だけ。"""
     print("DRC 警告の内訳:", drc_record["warning_kinds"])
     assert drc_record["violations"] == 0, drc_record["details"]
     assert drc_record["unconnected"] == 0

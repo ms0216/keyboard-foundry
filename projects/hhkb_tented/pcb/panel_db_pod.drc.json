@@ -1,11 +1,11 @@
 {
   "board": "panel_db_pod.kicad_pcb",
-  "fingerprint": "38c1c74492e76d34aebe110b11fac0b14de9a566a11d65d50abf2cdcab692e28",
+  "fingerprint": "33115335a558d835b89a5fdc0020a9e5a9955c05f2c2c30ce9c05fcf3a73ea89",
   "violations": 0,
   "unconnected": 0,
-  "warnings": 86,
+  "warnings": 40,
   "warning_kinds": {
-    "hole_to_hole": 86
+    "hole_to_hole": 40
   },
   "violation_kinds": [],
   "details": []

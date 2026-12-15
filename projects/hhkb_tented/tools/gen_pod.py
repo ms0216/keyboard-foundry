@@ -1,10 +1,10 @@
-"""左手の親指の翼の基板（クリック 2 個・ホイール・中クリック・子基板への口 1 個）を作る。**KiCad の Python。**
+"""左の角の基板（クリック 2 個・ホイール・中クリック・子基板への口 1 個）を作る。**KiCad の Python。**
 
     "$KICAD_PYTHON" projects/hhkb_tented/tools/gen_pod.py
     .venv/bin/python3 -m foundry.drc projects/hhkb_tented/pcb/pod.kicad_pcb
 
-決定記録: docs/decisions/2026-12-15-left-thumb-wing.md。部品の位置・向き・外形は pod_geom（親指の弧の上・
-体の座標）。ここは体の座標 → KiCad の座標の写しと、部品の結線だけを持つ。
+決定記録: docs/decisions/2026-12-15-monolith.md。部品の位置・向き・外形は pod_geom（左の角の面の座標。
+3 つを面の中の下向きに一列）。ここは面の座標 → KiCad の座標の写しと、部品の結線だけを持つ。
 
 回路（行列もダイオードも無い。マイコンの端子に直結）:
   - クリック 2 個（MX・Kailh のホットスワップソケット）: 片側を CLICK_L / CLICK_R、もう片側を GND（内蔵のプルアップ）
@@ -12,7 +12,7 @@
   - A・B は 1MΩ で V3V3 へ（R_ENC_A・R_ENC_B）、1nF で GND へ（C_ENC_A・C_ENC_B）。止まった位置で両方の相が
     閉じていても 6.6µA（spec.ENCODER の注記）
   - 中クリック（XKB TS-1187A・表）: ENC_PUSH と GND（内蔵のプルアップ）
-  - 子基板への口 J_POD（JST SH 7 ピン横向き SM07B-SRSS-TB・裏・口を体の内側の壁へ）。並びは子基板の口と同じ
+  - 子基板への口 J_POD（JST SH 7 ピン横向き SM07B-SRSS-TB・裏・口を面の座標の +y（付け根と反対）へ）。並びは子基板の口と同じ
     （1 V3V3・2 GND・3 ENC_A・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R）。1 番どうしをつなぐまっすぐな線 1 本
 """
 
@@ -48,11 +48,11 @@ GND_CLEAR = 0.3
 PASSES_TRIED = (100, 150, 200, 60, 80, 120, 250, 300)
 
 ENC_NETS = {"A": "ENC_A", "B": "ENC_B", "C": "GND", "MP": "GND"}
-J_POD_ROT = 90         # 裏に返した J_POD の口（足跡の +y・固定の金具の側）を体の −x へ（検査がパッドの位置で確かめる）
+J_POD_ROT = 0          # 裏に返した J_POD の口（足跡の +y・固定の金具の側）を面の座標の +y へ（検査がパッドの位置で確かめる）
 
 
 def to_kicad(x, y):
-    """体の座標（y 上向き）→ KiCad の座標（y 下向き）。キー領域の中心が KiCad の (150, 100)（render_case の FFC_FROM と同じ）。"""
+    """面の座標（y 上向き・外から見る）→ KiCad の座標（y 下向き・表から見る）。面の真ん中が KiCad の (150, 100)。"""
     return 150.0 + x, 100.0 - y
 
 
@@ -127,11 +127,13 @@ def parts():
     return out
 
 
-# 受け身の部品の位置（部品の局所）。エンコーダの足の列の手前（ホイールの局所 −y・付け根の側）に 2 × 2。
-# 引き上げと 1nF を足の近くに置く（雑音の入口の近く）。足の列の内側は切り欠き・+x は右クリックの受け口。
-# 左クリックの横に置いたときは真ん中の足 B が両隣の線に囲まれて出られなかった（2026-12-15）
-PASSIVES_AT = {"R_ENC_A": ("wheel", 5.8, -7.6), "C_ENC_A": ("wheel", 9.6, -7.6),
-               "R_ENC_B": ("wheel", 5.8, -9.6), "C_ENC_B": ("wheel", 9.6, -9.6)}
+# 受け身の部品の位置（部品の局所）。エンコーダの足の列の +y（口の右隣・右クリックのソケットの上）に 2 × 2（段の間 3.0）。
+# 裏のソケットの箱（y 6.8 まで）・口（x 4.9 まで）・H3 のねじの頭（x 12.96 から）・外形の上の縁から離した。
+# 足の列の手前（−y）に置いたときは、Freerouting がその辺り（面の座標 y −8 より下）へ 1 本も線を引かず、
+# 位置・向き・段の間・固定の引き出しをどう変えても 4 本残った（2026-12-15・原因は突き止めていない）。
+# 口のそばにあれば、線から入る雑音もここで落ちる
+PASSIVES_AT = {"R_ENC_A": ("wheel", 7.6, 11.4), "C_ENC_A": ("wheel", 11.2, 11.4),
+               "R_ENC_B": ("wheel", 7.6, 8.4), "C_ENC_B": ("wheel", 11.2, 8.4)}
 
 
 SW_FP = "SW_Hotswap_Kailh_MX_1.00u"
@@ -166,7 +168,7 @@ def place(board):
 
 
 def outline_kicad():
-    """翼の基板の外形（KiCad の座標の多角形）。"""
+    """角の基板の外形（KiCad の座標の多角形）。"""
     return [to_kicad(x, y) for x, y in pod_geom.outline()]
 
 
@@ -297,7 +299,7 @@ def _grid():
 
 
 def _to_local(name, x, y):
-    """体の (x, y) → 部品の局所。"""
+    """面の (x, y) → 部品の局所。"""
     import math
     px, py, r = pod_geom.place(name)
     a = math.radians(-r)

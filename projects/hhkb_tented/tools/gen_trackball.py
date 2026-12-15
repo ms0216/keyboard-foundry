@@ -11,8 +11,8 @@ M2 熱圧入インサートへ**下から**留める。球は上へ抜ける（�
 座標は 2 つ:
   カップの座標 … 球の中心が原点・露出の向き（軸）が +z。**刷る向きもこれ**（底が下・縁が上）。
   体の座標     … x 右・y 奥・z はプレートの法線で上。原点はプレート上面のキー領域の中心。
-                  カップの座標の +z（軸）を、プレートの面の向き TB_AXIS_DIR_DEG の側へ TB_AXIS_TILT_DEG 倒し、
-                  球の中心（ball_center: 親指から導く）へ移す。
+                  カップの座標の +z（軸）を角の面の外向きの法線へ向け、球の中心へ移す（どちらも hand.corner:
+                  Omnis の玉の所をキーの面の座標で写したもの）。
 
 親（体の生成器）が呼ぶもの:
   body_cutout()        … 体から引く立体（体の座標）。カップの外形＋隙・球の抜ける筒・インサートの下穴
@@ -26,6 +26,7 @@ M2 熱圧入インサートへ**下から**留める。球は上へ抜ける（�
 
 import argparse
 import dataclasses
+import functools
 import math
 import re
 import sys
@@ -129,11 +130,8 @@ def read_board(path=None):
 # ---------------------------------------------------------------------------
 @dataclasses.dataclass(frozen=True)
 class P:
+    deg: float = S.TENT_DEG     # 体の傾き（球の中心は体の座標で、向きは机の座標で決まるので、体の座標の軸は傾きで変わる）
     ball_d: float = S.TB_BALL_D
-    tilt: float = S.TB_AXIS_TILT_DEG
-    tilt_dir: float = S.TB_AXIS_DIR_DEG
-    turn: float = S.TB_THUMB_TURN_DEG
-    thumb_z: float = S.TB_THUMB_Z
     sup_d: float = S.TB_SUPPORT_D
     sup_hole_d: float = S.TB_SUPPORT_HOLE_D
     sup_polar: tuple = S.TB_SUPPORT_POLAR_DEG
@@ -183,17 +181,20 @@ class P:
         return self.z_pcb_back + self.shim
 
     @property
-    def axis(self):            # 球の軸（体の座標・単位ベクトル）
-        return _rotate(self, (0.0, 0.0, 1.0))
+    def axis(self):            # 球の軸（体の座標・単位ベクトル）= 角の面の外向きの法線（hand.corner）
+        return hand.corner("right", self.deg)[1]
 
     @property
-    def top(self):             # 軸の頂（球の面で軸が通る点）= 親指を回した先（体の座標）
-        x, y = hand.arc("right", self.turn)
-        return (x, y, self.thumb_z)
+    def center(self):          # 球の中心（体の座標）。組んだ物（envelope）が本体基板に当たらない所（hand.corner）
+        return hand.corner("right", self.deg, envelope(self))[2]
 
     @property
-    def center(self):          # 球の中心（体の座標）
-        return tuple(t - self.r * a for t, a in zip(self.top, self.axis))
+    def r_base(self):          # カップの底の円柱の半径: 外の球を真下から 45° まで（刷るとき支え無し）
+        return self.r_out * math.sqrt(0.5)
+
+    @property
+    def top(self):             # 軸の頂（球の面で軸が通る点）
+        return tuple(c + self.r * a for c, a in zip(self.center, self.axis))
 
     @property
     def r_ear(self):           # 耳の穴の中心の半径
@@ -265,7 +266,7 @@ def ears(p):
     """耳（フランジ）。上面がカップの縁と同じ高さ。下に 45° の三角の控え（刷るとき支え不要）。"""
     out = None
     top, bot = p.rim, p.rim - p.flange_t
-    r0, r1 = p.r_out - 1.0, p.r_ear + p.ear_w / 2
+    r0, r1 = p.r_out - 3.0, p.r_ear + p.ear_w / 2     # 外の球に 3.0 食い込ませる（控えの下の端が球に掛かる）
     for az in p.flange_az:
         ear = _box(r0, -p.ear_w / 2, r1, p.ear_w / 2, bot, top)
         drop = r1 - r0                      # 45°
@@ -320,8 +321,10 @@ TEARDROP_FROM = 50.0   # 真下からこの角より横の支持の穴は上側�
 
 
 def cup(p=P(), board=None):
+    """外は球（半径 r_out・縁の面まで）と、底の円柱（r_base。外の球が真下から 45° より下を向く所を受ける）。"""
     b = board or read_board()
-    body = _cyl(0, 0, p.z_bottom, p.rim, 2 * p.r_out) + ears(p)
+    body = (Sphere(p.r_out) & _cyl(0, 0, -p.r_out - 1, p.rim, 2 * p.r_out + 2)) \
+        + _cyl(0, 0, p.z_bottom, -p.r_base + EPS, 2 * p.r_base) + ears(p)
     body -= Sphere(p.r_in)
     body -= ear_holes(p)
     body -= support_sockets(p)
@@ -395,6 +398,28 @@ def mocks(p=P(), board=None, shim=None):
     return out
 
 
+@functools.lru_cache(maxsize=None)
+def envelope(p):
+    """組んだカップ（耳と控え・底・シムを最大に積んだセンサー基板とその下の逃げ）を包む点（カップの座標）。
+    体の座標での置き方（hand.corner）が、これを本体基板に当てないように球を沈める。"""
+    b = read_board()
+    out = [(p.r_out * math.sin(math.radians(t)) * math.cos(math.radians(a)),
+            p.r_out * math.sin(math.radians(t)) * math.sin(math.radians(a)), -p.r_out * math.cos(math.radians(t)))
+           for t in range(45, 91, 5) for a in range(0, 360, 10)]
+    out += [(p.r_base * math.cos(math.radians(a)), p.r_base * math.sin(math.radians(a)), p.z_bottom)
+            for a in range(0, 360, 10)]
+    x0, y0, x1, y1 = b.outline
+    corners = [board_to_cup(p, b, q) for q in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+    out += [(x, y, z) for x, y in corners for z in (p.z_bottom, lowest_z(p, b))]
+    r0, r1 = p.r_out - 3.0, p.r_ear + p.ear_w / 2
+    for az in p.flange_az:
+        a = math.radians(az)
+        for r, w, z in ((r1, p.ear_w / 2, p.rim), (r1, -p.ear_w / 2, p.rim), (r0, p.ear_w / 2, p.rim - p.flange_t - (r1 - r0)),
+                        (r0, -p.ear_w / 2, p.rim - p.flange_t - (r1 - r0))):
+            out.append((r * math.cos(a) - w * math.sin(a), r * math.sin(a) + w * math.cos(a), z))
+    return tuple(out)
+
+
 def screw_engagement(p=P(), shim=None):
     """センサー基板の M2×L がカップの底のインサートにかかる長さと、先端が下穴の底まで残す長さ。"""
     s = p.shim if shim is None else shim
@@ -407,16 +432,14 @@ def screw_engagement(p=P(), shim=None):
 # 体の座標へ・親が呼ぶもの
 # ---------------------------------------------------------------------------
 def _rotate(p, v):
-    """カップの座標の向き → 体の座標の向き: z 軸まわりに −dir・y 軸まわりに tilt・z 軸まわりに dir（軸を dir の側へ倒す）。"""
-    d, t = math.radians(p.tilt_dir), math.radians(p.tilt)
-    x, y, z = v
-    x, y = x * math.cos(-d) - y * math.sin(-d), x * math.sin(-d) + y * math.cos(-d)
-    x, z = x * math.cos(t) + z * math.sin(t), -x * math.sin(t) + z * math.cos(t)
-    return (x * math.cos(d) - y * math.sin(d), x * math.sin(d) + y * math.cos(d), z)
+    """カップの座標の向き → 体の座標の向き（hand.cup_frame の 3 軸）。"""
+    ex, ey, ez = hand.cup_frame("right", p.deg)
+    return tuple(v[0] * a + v[1] * b + v[2] * c for a, b, c in zip(ex, ey, ez))
 
 
 def body_location(p=P()):
-    return Pos(*p.center) * Rot(0, 0, p.tilt_dir) * Rot(0, p.tilt, 0) * Rot(0, 0, -p.tilt_dir)
+    ex, _, ez = hand.cup_frame("right", p.deg)
+    return Location(Plane(origin=p.center, x_dir=ex, z_dir=ez))
 
 
 def to_body(shape, p=P()):
@@ -576,7 +599,7 @@ def render_top(parts, out_png, p=P()):
     ax.set_ylim(cy - p.r_ear - 8, ph / 2 + 5)
     ax.grid(True, linewidth=0.3)
     ax.legend(fontsize=8, loc="upper right")
-    ax.set_title(f"上から（体の座標・軸の傾き {p.tilt}°）: 黒丸 = 体の M2 インサート・破線 = センサー基板と下の逃げ", fontsize=10)
+    ax.set_title(f"上から（体の座標・体の傾き {p.deg:g}°）: 黒丸 = 体の M2 インサート・破線 = センサー基板と下の逃げ", fontsize=10)
     fig.tight_layout()
     fig.savefig(out_png)
     plt.close(fig)

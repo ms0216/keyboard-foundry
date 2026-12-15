@@ -1,5 +1,5 @@
-"""hhkb_tented の左の翼の基板（projects/hhkb_tented/pcb/pod.kicad_pcb）の検査。左クリック・ホイール・右クリックを
-親指の弧に並べた板。
+"""hhkb_tented の左の角の基板（projects/hhkb_tented/pcb/pod.kicad_pcb）の検査。左クリック・ホイール・右クリックを
+左の角の面に一列に並べた板（面の座標: 原点は面の真ん中・x は面の中で下向き・z は面の外向きの法線）。
 
 突き合わせる外の事実（**生成器の定数とは比べない**）:
   - 子基板の口の並び（決まっている: 1 V3V3・2 GND・3 ENC_A・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R）
@@ -7,7 +7,7 @@
     左から A・B・C（C が共通）・取付の脚の穴 1.8 × 2.1 の中心どうし 9.0・足の列から脚まで 2.0・取付の高さ 9.0
   - JST の eSH.pdf（SM07B-SRSS-TB の側面図: 信号の足は口の反対の面から 0.7 出る。固定の金具は口の側。
     SHR-07V-S-B の寸法）
-  - 手の型（tools/hand.py: 日本人の男の 50 パーセンタイルの手から出した親指の付け根と届く長さ）
+  - 手の型（tools/hand.py: 日本人の男の 50 パーセンタイルの手から出した親指の付け根）
 各検査の下に「故意に壊すと落ちる」検査を置く。
 """
 
@@ -26,6 +26,7 @@ from foundry.board_dump import AT, LAYER, REF, pads
 from foundry.boardhash import _blocks
 
 sys.path.insert(0, str(ROOT / "projects" / "hhkb_tented" / "tools"))
+import gen_case as gc  # noqa: E402
 import hand  # noqa: E402
 import pod_geom as pg  # noqa: E402
 
@@ -43,7 +44,7 @@ DRAWING_LUG_HOLE = (1.8, 2.1)
 DRAWING_MOUNT_H = 9.0         # 基板の上面から軸の中心
 
 
-def kicad_to_body(x, y):
+def kicad_to_facet(x, y):
     return x - 150.0, 100.0 - y
 
 
@@ -132,41 +133,38 @@ def test_every_part_has_a_kind_for_ordering(board):
 
 
 # ---------------------------------------------------------------------------
-# 位置: 3 つの部品は親指の弧の上（手の型から）。エンコーダの足 = カタログの図。口は体の −x
+# 位置: 3 つの部品は角の面に一列（ケースの柱と窓と同じ pod_geom）。局所の −y が親指の付け根を向く（手の型）
 # ---------------------------------------------------------------------------
 
+def cmc_angles():
+    """傾きごとの、面の −y と、面の真ん中から親指の付け根（手の型）への向きの間の角（°・面に写して測る）。"""
+    from build123d import Pos
+
+    out = {}
+    for deg in S.SHELL_DEGS:
+        x, y, _ = tuple((gc.pod_location(deg).inverse() * Pos(*hand.cmc("left"), 0)).position)
+        out[deg] = math.degrees(math.atan2(abs(x), -y)) if y < 0 else 180.0
+    return out
+
+
 def placement_problems(b):
-    """3 つの中心が付け根から届く長さ（手の型）にあり、隣どうし弧に沿って POD_PITCH・左クリックが一番手前（休めた
-    親指から POD_TURN0_DEG 回す）・部品の局所の −y が付け根を向く。外形の中に全部の部品。"""
+    """3 つの中心がケースの見込み（pod_geom.place）と同じ・回していない・外形の中に全部の部品。"""
     bad = []
-    cx, cy = hand.cmc("left")
-    r = hand.reach()
-    rx, ry = hand.arc("left", 0.0)
-    rest = math.atan2(ry - cy, rx - cx)
-    prev = None
-    for i, (ref, name) in enumerate((("SW_CLICK_L", "left_click"), ("ENC1", "wheel"), ("SW_CLICK_R", "right_click"))):
-        x, y = kicad_to_body(b[ref]["x"], b[ref]["y"])
-        d = math.hypot(x - cx, y - cy)
-        if abs(d - r) > 1e-3:
-            bad.append(f"{ref} が弧の上にない: 付け根から {d:.3f} / {r:.3f}")
-        ang = math.atan2(y - cy, x - cx)
-        if prev is not None and abs(r * abs(prev - ang) - S.POD_PITCH) > 1e-3:
-            bad.append(f"{ref} の弧の間隔 {r * abs(prev - ang):.3f}")
-        if i == 0 and abs(abs(math.degrees(rest - ang)) - S.POD_TURN0_DEG) > 1e-3:
-            bad.append(f"左クリックの回す角 {math.degrees(rest - ang):.3f}")
-        prev = ang
-        t = math.radians(b[ref]["rot"])
-        cosang = ((cx - x) * math.sin(t) - (cy - y) * math.cos(t)) / math.hypot(cx - x, cy - y)
-        if cosang < 1 - 1e-6:
-            bad.append(f"{ref} の向き: 局所の −y が付け根を向かない（cos {cosang:.4f}）")
+    for ref, name in (("SW_CLICK_L", "left_click"), ("ENC1", "wheel"), ("SW_CLICK_R", "right_click")):
+        x, y = kicad_to_facet(b[ref]["x"], b[ref]["y"])
+        px, py, pr = pg.place(name)
+        if math.hypot(x - px, y - py) > 1e-3:
+            bad.append(f"{ref} の位置 ({x:.3f}, {y:.3f}) / ケース ({px:.3f}, {py:.3f})")
+        if abs((b[ref]["rot"] - pr + 180) % 360 - 180) > 1e-3:
+            bad.append(f"{ref} の向き {b[ref]['rot']}")
     poly = pg.outline()
     for ref, p in b.items():
-        if not pg.inside(poly, *kicad_to_body(p["x"], p["y"])):
+        if not pg.inside(poly, *kicad_to_facet(p["x"], p["y"])):
             bad.append(f"{ref} が基板の外")
     return bad
 
 
-def test_the_clicks_and_the_wheel_sit_on_the_thumb_arc(board):
+def test_the_clicks_and_the_wheel_sit_where_the_case_expects(board):
     assert placement_problems(board) == []
 
 
@@ -177,6 +175,17 @@ def test_the_placement_check_notices_a_moved_or_turned_part(board):
     b = copy.deepcopy(board)
     b["ENC1"]["rot"] += 10.0
     assert placement_problems(b)
+
+
+def test_the_parts_face_the_thumb_base_at_every_tilt():
+    """回さずに置いた部品の局所の −y（スイッチの足の向き・ホイールの回る向きの手前）が、どの傾きでも親指の付け根
+    （手の型）から 10° 以内。親指はホイールを付け根へ向けて引き、クリックを付け根の側から押す。"""
+    assert max(cmc_angles().values()) < 10.0, cmc_angles()
+
+
+def test_the_thumb_base_check_notices_a_turned_facet(monkeypatch):
+    monkeypatch.setattr(S, "OMNIS_FACET_YAW_ELEV", (S.OMNIS_FACET_YAW_ELEV[0] + 40.0, S.OMNIS_FACET_YAW_ELEV[1]))
+    assert max(cmc_angles().values()) > 10.0
 
 
 def encoder_pin_problems(b):
@@ -227,7 +236,7 @@ def test_the_wheel_top_is_level_with_the_key_caps():
 
 
 def mouth_direction(b):
-    """J_POD の口の向き（体の座標の単位ベクトル）。JST の図: 固定の金具（MP）が口の側、信号の足はその反対。
+    """J_POD の口の向き（面の座標の単位ベクトル）。JST の図: 固定の金具（MP）が口の側、信号の足はその反対。
     ファイルの足跡の座標（裏に返した後）で、信号の足の中心 → 金具の中心 を KiCad の回し方で回す。"""
     j = b["J_POD"]
     sig = [(x, y) for n, x, y in j["pad_at"] if n.isdigit()]
@@ -240,16 +249,17 @@ def mouth_direction(b):
     return kx / n, -ky / n
 
 
-def test_the_connector_mouth_faces_the_inner_wall(board):
-    """口は体の −x（内側の壁の穴へ線が下りる側）。裏に返した部品の回し方を間違えると口が板の内へ向き、差せない。"""
+def test_the_connector_mouth_faces_away_from_the_thumb(board):
+    """口は面の +y（付け根と反対・ケースの線の道 gen_case.cable_route の向き）。裏に返した部品の回し方を間違えると
+    口が板の内へ向き、差せない。"""
     assert board["J_POD"]["layer"] == "B.Cu"
-    assert mouth_direction(board)[0] == pytest.approx(-1.0, abs=1e-6)
+    assert mouth_direction(board)[1] == pytest.approx(1.0, abs=1e-6)
 
 
 def test_the_mouth_check_notices_a_turned_connector(board):
     b = copy.deepcopy(board)
     b["J_POD"]["rot"] = (b["J_POD"]["rot"] + 180) % 360
-    assert mouth_direction(b)[0] == pytest.approx(1.0, abs=1e-6)
+    assert mouth_direction(b)[1] == pytest.approx(-1.0, abs=1e-6)
 
 
 # ---------------------------------------------------------------------------
@@ -281,24 +291,9 @@ def test_the_committed_drc_record_is_what_the_drc_says_now(drc_record):
     assert json.loads(drc.report_path(BOARD).read_text()) == drc_record
 
 
-# ---------------------------------------------------------------------------
-# 線の長さ
-# ---------------------------------------------------------------------------
-
-def test_the_cable_is_long_enough_for_the_route():
-    """道の長さ（翼の口の後ろ → 子基板の口の後ろ）＋余り 20 ≦ 買う線の長さ。"""
-    assert pg.route_length() + 20.0 <= S.POD_CABLE_L, pg.route_length()
-
-
-def test_the_length_check_notices_a_far_daughterboard(monkeypatch):
-    monkeypatch.setattr(pg, "db_end", lambda: (68.0, 100.0))
-    assert pg.route_length() + 20.0 > 120.0
-
-
 def test_the_plug_dimensions_are_the_jst_drawing():
     """JST の eSH.pdf: SM07B-SRSS-TB は B 9.0・奥行 4.25・高さ 2.9。SHR-07V-S-B は幅 10.0・長さ 5・厚み 2.8。"""
     assert S.SH_HEADER == (9.0, 4.25, 2.9) and S.SH_PLUG == (10.0, 5.0, 2.8)
-    assert S.POD_SLOT_W >= S.SH_PLUG[0] + 2 * 0.5
 
 
 def test_the_fixed_connector_table_is_what_the_firmware_reads():

@@ -92,7 +92,7 @@ def disabled(text, label):
 # ---- 行列 ----
 
 def pod_rcs(project):
-    """左の翼のクリックの位置: 左の行列の行の数の次の行の、列 0..（spec.POD_KEYS の順）。"""
+    """左の角のクリックの位置: 左の行列の行の数の次の行の、列 0..（spec.POD_KEYS の順）。"""
     row = len(project.spec.ZMK["pins"]["left"]["rows"])
     return [(row, i) for i in range(len(project.spec.POD_KEYS))]
 
@@ -101,7 +101,7 @@ def check_transform(text, project):
     rcs = transform_rcs(text)
     generated = transform_rcs(zmk.transform_dtsi(project))
     assert rcs[:len(generated)] == generated, "61 個が生成器の出すもの（＝HHKB の map）と違う"
-    assert rcs[len(generated):] == pod_rcs(project), f"左の翼の 3 つは POD_KEYS の順で最後に: {rcs[len(generated):]}"
+    assert rcs[len(generated):] == pod_rcs(project), f"左の角の 3 つは POD_KEYS の順で最後に: {rcs[len(generated):]}"
     assert len(rcs) == 61 + 3
     assert prop_int(text, "rows") == len(project.spec.ZMK["pins"]["left"]["rows"]) + 1
 
@@ -121,7 +121,7 @@ def test_broken_transform_is_caught(project):
             check_transform(bad, project)
 
 
-# ---- 左の翼（XIAO の端子に直結・子基板の 7 ピンの口） ----
+# ---- 左の角の部品（XIAO の端子に直結・子基板の 7 ピンの口） ----
 
 def check_pod(text, project):
     S = project.spec
@@ -180,7 +180,7 @@ def _nrf(pin):
 
 def test_no_left_pin_is_used_twice(project):
     """左の XIAO の端子の役目が重ならない: 電池 D0・行 5 本・595 の CS / SCK / MOSI（D7・D8・D10）・
-    ホイール 2 本・左の翼のクリック 3 本。重なると、どちらかが読めないか、出力どうしがぶつかる。"""
+    ホイール 2 本・左の角のクリック 3 本。重なると、どちらかが読めないか、出力どうしがぶつかる。"""
     S = project.spec
     pins = ["&xiao_d 0", "&xiao_d 7", "&xiao_d 8", "&xiao_d 10", S.ENCODER["a"], S.ENCODER["b"]]
     pins += S.ZMK["pins"]["left"]["rows"]
@@ -188,7 +188,7 @@ def test_no_left_pin_is_used_twice(project):
     pins += [S.ACC_PORT[pin_of[name]] for _, name in S.POD_KEYS]
     nrf = [_nrf(p) for p in pins]
     assert len(nrf) == len(set(nrf)) == 14, nrf
-    # ホイールと左の翼のクリックは子基板の口の 3〜7 番のちょうど 5 本
+    # ホイールと左の角のクリックは子基板の口の 3〜7 番のちょうど 5 本
     assert set(S.ACC_PORT.values()) == {S.ENCODER["a"], S.ENCODER["b"]} | {S.ACC_PORT[pin_of[n]] for _, n in S.POD_KEYS}
 
 
@@ -229,7 +229,7 @@ def check_encoder(text, left, right, e, left_conf):
     enc = _block(_text(text), r"left_encoder\s*:\s*left_encoder")
     assert re.search(r'compatible\s*=\s*"alps,ec11"', enc)
     assert prop_int(enc, "steps") == e["steps"]
-    # 引き上げは翼の基板の 1MΩ。内蔵の引き上げ（約 13k）を足すと、両相が閉じて止まったとき 0.25mA × 2 流れ続ける
+    # 引き上げは角の基板の 1MΩ。内蔵の引き上げ（約 13k）を足すと、両相が閉じて止まったとき 0.25mA × 2 流れ続ける
     for ph in ("a", "b"):
         g = re.search(ph + r"-gpios\s*=\s*<([^>]*)>", enc).group(1)
         assert "PULL" not in g, g
