@@ -377,7 +377,6 @@ def slide_hits(half, deg, step=1.5):
     moving = ("tray", "db", "xiao", "pwr_sw", "plug")
     still = {"body": g.body_part(half, deg)}
     still.update({k: v for k, v in m.items() if k not in moving + ("ffc", "cable", "battery", "caps")})
-    L = g.to_desk(half, deg)
     unit = None
     for k in moving:      # 体の座標へ戻さずに、机の座標での体の −y の向きへずらす
         unit = m[k] if unit is None else unit + m[k]
@@ -409,6 +408,85 @@ def test_the_tray_slides_in_with_the_power_switch(half, deg):
     assert b[4] + S.PWR_SW_KNOB[1] - S.PWR_SW_SLIDE < hi - 0.5, "滑らせる長さが足りない（つまみが壁の内面に掛かる）"
     hits = slide_hits(half, deg)
     assert not hits, f"{half} {deg:g}°: {hits}"
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", DEGS)
+@pytest.mark.parametrize("half", HALVES)
+def test_the_tray_hook_stops_the_tray_turning(half, deg):
+    """トレイの舌は、付けた位置から上へも下へも隙（TRAY_HOOK_FIT）＋ 0.15 動かすと体（奥の壁のトンネル）に当たる。
+    つまりトレイはスペーサー 2 本の線のまわりに回れず、USB を抜き差しする力を電源スイッチのつまみが受けない。"""
+    body = g.body_part(half, deg)
+    L = g.to_desk(half, deg)
+    k = g.tray_hook(half)
+    e = S.TRAY_HOOK_FIT + 0.15
+    for dz in (e, -e):
+        x0, y0, z0, x1, y1, z1 = k["tongue"]
+        x = body & (L * g.box(x0, y0, z0 + dz, x1, y1, z1 + dz))
+        assert x is not None and x.volume > 0.05, (half, deg, dz)
+
+
+@pytest.mark.slow
+def test_the_hook_check_notices_a_missing_tunnel(monkeypatch):
+    monkeypatch.setattr(g, "tray_hook_block", lambda half: g.box(0, 0, 0, 0.1, 0.1, 0.1))
+    with pytest.raises(AssertionError):
+        test_the_tray_hook_stops_the_tray_turning("left", S.TENT_DEG)
+
+
+def rise_hits(half, deg, step=2.0, firsts=(0.0, 3.0, 6.0, 10.0)):
+    """組む順の最初: 空の体に、トレイ（子基板・XIAO・電源スイッチ・J_ACC のプラグごと）を、滑らせる前の位置（PWR_SW_SLIDE
+    手前）から抜く道を探す。道は 2 段: まずキーの面に直角に firsts のどれかだけ下げ、そこから机へ真っすぐ下ろす。どれかの道で
+    体に当たらなければ {}、どれも当たるなら最初の道で当たる体積 {(段, 長さ): mm³}。本体基板・スペーサー・玉の受け・角の部品は、
+    トレイを奥へ差したあとに入れる（handover の組む順）。"""
+    m = r.mocks(half, deg)
+    unit = None
+    for k in ("tray", "db", "xiao", "pwr_sw", "plug"):
+        unit = m[k] if unit is None else unit + m[k]
+    dy = np.array(g.desk_dir(half, deg, (0.0, -1.0, 0.0)))
+    dz = np.array(g.desk_dir(half, deg, (0.0, 0.0, -1.0)))
+    unit = Location(tuple(dy * S.PWR_SW_SLIDE)) * unit
+    body = g.body_part(half, deg)
+
+    def hit(v):
+        x = body & (Location(tuple(v)) * unit)
+        return 0.0 if x is None else x.volume
+
+    first = None
+    for d1 in firsts:
+        out = {}
+        s = step
+        while s < d1 + step / 2:
+            v = hit(dz * min(s, d1))
+            if v > TOUCH:
+                out[("直角", round(s, 1))] = round(v, 2)
+            s += step
+        top = (Location(tuple(dz * d1)) * unit).bounding_box().max.Z
+        s = step
+        while s <= top + step and not out:
+            v = hit(dz * d1 + np.array((0, 0, -s)))
+            if v > TOUCH:
+                out[("机へ", round(s, 1))] = round(v, 2)
+            s += step
+        if not out:
+            return {}
+        first = out if first is None else first
+    return first
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", DEGS)
+@pytest.mark.parametrize("half", HALVES)
+def test_the_tray_comes_up_from_below(half, deg):
+    """トレイは底の口から、机に垂直に上げてキーの面に直角に少し上げる道で、滑らせる前の位置まで体に当たらずに入る（独立の
+    見直し A: スペーサーが先に付いていると左 50° は入らなかった → 組む順をトレイが先にした）。"""
+    hits = rise_hits(half, deg)
+    assert not hits, f"{half} {deg:g}°: {hits}"
+
+
+@pytest.mark.slow
+def test_the_rise_check_notices_the_knob_through_the_wall(monkeypatch):
+    monkeypatch.setattr(S, "PWR_SW_SLIDE", 0.0)      # 滑らせずに下ろす: つまみが奥の壁を貫いたまま
+    assert rise_hits("left", S.TENT_DEG)
 
 
 @pytest.mark.slow

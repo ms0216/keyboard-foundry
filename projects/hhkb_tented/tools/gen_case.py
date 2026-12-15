@@ -421,6 +421,42 @@ def pwr_switch_holder(half):
     return box(x0 - r, y0, z1 - EPS, x1 + r, y1, top + r) - box(x0, y0 - 1, z1, x1, y1 + 1, top) + lips
 
 
+def tray_hook(half):
+    """トレイの奥の舌とそれを受ける奥の壁のトンネル（体の座標の箱）: {"tongue", "block", "tunnel"}。舌は電源スイッチの受けの
+    脇で、子基板のボス（から 0.3）に当たらない側（左は内側・右は外側になる）。舌の先はトレイの縁（奥の壁の内面から
+    TRAY_TO_WALL）で、トンネルに TRAY_HOOK の深さ入る。"""
+    w, depth = S.TRAY_HOOK
+    f, t = S.TRAY_HOOK_FIT, S.TRAY_HOOK_WALL
+    z0, z1, _ = interior(half)["tray"]
+    hi = plate_dims(half)[1] / 2 + S.CASE_GAP
+    b = pwr_switch(half)
+    hx0, hx1 = b[0] - S.PWR_SW_FIT - S.PWR_SW_RIB, b[3] + S.PWR_SW_FIT + S.PWR_SW_RIB
+    bw = w + 2 * (f + t)
+    d = interior(half)["db"]
+    tx0, tx1 = d[0] - S.TRAY_MARGIN, d[3] + S.TRAY_MARGIN
+    y_open = hi - S.TRAY_TO_WALL - depth
+    for a in (hx1 + 0.5, hx0 - 0.5 - bw):
+        c = a + bw / 2
+        if not tx0 <= c - w / 2 < c + w / 2 <= tx1:
+            continue
+        if any(abs(x - c) < bw / 2 + DB_BOSS_D / 2 + 0.3 and y + DB_BOSS_D / 2 + 0.3 > y_open for x, y in db_holes(half)):
+            continue
+        return {"tongue": (c - w / 2, y_open - 0.3, z0, c + w / 2, hi - S.TRAY_TO_WALL, z1),
+                "block": (a, y_open, z0 - f - t, a + bw, hi + EPS, z1 + f + t),
+                "tunnel": (c - w / 2 - f, y_open - 1, z0 - f, c + w / 2 + f, hi, z1 + f)}
+    raise AssertionError((half, "トレイの舌の置き場が無い"))
+
+
+def tray_hook_block(half):
+    """奥の壁のトンネル（体の座標）。キーの面の側（刷るときに下を向く面）は壁へ 45° の斜面で上げる。"""
+    from build123d import Polygon, extrude
+    k = tray_hook(half)
+    x0, y0, z0, x1, y1, z1 = k["block"]
+    wedge = Location(Plane(origin=(x0, 0, 0), x_dir=(0, 1, 0), z_dir=(1, 0, 0))) * \
+        extrude(Plane.XY * Polygon((y0, z1 - EPS), (y1, z1 - EPS), (y1, z1 + (y1 - y0))), amount=x1 - x0)
+    return box(x0, y0, z0, x1, y1, z1) + wedge - box(*k["tunnel"])
+
+
 def tray_part(half):
     """トレイ（体の座標）。板・子基板のボス（インサートを上から）・吊るネジの穴（下からのざぐり）。
     刷る向きは板を下（ボスが上へ立つ）。"""
@@ -433,6 +469,9 @@ def tray_part(half):
             - cyl(x, y, d[2] - (S.TB_INSERT_L + S.TB_INSERT_EXTRA), d[2] + 1, S.M2_INSERT_D)
     for x, y in L["mounts"]:
         tray = tray - cyl(x, y, z0 - 1, z1 + 1, S.M2_CLEAR_D) - cyl(x, y, z0 - 1, z0 + S.TRAY_T / 2, S.TB_CBORE_D)
+    k = tray_hook(half)
+    x0, y0, _, x1, _, _ = k["block"]
+    tray = tray - box(x0 - 0.3, y0 - 0.3, z0 - 1, x1 + 0.3, y0 + 20, z1 + 1) + box(*k["tongue"])
     return tray + pwr_switch_holder(half)
 
 
@@ -733,6 +772,7 @@ def body_part(half, deg):
     sz = (sw[2] + sw[5]) / 2
     for (hw, hh), z in ((S.USB_HOLE, uz), (S.PWR_SWITCH_HOLE, sz)):
         body = body - L * box(ux - hw / 2, hi - 1, z - hh / 2, ux + hw / 2, hi + S.CASE_WALL + 1, z + hh / 2)
+    body = body + L * tray_hook_block(half)
     if half == "right":
         body = body + (cup_seat(deg) & shell_outer) - L * tb.body_cutout(tb.P(deg=deg))
     else:
