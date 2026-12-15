@@ -36,6 +36,7 @@ from scipy.spatial import ConvexHull, HalfspaceIntersection
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 from foundry.board_dump import AT, REF, _balanced   # noqa: E402
+from foundry.layout import centered   # noqa: E402
 from foundry.boardhash import _blocks       # noqa: E402
 from foundry.mech import switch_of           # noqa: E402
 from foundry.paths import BUILD              # noqa: E402
@@ -185,16 +186,14 @@ def clip_rect(poly, x0, y0, x1, y1):
 
 
 def interior(half):
-    """体の中（体の座標）。トレイは本体基板の下面から雄雌のスペーサー（TRAY_STANDOFF_L）で吊った 1 枚の板。
-    電池の箱はトレイに載り（口を下へ・トレイの窓から電池だけを抜く）、子基板は XIAO の上面が天井（CEIL）に来る高さで
-    トレイのボスに載る。子基板は J_DB の真下（FFC は下へ折れるだけ）で、XIAO の USB を奥の壁へ。
-    トレイの外形は、子基板・電池の箱（それぞれ TRAY_MARGIN 外）と、吊るネジ（MOUNTS のうち電池と子基板の範囲の中で、
-    手前へ TRAY_REACH までのもの・半径 TRAY_MOUNT_R）の凸包を、壁の内面の TRAY_TO_WALL 内で切った形。
-    返り値: db・battery（箱）・tray（z0, z1, 多角形）・mounts [(x, y)]"""
+    """体の中（体の座標）。トレイは本体基板の下面から雄雌のスペーサー（TRAY_STANDOFF_L）で吊った小さな板で、子基板だけを
+    載せる。子基板は XIAO の上面が天井（CEIL）に来る高さでトレイのボスに載り、J_DB の真下（FFC は下へ折れるだけ）で、
+    XIAO の USB を奥の壁へ。トレイの外形は、子基板（TRAY_MARGIN 外）と、子基板の真ん中にいちばん近い吊るネジ 2 つ
+    （MOUNTS のうち子基板の手前の縁から TRAY_REACH より奥のもの・半径 TRAY_MOUNT_R）の凸包を、壁の内面の TRAY_TO_WALL 内で切った形。電池は底板に載る（battery）。
+    返り値: db・tray（z0, z1, 多角形）・mounts [(x, y)]"""
     w, h = plate_dims(half)
     hi = h / 2 + S.CASE_GAP
     wi = w / 2 + S.CASE_GAP
-    s = inner_sign(half)
     B = db_board()
     dw, dl = db_size()
     tray_top = PCB_BOTTOM - S.TRAY_STANDOFF_L
@@ -202,27 +201,16 @@ def interior(half):
     dy1 = hi - S.DB_USB_OUT
     db_top = CEIL - S.XIAO_H
     db = (dx0, dy1 - dl, db_top - S.PCB_T, dx0 + dw, dy1, db_top)
-    bl, bw, bh = S.BATT_BOX
-    if S.BATT_BAND[half] == "front":        # 子基板の手前（口 J_ACC のプラグと線の前）・内側の壁ぎわ
-        bx_in = s * (wi - S.BATT_WIRE_ROOM)
-        by1 = db[1] - S.ACC_PLUG_OUT - S.ACC_CABLE_BEND - S.BATT_TO_DB
-    else:                                   # 奥の壁ぎわ・子基板の外側
-        bx_in = (db[0] if half == "left" else db[3]) - s * S.BATT_TO_DB
-        by1 = hi - S.BATT_TO_WALL
-    bx_out = bx_in - s * bl
-    batt = (min(bx_in, bx_out), by1 - bw, tray_top, max(bx_in, bx_out), by1, tray_top + bh)
     m, r = S.TRAY_MARGIN, S.TRAY_MOUNT_R
-    y_lo, y_hi = min(db[1], batt[1]) - S.TRAY_REACH, hi
-    x_lo, x_hi = min(db[0], batt[0]), max(db[3], batt[3])
-    # 吊るネジは電池と子基板の x の範囲の中だけ（外側へ広げると、浅い外側でトレイが殻から出た: 28° で 7.4 mm）
-    mounts = [(x, y) for x, y in S.MOUNTS[half] if y_lo + r <= y <= y_hi - r and x_lo <= x <= x_hi]
-    pts = [(x, y) for b in (db, batt) for x in (b[0] - m, b[3] + m) for y in (b[1] - m, b[4] + m)]
+    cx, cy = (db[0] + db[3]) / 2, (db[1] + db[4]) / 2
+    near = [p for p in S.MOUNTS[half] if p[1] >= db[1] - S.TRAY_REACH]
+    mounts = sorted(near, key=lambda p: math.hypot(p[0] - cx, p[1] - cy))[:2]
+    pts = [(x, y) for x in (db[0] - m, db[3] + m) for y in (db[1] - m, db[4] + m)]
     pts += [(x + r * math.cos(k * math.pi / 4), y + r * math.sin(k * math.pi / 4)) for x, y in mounts for k in range(8)]
     hull = ConvexHull(np.array(pts))
     g = S.TRAY_TO_WALL
     poly = clip_rect([tuple(hull.points[i]) for i in hull.vertices], -wi + g, -hi + g, wi - g, hi - g)
-    return {"db": db, "battery": batt, "tray": (tray_top - S.TRAY_T, tray_top, poly), "mounts": mounts}
-
+    return {"db": db, "tray": (tray_top - S.TRAY_T, tray_top, poly), "mounts": mounts}
 
 def clip_half(poly, a, b, c):
     """凸の多角形を半平面 a x + b y + c <= 0 で切る。"""
@@ -277,13 +265,89 @@ def antenna_rect(half):
     return min(xa, xb), min(ya, yb), max(xa, xb), max(ya, yb)
 
 
-def antenna_to_battery(half):
-    """XIAO のアンテナ（禁止域の縁）と電池の箱の、上から見た距離（mm）。"""
-    a, b = antenna_rect(half), interior(half)["battery"]
-    dx = max(b[0] - a[2], a[0] - b[3], 0.0)
-    dy = max(b[1] - a[3], a[1] - b[4], 0.0)
-    return math.hypot(dx, dy)
+def antenna_to_battery(half, deg):
+    """XIAO のアンテナ（禁止域の縁・子基板の上面の高さ）と電池の箱の距離（mm・机の座標）。"""
+    a, b = antenna_rect(half), battery(half, deg)
+    z = interior(half)["db"][5]
+    pts = [desk_point(half, deg, (x, y, z)) for x in np.linspace(a[0], a[2], 5) for y in np.linspace(a[1], a[3], 5)]
+    return min(_box_dist(b, p) for p in pts)
 
+
+def _box_dist(b, p):
+    """机の座標の箱 (x0, y0, z0, x1, y1, z1) と点の距離。"""
+    d = [max(b[i] - p[i], p[i] - b[i + 3], 0.0) for i in range(3)]
+    return math.sqrt(sum(v * v for v in d))
+
+
+def _desk_frame(half, deg):
+    """体の座標 → 机の座標の (原点, 行 = 体の x・y・z 軸の机での向き)。点を numpy でまとめて移すため。"""
+    o = desk_point(half, deg, (0.0, 0.0, 0.0))
+    return o, np.array([desk_dir(half, deg, e) for e in ((1, 0, 0), (0, 1, 0), (0, 0, 1))])
+
+
+def battery(half, deg):
+    """電池の箱（机の座標の箱 (x0, y0, z0, x1, y1, z1)）。底板の上に平らに置き（口を上）、受け（BATT_CRADLE）で囲う。
+    置き場は、殻の内面から 0.5・本体基板の裏のソケットとトレイの下面から FLOOR_CLEAR・アンテナから
+    ANTENNA_TO_BATTERY_MIN 離れる所のうち、奥の内側の隅にいちばん近い所（内側は高いので余裕があり、重さが外側の縁から
+    遠いほど倒れにくい。手前の内側の角には親指の部品がある）。箱の長い辺は机の x・y のどちらにも向けて試す。
+    置けなければ None（h_low はこれが置ける高さまで縁を上げる）。
+    以前は本体基板から吊ったトレイに載せていて、109 mm の箱がキーの面と一緒に傾き、外側の端が底板まで下がって
+    左 28° の外側の縁の高さを決めていた（12.0 mm）。"""
+    eq = inner_planes(half, deg)
+    eq = eq[~np.isclose(eq[:, 2], -1.0)]          # 床（底板の上面）には載っている
+    o, Rm = _desk_frame(half, deg)
+    I = interior(half)
+    tz0 = I["tray"][0]
+    tpoly = I["tray"][2]
+    t = S.BATT_CRADLE[0] + S.BATT_CRADLE_GAP
+    fp = np.array(footprint(half, deg))
+    s = inner_sign(half)
+    x_in = fp[:, 0].max() if s > 0 else fp[:, 0].min()
+    y_back = fp[:, 1].max()
+    L, W, H = S.BATT_BOX
+    z0, z1 = S.BASE_T, S.BASE_T + H
+    ant = antenna_rect(half)
+    dbz = I["db"][5]
+    ant_pts = np.array([desk_point(half, deg, (x, y, dbz)) for x in np.linspace(ant[0], ant[2], 5)
+                        for y in np.linspace(ant[1], ant[3], 5)])
+
+    def ok(b):
+        # 受けの外形まで殻の内面の内（0.5）
+        cs = np.array([(x, y, z) for x in (b[0] - t, b[3] + t) for y in (b[1] - t, b[4] + t) for z in (z0, z1)])
+        if (-(cs @ eq[:, :3].T + eq[:, 3])).min() < 0.5:
+            return False
+        # 上面を 2 mm 目で: 体の座標に戻して、ソケットの下端・トレイの下面から FLOOR_CLEAR 下か
+        xs, ys = np.arange(b[0], b[3] + 1e-9, 2.0), np.arange(b[1], b[4] + 1e-9, 2.0)
+        top = np.array([(x, y, z1) for x in np.append(xs, b[3]) for y in np.append(ys, b[4])])
+        body = (top - o) @ Rm.T @ np.linalg.inv(Rm @ Rm.T)
+        if (body[:, 2] > SOCKET_BOTTOM - S.FLOOR_CLEAR).any():
+            return False
+        from matplotlib.path import Path as _P
+        under = _P(np.array(tpoly)).contains_points(body[:, :2], radius=-2 * S.FLOOR_CLEAR)
+        if (body[under, 2] > tz0 - S.FLOOR_CLEAR).any():
+            return False
+        # 底板のねじの台と殻のボス（BASE_PAD の径）から受けの外へ
+        for sx, sy in screws:
+            if _box_dist((b[0] - t, b[1] - t, 0, b[3] + t, b[4] + t, 1), (sx, sy, 0)) < S.BASE_PAD[0] / 2 + 0.5:
+                return False
+        return min(_box_dist(b, p) for p in ant_pts) >= S.ANTENNA_TO_BATTERY_MIN
+
+    screws = base_screws(half, deg)
+    best = None
+    for dx, dy in ((L, W), (W, L)):
+        for i in range(0, 120):
+            for j in range(0, 120):
+                bx = x_in - s * (t + 0.5 + i * 2.0)
+                by = y_back - (t + 0.5 + j * 2.0)
+                b = (min(bx, bx - s * dx), by - dy, z0, max(bx, bx - s * dx), by, z1)
+                if b[1] < fp[:, 1].min() or not (fp[:, 0].min() <= b[0] and b[3] <= fp[:, 0].max()):
+                    continue
+                cost = i * i + j * j
+                if best is not None and cost >= best[0]:
+                    continue
+                if ok(b):
+                    best = (cost, b)
+    return None if best is None else tuple(float(v) for v in best[1])
 
 def ffc_length(half):
     """本体基板の J_DB から子基板の J_MAIN までの FFC の道の長さ（mm）: 本体基板の下面から子基板の高さまで下り、
@@ -321,7 +385,7 @@ DB_BOSS_D = 5.6     # HHKB の DB_BOSS_D（インサート φ3.2 の周りに 1.
 
 
 def tray_part(half):
-    """トレイ（体の座標）。板・子基板のボス（インサートを上から）・吊るネジの穴（下からのざぐり）・電池の窓。
+    """トレイ（体の座標）。板・子基板のボス（インサートを上から）・吊るネジの穴（下からのざぐり）。
     刷る向きは板を下（ボスが上へ立つ）。"""
     L = interior(half)
     z0, z1, _ = L["tray"]
@@ -332,16 +396,7 @@ def tray_part(half):
             - cyl(x, y, d[2] - (S.TB_INSERT_L + S.TB_INSERT_EXTRA), d[2] + 1, S.M2_INSERT_D)
     for x, y in L["mounts"]:
         tray = tray - cyl(x, y, z0 - 1, z1 + 1, S.M2_CLEAR_D) - cyl(x, y, z0 - 1, z0 + S.TRAY_T / 2, S.TB_CBORE_D)
-    b = L["battery"]
-    ww, wd = S.BATT_WINDOW
-    cx, cy = (b[0] + b[3]) / 2, (b[1] + b[4]) / 2
-    tray = tray - box(cx - ww / 2, cy - wd / 2, z0 - 1, cx + ww / 2, cy + wd / 2, z1 + 1)
-    if half == "right":
-        return tray
-    # 左: 角の部品の線がトレイの下から子基板の口 J_ACC のプラグの前へ上がる溝（プラグの線を曲げる所の真下・cable_route）
-    a = plug_boxes(half)[1]
-    ax = (a[0] + a[3]) / 2
-    return tray - box(ax - S.CABLE_D / 2 - 1.0, a[1], z0 - 1, ax + S.CABLE_D / 2 + 1.0, a[4], z1 + 1)
+    return tray
 
 
 # ---------------------------------------------------------------------------
@@ -357,8 +412,7 @@ def pod_location(deg):
 
 def cable_route(half, deg):
     """角の部品から子基板の口 J_ACC のプラグの前（線を曲げる所）までの線の芯の折れ点（体の座標）。
-    左: 角の基板の口に挿した差し込む側の後ろ → まっすぐ下（トレイの外の縁より外）→ トレイの下をくぐる → トレイの溝を上がる。
-        電池がプラグの前に置いてあり、電池の上は基板の裏まで 1 mm しか無いので、下をくぐる。
+    左: 角の基板の口に挿した差し込む側の後ろ → プラグの高さまで → プラグの前へまっすぐ。
     右: 組んだカップのいちばん下 → 玉の軸の逆へ CABLE_EXIT → プラグの前へまっすぐ（右のトレイは子基板より後ろにしか無い）。
     右はカップの中（センサー基板の J1 から出口まで）を TB_CABLE_IN_CUP で足す（cable_length）。"""
     a = plug_boxes(half)[1]
@@ -366,8 +420,7 @@ def cable_route(half, deg):
     if half == "left":
         cx, _ = pg.conn()
         s0 = tuple(float(v) for v in (pod_location(deg) * Pos(cx, pg.mouth_y() + S.POD_PLUG_ROOM, pg.plug_z())).position)
-        zu = interior(half)["tray"][0] - S.CABLE_D / 2 - 0.5
-        return [s0, (s0[0], s0[1], zu), (end[0], end[1], zu), end]
+        return [s0, (s0[0], s0[1], end[2]), end]
     p = tb.P(deg=deg)
     n = np.array(p.axis)
     s0 = np.array(tuple((tb.body_location(p) * Pos(0, 0, tb.lowest_z(p) - S.CABLE_D / 2 - 0.5)).position))
@@ -433,24 +486,41 @@ def h_low(half, deg):
 
 
 def fits_at(half, deg, h):
-    """外側の縁を高さ h に置いたとき、中の物が test_the_inside_fits_in_the_shell と同じ余裕で殻の内に入り、本体基板の
-    裏のソケットの下端が底板の上面から FLOOR_CLEAR 離れるか。"""
+    """外側の縁を高さ h に置いたとき、子基板とトレイが test_the_inside_fits_in_the_shell と同じ余裕で殻の内に入り、
+    本体基板の裏のソケットの下端が底板の上面から FLOOR_CLEAR 離れ、電池の箱が置けるか。"""
     global _trial_h
     _trial_h = h
     try:
         m = interior_margin(half, deg)
-        return (m["db"] >= 0.5 and m["battery"] >= 0.5 and m["tray"] >= S.TRAY_TO_WALL
-                and socket_floor(half, deg) >= S.FLOOR_CLEAR)
+        return (m["db"] >= 0.5 and m["tray"] >= S.TRAY_TO_WALL and socket_floor(half, deg) >= S.FLOOR_CLEAR
+                and battery(half, deg) is not None)
     finally:
         _trial_h = None
 
 
+BACK_PARTS = P.root / "reference" / "hhkb_back_parts.json"   # 発注した本体基板の裏の部品（B.CrtYd の外接箱）
+
+
+def back_boxes(half):
+    """本体基板の裏に出る物の、上から見た箱 [(x0, y0, x1, y1)]（体の座標）: ソケット（スイッチの位置ごとに SOCKET_ENVELOPE）、
+    発注した板の裏の部品（ダイオード・595・コンデンサ・J_DB。どれも高さ 2.0 以下で SOCKET_DROP より低い）、基板を締める
+    ねじの頭（MOUNTS・M2 なべ φ3.8）。深さはどれも SOCKET_DROP と見込む（大きい側）。"""
+    pos, _ = centered(P.pieces()[half])
+    x0, x1, y0, y1 = S.SOCKET_ENVELOPE
+    out = [(x + x0, y + y0, x + x1, y + y1) for x, y in pos]
+    for p in json.loads(BACK_PARTS.read_text())["boards"][half]:
+        a, b, c, d = p["kicad"]
+        out.append((a - 150.0, 100.0 - d, c - 150.0, 100.0 - b))
+    out += [(x - 1.9, y - 1.9, x + 1.9, y + 1.9) for x, y in S.MOUNTS[half]]
+    return out
+
+
 def socket_floor(half, deg):
-    """本体基板の裏のソケットの下端（基板の外形いっぱいに見込む）の、底板の上面からの最小の高さ（mm）。"""
-    w, h = plate_dims(half)
-    xs = (-w / 2 + S.PCB_INSET_X, w / 2 - S.PCB_INSET_X)
-    ys = (-h / 2 + S.PCB_INSET_Y, h / 2 - S.PCB_INSET_Y)
-    return min(desk_point(half, deg, (x, y, SOCKET_BOTTOM))[2] for x in xs for y in ys) - S.BASE_T
+    """本体基板の裏に出る物（back_boxes）の下端の、底板の上面からの最小の高さ（mm）。以前は基板の外形いっぱいに
+    見込んで、外側の縁を 0.3〜1.4 mm 高くしていた。"""
+    o, Rm = _desk_frame(half, deg)
+    pts = np.array([(x, y, SOCKET_BOTTOM) for a, b, c, d in back_boxes(half) for x in (a, c) for y in (b, d)])
+    return float((o + pts @ Rm)[:, 2].min()) - S.BASE_T
 
 
 def to_desk(half, deg):
@@ -564,7 +634,7 @@ def base_screws(half, deg):
     poly = np.array(inner_footprint(half, deg, S.BASE_T + 0.5))
     c = poly.mean(0)
     r = S.CASE_BOSS_D / 2
-    top = S.BASE_T + S.BASE_BOSS_H + r + S.FLOOR_CLEAR
+    top = S.BASE_PAD[1] + S.BASE_BOSS_H + r + S.FLOOR_CLEAR
     out = []
     for sx in (-1, 1):
         for sy in (-1, 1):
@@ -610,13 +680,14 @@ def body_part(half, deg):
     body = body + ((L * ring) & shell_outer)
     for x, y in case_screws(half):
         body = body - L * cyl(x, y, PLATE_BOTTOM - ins, PLATE_BOTTOM + 1, S.M2_INSERT_D)
-    # 底板を留めるボス（底板の上面から上へ BASE_BOSS_H・頭は 45° の円錐で、刷るときに支え無しで閉じる）
+    # 底板を留めるボス（底板のねじの台 BASE_PAD の上から BASE_BOSS_H・頭は 45° の円錐で、刷るときに支え無しで閉じる）
     r = S.CASE_BOSS_D / 2
     for x, y in base_screws(half, deg):
-        boss = Pos(x, y, S.BASE_T - EPS) * (Pos(0, 0, S.BASE_BOSS_H / 2) * Cylinder(r, S.BASE_BOSS_H)
+        boss = Pos(x, y, S.BASE_PAD[1] - EPS) * (Pos(0, 0, S.BASE_BOSS_H / 2) * Cylinder(r, S.BASE_BOSS_H)
                                              + Pos(0, 0, S.BASE_BOSS_H + r / 2 - EPS) * Cone(r, 0.0, r))
         body = body + (boss & shell_outer)
-        body = body - cyl(x, y, S.BASE_T - 1, S.BASE_T + ins, S.M2_INSERT_D)
+        body = body - cyl(x, y, S.BASE_PAD[1] - 1, S.BASE_PAD[1] + ins, S.M2_INSERT_D)
+        body = body - cyl(x, y, S.BASE_T - 1, S.BASE_PAD[1], S.BASE_PAD[0] + 0.4)     # 底板のねじの台が入る所
     # 奥の壁: USB の口（XIAO の中心）と、その真下（子基板の下・子基板のボスの間）の電源スイッチの穴
     I = interior(half)
     d = I["db"]
@@ -681,15 +752,14 @@ def cup_seat(deg):
 
 
 def interior_margin(half, deg):
-    """体の中の物（子基板とその上の XIAO・電池の箱・トレイ）の隅が、殻の内面（底は底板の上面）から離れている最小の
-    距離（mm）。中の物は凸の箱・板で殻の内は凸なので、隅で見れば足りる。"""
+    """体の中の物（子基板とその上の XIAO・トレイ）の隅が、殻の内面（底は底板の上面）から離れている最小の距離（mm）。
+    中の物は凸の箱・板で殻の内は凸なので、隅で見れば足りる。電池は battery が置き場を探すときに同じ余裕で見る。"""
     eq = inner_planes(half, deg)
     I = interior(half)
     z0, z1, _ = I["tray"]
     poly = tray_outline(half)
-    d, b = I["db"], I["battery"]
+    d = I["db"]
     corners = {"db": [(x, y, z) for x in (d[0], d[3]) for y in (d[1], d[4]) for z in (d[2], d[5] + S.XIAO_H)],
-               "battery": [(x, y, z) for x in (b[0], b[3]) for y in (b[1], b[4]) for z in (b[2], b[5])],
                "tray": [(x, y, z) for x, y in poly for z in (z0, z1)]}
     return {k: round(float(min(-(eq[:, :3] @ desk_point(half, deg, c) + eq[:, 3]).max() for c in cs)), 2)
             for k, cs in corners.items()}
@@ -700,10 +770,17 @@ def interior_margin(half, deg):
 # ---------------------------------------------------------------------------
 
 def base_part(half, deg):
-    """底板: 体の机の上の外形（footprint）を BASE_T。殻の底のボスへ M2 で（頭は下からざぐりに沈める）。"""
+    """底板: 体の机の上の外形（footprint）を BASE_T。殻の底のボスへ M2 で（頭は下からざぐりに沈める）。電池の箱の受け
+    （BATT_CRADLE の低い壁）を上に立てる。底板を外すと電池の箱が一緒に出てくる（電池はそこで替える）。"""
     base = _prism(footprint(half, deg), S.BASE_T)
+    b = battery(half, deg)
+    t, gp = S.BATT_CRADLE[0], S.BATT_CRADLE_GAP
+    ring = box(b[0] - gp - t, b[1] - gp - t, S.BASE_T - EPS, b[3] + gp + t, b[4] + gp + t, S.BASE_T + S.BATT_CRADLE[1]) \
+        - box(b[0] - gp, b[1] - gp, S.BASE_T - 1, b[3] + gp, b[4] + gp, S.BASE_T + S.BATT_CRADLE[1] + 1)
+    base = base + ring
     for x, y in base_screws(half, deg):
-        base = base - cyl(x, y, -1, S.BASE_T + 1, S.M2_CLEAR_D) - cyl(x, y, -1, S.BASE_HEAD_SINK, S.TB_CBORE_D)
+        base = base + cyl(x, y, S.BASE_T - EPS, S.BASE_PAD[1], S.BASE_PAD[0])
+        base = base - cyl(x, y, -1, S.BASE_PAD[1] + 1, S.M2_CLEAR_D) - cyl(x, y, -1, S.BASE_HEAD_SINK, S.TB_CBORE_D)
     return base
 
 
@@ -714,9 +791,9 @@ def facts(half, deg):
     bb = outer(half, deg).bounding_box()
     I = interior(half)
     return dict(deg=deg, height=round(bb.max.Z, 1), width=round(bb.max.X - bb.min.X, 1), depth=round(bb.max.Y - bb.min.Y, 1),
-                plate_w_h=plate_dims(half), antenna_to_battery=round(antenna_to_battery(half), 2),
+                plate_w_h=plate_dims(half), antenna_to_battery=round(antenna_to_battery(half, deg), 2),
                 ffc_length=round(ffc_length(half), 1), ffc_x=round(ffc_x(half), 2),
-                battery=[round(v, 2) for v in I["battery"]], db=[round(v, 2) for v in I["db"]],
+                h_low=h_low(half, deg), battery=[round(v, 2) for v in battery(half, deg)], db=[round(v, 2) for v in I["db"]],
                 tray_mounts=I["mounts"])
 
 

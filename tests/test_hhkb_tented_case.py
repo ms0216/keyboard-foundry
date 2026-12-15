@@ -3,7 +3,7 @@
 生成した立体そのものを、外の事実と突き合わせる:
 - 本体基板の FFC の口の位置: HHKB の発注した板を KiCad で読んだ写し（tests/fixtures/hhkb_jdb.json）
 - 子基板の外形・穴・口・アンテナの禁止域: 発注する板のファイル（pcb/db.kicad_pcb）
-- 電池の箱: データシートと利用者の実測（spec.BATT_BOX）
+- 電池の箱: Keystone のカタログの図（spec.BATT_BOX）
 傾きは刷って試す組（SHELL_DEGS）の全部で見る。各検査の下に、値を壊すと落ちる検査を置く（CLAUDE.md 検証の作法 2）。
 """
 
@@ -28,7 +28,7 @@ JDB = json.loads((ROOT / "tests" / "fixtures" / "hhkb_jdb.json").read_text())["b
 TOUCH = 0.05        # 体積 mm³ 以下を「当たっていない」とみなす（面の接しの数値の揺れ）
 
 # 仮部品どうしでも当たってはいけない組（基板と裏の部品・トレイと載る物のように接して当然の組は入れない）
-MOCK_PAIRS = ({"battery", "db"}, {"ball", "cup"}, {"battery", "xiao"}, {"battery", "ffc"}, {"battery", "plug"},
+MOCK_PAIRS = ({"battery", "db"}, {"ball", "cup"}, {"ball", "battery"}, {"battery", "xiao"}, {"battery", "ffc"}, {"battery", "plug"},
               {"ffc", "plug"}, {"tray", "plug"}, {"tray", "ffc"}, {"tray", "xiao"},
               {"battery", "sockets"}, {"xiao", "sockets"}, {"db", "sockets"}, {"tray", "sockets"}, {"plug", "sockets"},
               {"cup", "pcb"}, {"cup", "sockets"}, {"cup", "battery"}, {"cup", "tray"}, {"cup", "db"}, {"cup", "plug"},
@@ -83,9 +83,9 @@ def test_the_interference_check_notices_a_boss_under_the_board(monkeypatch):
 
 @pytest.mark.slow
 def test_the_interference_check_notices_short_standoffs(monkeypatch):
-    monkeypatch.setattr(S, "TRAY_STANDOFF_L", 15.0)      # 電池の箱 16.8 が本体基板の下に入らない
-    bad = {k for k, v in overlaps("right", 35.0).items() if v > TOUCH}
-    assert ("sockets", "battery") in bad or ("battery", "sockets") in bad
+    monkeypatch.setattr(S, "TRAY_STANDOFF_L", 11.0)      # トレイの上面が子基板の下のプラグ（2.95）の高さに入る
+    bad = {frozenset(k) for k, v in overlaps("right", 35.0).items() if v > TOUCH}
+    assert {frozenset(("tray", "ffc")), frozenset(("tray", "plug")), frozenset(("tray", "db"))} & bad, bad
 
 
 def _ball_way_out(deg):
@@ -119,13 +119,14 @@ def test_the_lift_check_notices_a_tight_ball_opening(monkeypatch):
 @pytest.mark.parametrize("deg", DEGS)
 @pytest.mark.parametrize("half", HALVES)
 def test_the_inside_fits_in_the_shell(half, deg):
-    """子基板（XIAO の頂まで）・電池の箱・トレイの隅が、どの傾きでも殻の内面（底は底板の上面）の内。トレイは TRAY_TO_WALL。"""
+    """子基板（XIAO の頂まで）・トレイの隅が、どの傾きでも殻の内面（底は底板の上面）の内。トレイは TRAY_TO_WALL。
+    電池の箱は test_the_battery_lies_on_the_base_plate と battery の置き場の探し方が見る。"""
     m = g.interior_margin(half, deg)
-    assert m["db"] >= 0.5 and m["battery"] >= 0.5 and m["tray"] >= S.TRAY_TO_WALL - 1e-6, (half, deg, m)
+    assert m["db"] >= 0.5 and m["tray"] >= S.TRAY_TO_WALL - 1e-6, (half, deg, m)
 
 
 def test_the_fit_check_notices_a_shallow_shell(monkeypatch):
-    monkeypatch.setattr(S, "SHELL_DEPTH", 15.0)          # 壁がキーの面に直角な深さを、電池の箱の下面より浅く
+    monkeypatch.setattr(S, "SHELL_DEPTH", 8.0)           # 壁がキーの面に直角な深さを、子基板の下面より浅く
     assert min(g.interior_margin("right", 50.0).values()) < 0.5
 
 
@@ -175,16 +176,25 @@ def test_the_ffc_check_notices_a_short_cable(monkeypatch):
     assert any(g.ffc_length(h) > S.FFC_L for h in HALVES)
 
 
-def test_the_antenna_is_kept_away_from_the_battery():
-    """両方の半分で、アンテナの禁止域（板のファイルの ANTENNA_KEEPOUT）の縁から電池の箱まで 10mm 以上（上から見て）。"""
-    got = {h: round(g.antenna_to_battery(h), 2) for h in HALVES}
-    print("アンテナと電池:", got)
-    assert all(v >= S.ANTENNA_TO_BATTERY_MIN for v in got.values()), got
+@pytest.mark.parametrize("deg", DEGS)
+@pytest.mark.parametrize("half", HALVES)
+def test_the_antenna_is_kept_away_from_the_battery(half, deg):
+    """アンテナの禁止域（板のファイルの ANTENNA_KEEPOUT）の縁から電池の箱まで 10mm 以上（机の座標で）。"""
+    assert g.antenna_to_battery(half, deg) >= S.ANTENNA_TO_BATTERY_MIN
 
 
 def test_the_antenna_check_notices_a_battery_next_to_the_board(monkeypatch):
-    monkeypatch.setattr(S, "BATT_TO_DB", 0.0)
-    assert g.antenna_to_battery("right") < S.ANTENNA_TO_BATTERY_MIN
+    a = g.antenna_rect("right")
+    z = g.interior("right")["db"][5]
+    p = g.desk_point("right", 28.0, (a[0], a[1], z))
+    monkeypatch.setattr(g, "battery", lambda h, d: (p[0], p[1], p[2] - 5, p[0] + 10, p[1] + 10, p[2] - 1))
+    assert g.antenna_to_battery("right", 28.0) < S.ANTENNA_TO_BATTERY_MIN
+
+
+def test_the_battery_placement_keeps_the_antenna_rule(monkeypatch):
+    """電池の置き場を探すときにアンテナとの距離を見ている: 要件を 1 m にすると置けない。"""
+    monkeypatch.setattr(S, "ANTENNA_TO_BATTERY_MIN", 1000.0)
+    assert g.battery("right", 28.0) is None
 
 
 def test_the_antenna_is_read_from_the_board_file():
@@ -195,38 +205,37 @@ def test_the_antenna_is_read_from_the_board_file():
         assert abs((a[0] + a[2]) / 2 - g.xiao_x(h) + 1.8) < 0.05, (h, a, g.xiao_x(h))
 
 
-def test_the_daughterboard_and_the_battery_sit_side_by_side():
-    """電池と子基板は上から見て重ならず、子基板は内側の壁から DB_FROM_INNER_WALL 以上・XIAO の頂が天井（ソケットの下
-    FLOOR_CLEAR）の下・電池の箱がトレイの上で天井の下。"""
+def test_the_daughterboard_sits_under_the_ceiling():
+    """子基板は内側の壁から DB_FROM_INNER_WALL 以上・XIAO の頂が天井（ソケットの下 FLOOR_CLEAR）の下。"""
     for h in HALVES:
-        I = g.interior(h)
-        b, d = I["battery"], I["db"]
-        assert b[3] <= d[0] or d[3] <= b[0] or b[4] <= d[1] or d[4] <= b[1], (h, "電池と子基板が重なる")
+        d = g.interior(h)["db"]
         wi = g.plate_dims(h)[0] / 2 + S.CASE_GAP
         inner = wi - d[3] if h == "left" else d[0] + wi
         assert inner >= S.DB_FROM_INNER_WALL - 1e-6, (h, inner)
-        assert d[5] + S.XIAO_H <= g.CEIL + 1e-6 and b[5] <= g.CEIL + 1e-6, h
-        assert b[2] == pytest.approx(I["tray"][1]), h
+        assert d[5] + S.XIAO_H <= g.CEIL + 1e-6, h
 
 
-def test_the_layout_check_notices_a_battery_over_the_board(monkeypatch):
-    monkeypatch.setattr(S, "BATT_TO_DB", -10.0)
-    with pytest.raises(AssertionError, match="重なる"):
-        test_the_daughterboard_and_the_battery_sit_side_by_side()
+@pytest.mark.parametrize("deg", DEGS)
+@pytest.mark.parametrize("half", HALVES)
+def test_the_battery_lies_on_the_base_plate(half, deg):
+    """電池の箱は底板の上面に平らに載り、受けの中にあり、底板の外形の内。"""
+    b = g.battery(half, deg)
+    assert b is not None and b[2] == pytest.approx(S.BASE_T), (half, deg, b)
+    fp = np.array(g.footprint(half, deg))
+    assert fp[:, 0].min() < b[0] and b[3] < fp[:, 0].max() and fp[:, 1].min() < b[1] and b[4] < fp[:, 1].max()
 
 
-def test_the_fit_check_notices_a_wide_board(monkeypatch):
-    # 子基板が 30mm 広かったら、右の電池の箱が殻の外へ押し出される
-    real = g.db_board()
-    wide = {**real, "outline": (real["outline"][0] - 30.0, *real["outline"][1:])}
-    monkeypatch.setattr(g, "db_board", lambda path=None: wide)
+def test_the_battery_check_notices_a_box_that_does_not_fit(monkeypatch):
+    monkeypatch.setattr(S, "BATT_BOX", (300.0, 300.0, 16.0))
+    assert g.battery("right", 28.0) is None
+
+
+def test_the_fit_check_notices_a_board_through_the_back_wall(monkeypatch):
+    # 子基板を奥の壁へ 5 mm 押し込むと、殻の内に入らない
+    monkeypatch.setattr(S, "DB_USB_OUT", -5.0)
     with pytest.raises(AssertionError):
         test_the_inside_fits_in_the_shell("right", 28.0)
 
-
-# ---------------------------------------------------------------------------
-# 留め方: ボス・インサート・座が欠けていない
-# ---------------------------------------------------------------------------
 def _missing(body, solid):
     """solid のうち body に無い体積（mm³）。"""
     x = solid - body
@@ -251,10 +260,10 @@ def test_every_plate_boss_and_base_boss_is_whole(half, deg):
     assert not bad, (half, deg, "プレートのボス", bad)
     ins = S.TB_INSERT_L + S.TB_INSERT_EXTRA
     for x, y in g.base_screws(half, deg):
-        ring = g.cyl(x, y, S.BASE_T + 0.2, S.BASE_T + ins + 0.5, S.CASE_BOSS_D - 0.4) \
-            - g.cyl(x, y, S.BASE_T, S.BASE_T + ins + 1, S.M2_INSERT_D + 0.2)
+        ring = g.cyl(x, y, S.BASE_PAD[1] + 0.2, S.BASE_PAD[1] + ins + 0.5, S.CASE_BOSS_D - 0.4) \
+            - g.cyl(x, y, S.BASE_PAD[1], S.BASE_PAD[1] + ins + 1, S.M2_INSERT_D + 0.2)
         assert _missing(body, ring) < 0.5, (half, deg, "底板のボス", (x, y))
-        hole = g.cyl(x, y, S.BASE_T + 0.1, S.BASE_T + ins - 0.1, S.M2_INSERT_D - 0.2)
+        hole = g.cyl(x, y, S.BASE_PAD[1] + 0.1, S.BASE_PAD[1] + ins - 0.1, S.M2_INSERT_D - 0.2)
         assert (body & hole) is None or (body & hole).volume < TOUCH, (half, deg, "下穴が塞がる", (x, y))
 
 

@@ -36,9 +36,12 @@ def mocks(half, deg=S.TENT_DEG):
     out = {}
     out["pcb"] = g.box(-w / 2 + S.PCB_INSET_X, -h / 2 + S.PCB_INSET_Y, g.PCB_BOTTOM,
                        w / 2 - S.PCB_INSET_X, h / 2 - S.PCB_INSET_Y, g.PCB_TOP)
-    # 基板の裏に出る物（ソケット・FFC の口・締めネジの頭）。基板の外形いっぱいに見込む（大きい側）
-    out["sockets"] = g.box(-w / 2 + S.PCB_INSET_X, -h / 2 + S.PCB_INSET_Y, g.SOCKET_BOTTOM,
-                           w / 2 - S.PCB_INSET_X, h / 2 - S.PCB_INSET_Y, g.PCB_BOTTOM - g.EPS)
+    # 基板の裏に出る物（ソケット・裏の部品・締めネジの頭。gen_case.back_boxes）。深さはどれも SOCKET_DROP
+    socks = None
+    for a, b_, c, d in g.back_boxes(half):
+        b = g.box(a, b_, g.SOCKET_BOTTOM, c, d, g.PCB_BOTTOM - g.EPS)
+        socks = b if socks is None else socks + b
+    out["sockets"] = socks
     caps = None
     cz0, cz1 = S.KEYCAP_Z
     for (x, y), w_u in [(p, k.w_u) for p, k in zip(pos, keys)]:
@@ -47,7 +50,6 @@ def mocks(half, deg=S.TENT_DEG):
         caps = c if caps is None else caps + c
     out["caps"] = caps
     I = g.interior(half)
-    out["battery"] = g.box(*I["battery"])
     d = I["db"]
     out["db"] = g.box(*d)
     # XIAO（USB の出まで・奥の壁の内面の手前 0.05 で止める）。面実装: 板の上 XIAO_H
@@ -81,7 +83,9 @@ def mocks(half, deg=S.TENT_DEG):
             out[k] = loc * v
     out["cable"] = g.cable_part(half, deg)
     L = g.to_desk(half, deg)
-    return {k: L * v for k, v in out.items()}
+    out = {k: L * v for k, v in out.items()}
+    out["battery"] = g.box(*g.battery(half, deg))       # 電池は底板の上（机の座標）
+    return out
 
 
 def pod_mocks():
