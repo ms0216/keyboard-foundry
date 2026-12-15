@@ -25,7 +25,7 @@
 		};
 
 		/*
-		 * 左のダイヤル（HHKB の encoder-trial を写した）
+		 * 左のホイール（HHKB の encoder-trial を写した）
 		 *   回す          : マウスホイール（Mac の面は 1 刻み 4 段・Windows の面は 1 段）
 		 *   Fn + 回す     : Ctrl + ホイール（拡大縮小）
 		 * sensor-rotate は「押す → tap-ms 待つ → 離す」。&msc は 16ms ごとに「速さ × 16 / 1000」を出し、
@@ -83,7 +83,7 @@
 			           <&macro_param_1to2>, <&bt BT_SEL MACRO_PLACEHOLDER>,
 			           <&bt BT_CLR>, <&tog_off PAIR>;
 		};
-		/* Ctrl を押したままホイール 1 刻み（ダイヤルの Fn 面）。 */
+		/* Ctrl を押したままホイール 1 刻み（ホイールの Fn 面）。 */
 		ctrl_scrl_up: ctrl_scrl_up {
 			compatible = "zmk,behavior-macro";
 			#binding-cells = <0>;

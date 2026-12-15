@@ -76,7 +76,8 @@ def arc(half, phi):
 def current(half):
     """いまの部品の、親指が触れる所（体の座標）。"""
     if half == "left":
-        return {k: v for k, v in S.THUMB_POD["left"]["keys"].items()}
+        names = {"left_click": "左クリック", "wheel": "ホイール", "right_click": "右クリック"}
+        return {names[n]: g.pod_geom.place(n)[:2] for n in S.POD_ORDER}
     bx, by, _ = g.tb.P().center
     # 玉の頂（傾き 0 なのでプレートの法線の上＝中心の真上）と、親指が当たりそうな奥側 40° の所
     r = S.TB_BALL_D / 2

@@ -3,11 +3,11 @@
  *
  * - 最初の 61 個（left 27・right 34）は `python -m foundry.zmk hhkb_tented` が配列（layout.json）と
  *   spec.py の行列設定から作るものと 1 字違わない。HHKB 分割機の hhkb_split.dtsi の map とも同じ。
- * - 最後の 3 個は左の親指の島のクリック（spec.POD_KEYS の順）。行列ではなく XIAO の端子に直結で、
+ * - 最後の 3 個は左の左の翼のクリック（spec.POD_KEYS の順）。行列ではなく XIAO の端子に直結で、
  *   左の overlay の zmk,kscan-composite が行 5 の列 0..2 に置く。**61 個の後ろに置く**——途中に入れると
  *   右 34 の位置が全レイヤーでずれる。
  *
- * ⚠️ **生成器（foundry/zmk.py）は親指の島を知らない。**`python -m foundry.zmk hhkb_tented`
+ * ⚠️ **生成器（foundry/zmk.py）は左の翼を知らない。**`python -m foundry.zmk hhkb_tented`
  *    を走らせると、このファイルは 61 個に戻り、最後の 3 個が消える。そのときは
  *    tests/test_hhkb_tented_zmk.py と foundry.check_zmk_config（キーマップは 64 個）が赤になる。
  */
@@ -35,7 +35,7 @@
 			RC(1,13) RC(2,6) RC(2,7) RC(2,8) RC(2,9) RC(2,10) RC(2,11) RC(2,12)
 			RC(3,6) RC(3,7) RC(3,8) RC(3,9) RC(3,10) RC(3,11) RC(3,12) RC(4,6)
 			RC(4,9) RC(4,10)
-			/* 親指の島の 3 つ（spec.POD_KEYS の順。62〜64 個目）: 左クリック・右クリック・中クリック */
+			/* 左の翼の 3 つ（spec.POD_KEYS の順。62〜64 個目）: 左クリック・右クリック・中クリック */
 			RC(5,0) RC(5,1) RC(5,2)
 		>;
 	};

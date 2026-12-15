@@ -45,11 +45,14 @@ def mocks(half):
                            w / 2 - S.PCB_INSET_X, h / 2 - S.PCB_INSET_Y, g.PCB_TOP - S.PCB_T)
     caps = None
     cz0, cz1 = S.KEYCAP_Z
-    pod = S.THUMB_POD.get(half, {}).get("keys", {})
-    for (x, y), w_u in [(p, k.w_u) for p, k in zip(pos, keys)] + [(xy, 1.0) for n, xy in pod.items() if n != "dial"]:
+    for (x, y), w_u in [(p, k.w_u) for p, k in zip(pos, keys)]:
         cw = 19.05 * w_u - 1.0
         c = g.box(x - cw / 2, y - 9.0, cz0, x + cw / 2, y + 9.0, cz1)
         caps = c if caps is None else caps + c
+    if half == "left":     # 翼のクリック 2 個のキャップ（部品の向きに回す）
+        pg = g.pod_geom
+        for n in ("left_click", "right_click"):
+            caps = caps + pg.at(n, pg._box(-9.0, -9.0, cz0, 9.0, 9.0, cz1))
     out["caps"] = caps
     L = g.spine_layout(half)
     out["battery"] = g.box(*L["battery"])
@@ -79,39 +82,31 @@ def mocks(half):
     return out
 
 
-def socket_box(kx, ky, rot):
-    """Kailh のソケットの裏の張り出し（体の座標）。足跡の 2 つのパッドと 2 つのピンの筒を包む箱（KiCad の
-    足跡の座標で x −8.4〜7.2・y −6.8〜−0.5）を、スイッチの向き（0 / 180）で回す。"""
-    x0, x1, y0, y1 = -8.4, 7.2, -6.8, -0.5           # KiCad（y 下向き）
-    if rot == 180:
-        x0, x1, y0, y1 = -x1, -x0, -y1, -y0
-    elif rot != 0:
-        raise ValueError(rot)
-    return g.box(kx + x0, ky - y1, g.SOCKET_BOTTOM, kx + x1, ky - y0, g.PCB_TOP - S.PCB_T - g.EPS)
-
-
 def pod_mocks():
-    """左の親指の島の仮部品（体の座標）。値は spec の「左手の親指の島の基板」の節（図面・JST の資料から）。"""
+    """左の親指の翼の中の仮部品（体の座標）。置き方は pod_geom（親指の弧の上）、寸法は spec の翼の節
+    （ALPS の EC10E の図・JST の資料・Kailh の足跡から）。"""
     pg = g.pod_geom
-    keys = S.THUMB_POD["left"]["keys"]
-    x0, y0, x1, y1 = S.POD_PCB
     pb = g.PCB_TOP - S.PCB_T
-    out = {"pod_pcb": g.box(x0, y0, pb, x1, y1, g.PCB_TOP)}
+    out = {"pod_pcb": pg.prism(pg.outline(), pb, g.PCB_TOP) - pg.at("wheel", pg._box(*pg.wheel_cut()[:2], pb - 1,
+                                                                                         *pg.wheel_cut()[2:], g.PCB_TOP + 1))}
     socks = sw = None
     for name in ("left_click", "right_click"):
-        kx, ky = keys[name]
-        sb = socket_box(kx, ky, S.POD_SWITCH_ROT[name])
+        # Kailh のソケットの裏の張り出し: 足跡の 2 つのパッドと 2 つのピンの筒を包む箱（KiCad の足跡の x −8.4〜7.2・
+        # y −6.8〜−0.5。KiCad は y 下向きなので体の局所では y 0.5〜6.8）
+        sb = pg.at(name, pg._box(-8.4, 0.5, g.SOCKET_BOTTOM, 7.2, 6.8, pb - g.EPS))
         socks = sb if socks is None else socks + sb
         # スイッチの胴（天板の下面から基板の上面まで・開口 14.0 より 0.1 小さく見込む）
-        b = g.box(kx - 6.95, ky - 6.95, g.PCB_TOP + g.EPS, kx + 6.95, ky + 6.95, g.PLATE_BOTTOM - g.EPS)
+        b = pg.at(name, pg._box(-6.95, -6.95, g.PCB_TOP + g.EPS, 6.95, 6.95, -S.POD_TOP_T - g.EPS))
         sw = b if sw is None else sw + b
     out["pod_sockets"], out["pod_switches"] = socks, sw
-    out["encoder"] = pg.encoder(keys["dial"])
-    out["knob"] = pg.knob(keys["dial"])
+    out["encoder"] = pg.encoder()
+    out["wheel"] = pg.wheel()
+    out["plunger"] = pg.plunger()
+    out["mid_switch"] = pg.mid_switch()
     out["pod_conn"] = pg.header()
     out["pod_plug"] = pg.plug()
     heads = None
-    for x, y in S.POD_HOLES:      # 基板の裏のネジの頭（M2 なべ φ3.8・高さ 1.6）
+    for x, y in pg.holes():      # 基板の裏のネジの頭（M2 なべ φ3.8・高さ 1.6）
         c = g.cyl(x, y, pb - 1.6, pb - g.EPS, 3.8)
         heads = c if heads is None else heads + c
     out["pod_screws"] = heads
@@ -122,7 +117,7 @@ def pod_mocks():
 COLORS = {"body": "#3b3f46", "wing": "#5c6bc0", "plate": "#9aa3ad", "lid": "#555b63", "tent": "#c8b38a", "pcb": "#2e7d32", "sockets": "#7cb342",
           "caps": "#e8e4da", "battery": "#d84315", "db": "#1565c0", "ball": "#b0bec5", "cup": "#7e57c2", "palm": "#a1887f", "xiao": "#0d47a1",
           "ffc": "#ff8f00", "pod_pcb": "#2e7d32", "pod_sockets": "#7cb342", "pod_switches": "#bdbdbd",
-          "encoder": "#455a64", "knob": "#212121", "pod_conn": "#fafafa", "pod_plug": "#fff176", "pod_screws": "#9e9e9e",
+          "encoder": "#455a64", "wheel": "#212121", "plunger": "#ef6c00", "mid_switch": "#fafafa", "wing_lid": "#5c6bc0", "pod_conn": "#fafafa", "pod_plug": "#fff176", "pod_screws": "#9e9e9e",
           "cable": "#e53935", "plug": "#f06292"}
 
 
@@ -143,6 +138,8 @@ def scene(deg, gap=40.0):
         parts = {"body": g.body_part(half), "plate": g.plate_part(half), "lid": g.lid_part(half), **mocks(half)}
         if half == "right":
             parts["wing"] = g.tb_wing()
+        else:
+            parts["wing"], parts["wing_lid"] = g.pod_wing(), g.pod_lid()
         for name, p in parts.items():
             meshes[f"{half}_{name}"] = tmesh(Pos(shift, 0, 0) * (L * p), tmp / f"{half}_{name}.stl")
         meshes[f"{half}_tent"] = tmesh(Pos(shift, 0, 0) * g.tent_part(half, deg), tmp / f"{half}_tent.stl")
@@ -179,13 +176,14 @@ def section(meshes, y, path, title):
     ax.axhline(0, color="k", lw=0.8)
     ax.autoscale()
     for kind, c in COLORS.items():
-        ax.plot([], [], color=c, lw=3, label={"body": "体", "wing": "玉の受けの翼", "plate": "プレート", "lid": "コブの蓋", "tent": "テントの台",
+        ax.plot([], [], color=c, lw=3, label={"body": "体", "wing": "翼（玉の受け・クリック）", "plate": "プレート", "lid": "コブの蓋", "tent": "テントの台",
                                                "pcb": "本体基板", "sockets": "基板の裏の部品", "caps": "キーキャップ", "battery": "電池",
                                                "db": "子基板", "ball": "玉", "cup": "玉の受け", "palm": "手のひらの台",
                                                "xiao": "XIAO", "ffc": "FFC",
-                                               "pod_pcb": "島の基板", "pod_sockets": "島のソケット", "pod_switches": "クリックの胴",
-                                               "encoder": "ダイヤル", "knob": "つまみ", "pod_conn": "島の口", "pod_plug": "線の差し込み側",
-                                               "pod_screws": "島のネジ", "cable": "線（島・センサー）", "plug": "付属品の線"}[kind])
+                                               "pod_pcb": "翼の基板", "pod_sockets": "翼のソケット", "pod_switches": "クリックの胴",
+                                               "encoder": "ホイールのエンコーダ", "wheel": "ホイール", "plunger": "中クリックの押し棒",
+                                               "mid_switch": "中クリックのタクト", "wing_lid": "翼の蓋",
+                                               "pod_conn": "翼の口", "pod_plug": "線の差し込み側", "pod_screws": "翼のネジ", "cable": "線（翼・センサー）", "plug": "付属品の線"}[kind])
     ax.legend(loc="upper left", fontsize=8, ncol=9)
     ax.set_aspect("equal")
     ax.set_title(title)
@@ -211,7 +209,7 @@ def main():
     plt.close(fig)
     print("描いた", p)
     for y, what in ((0.0, "ホーム段"), (g.tb.P().center[1], "玉の中心"), (70.0, "奥のコブ"), (-150.0, "手のひらの台"),
-                    (-67.0, "親指の島のキー"), (-59.0, "親指の島の口"), (50.35, "本体基板の奥の縁と棚の間・線の道")):
+                    (round(g.pod_geom.place("wheel")[1]), "左のホイール"), (round(g.pod_geom.conn()[1]), "左の翼の口"), (50.35, "本体基板の奥の縁と棚の間・線の道")):
         p = OUT / f"section_{int(deg)}_y{int(y)}.png"
         section(meshes, y, p, f"断面 y = {y:g}（{what}）・テント {deg:g}°")
         print("描いた", p)

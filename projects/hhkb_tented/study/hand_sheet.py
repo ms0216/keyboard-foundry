@@ -1,4 +1,4 @@
-"""手を置いて確かめる原寸の紙（A4 縦・左右 1 枚ずつ）。玉と親指の島の位置を、体を刷る前に確かめる。
+"""手を置いて確かめる原寸の紙（A4 縦・左右 1 枚ずつ）。玉と左の翼の位置を、体を刷る前に確かめる。
 
     .venv/bin/python3 projects/hhkb_tented/study/hand_sheet.py   → build/hhkb_tented/hand_sheet_{left,right}.pdf
 
@@ -13,7 +13,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt                       # noqa: E402
-from matplotlib.patches import Circle, Rectangle     # noqa: E402
+from matplotlib.patches import Circle, Polygon, Rectangle   # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import gen_case as g                                  # noqa: E402
@@ -51,14 +51,16 @@ def sheet(half):
         ax.plot([bx], [by], "+", color="#a07800", ms=10)
         ax.text(bx, by - 4, f"玉 φ{S.TB_BALL_D:g}\n中心 ({bx:g}, {by:g})", ha="center", va="top", fontsize=7)
     else:
-        for name, (kx, ky) in S.THUMB_POD["left"]["keys"].items():
-            if name == "dial":
-                ax.add_patch(Circle((kx, ky), 7.0, fill=True, fc="#fff3c4", ec="#a07800"))
-                ax.text(kx, ky - 9, "ダイヤル", ha="center", va="top", fontsize=7)
+        pg = g.pod_geom          # 左の翼: 親指の弧の上に左クリック・ホイール・右クリック（部品の向きに回す）
+        for name in S.POD_ORDER:
+            kx, ky, _ = pg.place(name)
+            if name == "wheel":
+                hw, hl = S.WHEEL_W / 2, pg.wheel_r()
+                poly, label = pg.rect(name, -hw, -hl, hw, hl), "ホイール"
             else:
-                ax.add_patch(Rectangle((kx - 9, ky - 9), 18, 18, fill=True, fc="#fff3c4", ec="#a07800"))
-                ax.text(kx, ky - 11, {"left_click": "左クリック", "right_click": "右クリック"}[name],
-                        ha="center", va="top", fontsize=7)
+                poly, label = pg.rect(name, -9, -9, 9, 9), {"left_click": "左クリック", "right_click": "右クリック"}[name]
+            ax.add_patch(Polygon(poly, closed=True, fill=True, fc="#fff3c4", ec="#a07800"))
+            ax.text(kx, ky - 12, label, ha="center", va="top", fontsize=7)
     # 物差し 100mm（刷ったら定規で測る）
     sx, sy = cx - 50, cy - A4[1] / 2 + 12
     ax.plot([sx, sx + 100], [sy, sy], color="k", lw=1.2)
@@ -67,7 +69,7 @@ def sheet(half):
     ax.text(sx + 50, sy + 3, "100mm（倍率 100% で刷り、定規で測ってから使う）", ha="center", fontsize=8)
     ax.text(cx, cy + A4[1] / 2 - 8,
             f"hhkb_tented {'左' if half == 'left' else '右'}手・原寸（プレートの面に沿った長さ）\n"
-            "手をホーム段に置き、親指が" + ("玉の頂に楽に乗るか" if half == "right" else "クリックとダイヤルに楽に届くか") + "を見る",
+            "手をホーム段に置き、親指が" + ("玉の頂に楽に乗るか" if half == "right" else "クリックとホイールに楽に届くか") + "を見る",
             ha="center", va="top", fontsize=9)
     out = g.BUILD / "hhkb_tented" / f"hand_sheet_{half}.pdf"
     fig.savefig(out)

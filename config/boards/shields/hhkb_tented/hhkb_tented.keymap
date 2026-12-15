@@ -2,17 +2,17 @@
  * hhkb_tented のキーマップ。HHKB 分割機の hhkb_split.keymap（HHKB Professional HYBRID Type-S の
  * 配列と Fn 面を PFU の取扱説明書 P3PC-6641-05 と照合して移したもの）を写し、次を変えた:
  *
- *   - 親指の島の 3 つ（62〜64 個目・XIAO の端子に直結）: 左クリック・右クリック（押したままで SCROLL 層）・中クリック
- *     （ダイヤルの押し込み）。並びは hhkb_tented-transform.dtsi の最後の 3 個＝spec.POD_KEYS の順
+ *   - 左の翼の 3 つ（62〜64 個目・XIAO の端子に直結）: 左クリック・右クリック（押したままで SCROLL 層）・中クリック
+ *     （ホイールの押し込み）。並びは hhkb_tented-transform.dtsi の最後の 3 個＝spec.POD_KEYS の順
  *   - SCROLL 層（9）: 右のトラックボールがスクロールになる（末尾の &trackball_listener）
  *   - 外したもの: 右のスティックの押し込み（63 個目）・スティックの中心の取り直し（SYS の C）・
  *     左 Ctrl の「スティックだけ遅く」（STK_SLOW 層と ctrl_slow）。この機種にスティックは無い
  *
- * 並び順は「左 27 → 右 34 → 親指の島 3」で、各半分は上段左から。transform の map と一対一。
+ * 並び順は「左 27 → 右 34 → 左の翼 3」で、各半分は上段左から。transform の map と一対一。
  *   左 27:  Esc 1 2 3 4 5 / Tab Q W E R T / Ctrl A S D F G / Shift Z X C V B / Alt Meta L-Space
  *   右 34:  6 7 8 9 0 - = \ ` / Y U I O P [ ] Del / H J K L ; ' Enter / N M , . / Shift Fn /
  *           R-Space Meta Alt
- *   親指の島: 左クリック 右クリック 中クリック
+ *   左の翼: 左クリック 右クリック 中クリック
  *
  * **SCROLL 層へは「右クリックのキーを押したまま」で入る。**選んだ理由:
  *   - 玉は右手、クリックは左手（spec.POD_PINS の注記）。スクロールの間も右手は玉の上にあるので、
@@ -39,7 +39,7 @@
 /* マウスキーの最高速（ZMK 既定は 600 / 10 で遅すぎた。HHKB）。pointing.h より前に置く。 */
 #define ZMK_POINTING_DEFAULT_MOVE_VAL 1800
 #define ZMK_POINTING_DEFAULT_SCRL_VAL 30
-/* ダイヤル 1 刻みぶんの速さ。16ms × ENC_SCRL / 1000 ≧ 1 でなければ何も出ない（HHKB）。 */
+/* ホイール 1 刻みぶんの速さ。16ms × ENC_SCRL / 1000 ≧ 1 でなければ何も出ない（HHKB）。 */
 #define ENC_SCRL 70
 /* Mac の面だけ 1 刻み = 4 段（macOS はホイール 1 段を数ピクセルしか動かさない。HHKB で実機確認）。 */
 #define ENC_SCRL_MAC 260
@@ -107,7 +107,7 @@
 			&kp H  &kp J  &kp K  &kp L  &kp SEMI  &kp SQT   &kp RET
 			&kp N  &kp M  &kp COMMA &kp DOT &kp SLASH &kp RSHFT &mo FN
 			&kp SPACE  &kp RGUI  &kp RALT
-			/* --- 親指の島 3: 左クリック・右クリック（押したままで SCROLL）・中クリック --- */
+			/* --- 左の翼 3: 左クリック・右クリック（押したままで SCROLL）・中クリック --- */
 			&mkp LCLK  &rclk_scrl SCROLL RCLK  &mkp MCLK
 			>;
 			sensor-bindings = <&scroll_enc_mac>;
@@ -128,7 +128,7 @@
 			&kp H  &kp J  &kp K  &kp L  &kp SEMI  &kp SQT   &kp RET
 			&kp N  &kp M  &kp COMMA &kp DOT &kp SLASH &kp RSHFT &mo FN
 			&kp SPACE  &kp RALT  &kp RGUI
-			/* --- 親指の島 3 --- */
+			/* --- 左の翼 3 --- */
 			&mkp LCLK  &rclk_scrl SCROLL RCLK  &mkp MCLK
 			>;
 			sensor-bindings = <&scroll_enc>;
@@ -149,7 +149,7 @@
 			&kp KP_MULTIPLY &kp KP_DIVIDE &kp HOME &kp PG_UP &kp LEFT  &kp RIGHT &trans
 			&kp KP_PLUS &kp KP_MINUS &kp END &kp PG_DN &kp DOWN &trans &trans
 			&trans &kp C_STOP &trans
-			/* --- 親指の島 3（クリックは下の層のまま） --- */
+			/* --- 左の翼 3（クリックは下の層のまま） --- */
 			&trans &trans &trans
 			>;
 			sensor-bindings = <&ctrl_scroll_enc>;
@@ -179,7 +179,7 @@
 			&none &none &none &msc SCRL_UP &mmv MOVE_LEFT &mmv MOVE_RIGHT &none
 			&none &to BASE_MAC &none &msc SCRL_DOWN &mmv MOVE_DOWN &mo SLOW &trans
 			&mkp RCLK &none &none
-			/* --- 親指の島 3 --- */
+			/* --- 左の翼 3 --- */
 			&trans &trans &trans
 			>;
 		};
@@ -199,7 +199,7 @@
 			&trans &trans &trans &trans &trans &trans &trans
 			&trans &trans &trans &trans &trans &trans &trans
 			&trans &trans &trans
-			/* --- 親指の島 3 --- */
+			/* --- 左の翼 3 --- */
 			&trans &trans &trans
 			>;
 		};
@@ -219,7 +219,7 @@
 			&trans &trans &trans &trans &trans &trans &trans
 			&trans &trans &trans &trans &trans &trans &trans
 			&trans &trans &trans
-			/* --- 親指の島 3 --- */
+			/* --- 左の翼 3 --- */
 			&trans &trans &trans
 			>;
 		};
@@ -239,7 +239,7 @@
 			&trans &trans &trans &trans &trans &trans &trans
 			&trans &trans &trans &trans &trans &trans &trans
 			&trans &trans &trans
-			/* --- 親指の島 3 --- */
+			/* --- 左の翼 3 --- */
 			&trans &trans &trans
 			>;
 		};
@@ -259,7 +259,7 @@
 			&none &none &none &none &none &none &none
 			&none &none &none &none &none &none &none
 			&none &none &none
-			/* --- 親指の島 3 --- */
+			/* --- 左の翼 3 --- */
 			&none &none &none
 			>;
 		};
@@ -279,7 +279,7 @@
 			&trans &trans &trans &trans &trans &trans &trans
 			&trans &trans &trans &trans &trans &trans &trans
 			&trans &trans &trans
-			/* --- 親指の島 3 --- */
+			/* --- 左の翼 3 --- */
 			&trans &trans &trans
 			>;
 		};
@@ -299,7 +299,7 @@
 			&trans &trans &trans &trans &trans &trans &trans
 			&trans &trans &trans &trans &trans &trans &trans
 			&trans &trans &trans
-			/* --- 親指の島 3 --- */
+			/* --- 左の翼 3 --- */
 			&trans &trans &trans
 			>;
 		};

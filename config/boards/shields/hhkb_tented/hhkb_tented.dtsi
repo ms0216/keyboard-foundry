@@ -4,18 +4,18 @@
  * **本体基板は HHKB 分割機で発注した板そのもの**なので、キーの読み取り（行は XIAO に直結・列は
  * 74LVC595 を SPI で駆動）・電池の測り方は HHKB の hhkb_split.dtsi を写した
  * （../2608042258_HHKB_devided/config/boards/shields/hhkb_split/。HHKB で実機確認済み）。
- * 足したのは 3 つ: 左のダイヤル（エンコーダ）、右のトラックボールを左へ送る口（input-split）、
+ * 足したのは 3 つ: 左のホイール（エンコーダ）、右のトラックボールを左へ送る口（input-split）、
  * 左でそれを受けてマウスとして出す口（input-listener）。
  *
  * ピン（XIAO nRF52840 Plus の D0..D10。役目は左右とも HHKB と同じ。行の並びだけ左右で違う）
  *   D0        電池電圧（1MΩ + 1MΩ の分圧・AIN0）
  *   D1,D2,D3,D5,D6  行 0..4（並びは左右の overlay の row-gpios が正。spec.ZMK["pins"] と同じ）
- *   D4        子基板の 7 ピンの口の 3 番。左: ダイヤルの A 相／右: トラックボールの MISO（FFC へは出さない）
+ *   D4        子基板の 7 ピンの口の 3 番。左: ホイールの A 相／右: トラックボールの MISO（FFC へは出さない）
  *   D7        595 の CS（ラッチ）
  *   D8 / D10  595 の SPI の SCK / MOSI（xiao_spi = spi2）
  *   D9        使わない（HHKB の SPARE2。FFC の 6 番へ出るが本体基板では露出ビアで終わる）
  * **左右とも XIAO nRF52840 Plus**（同じ子基板。決定記録 2026-12-14-daughterboard）。増えた端子は子基板の
- * 7 ピンの口へ出る（spec.ACC_PORT）: 右はトラックボールの専用の SPI（spi0）、左は親指の島（ダイヤル・クリック 3 つ）。
+ * 7 ピンの口へ出る（spec.ACC_PORT）: 右はトラックボールの専用の SPI（spi0）、左は左の翼（ホイール・クリック 3 つ）。
  */
 
 #include <dt-bindings/zmk/matrix_transform.h>
@@ -39,18 +39,19 @@
 	};
 
 	/*
-	 * 左のダイヤル: 秋月 105770（EC12PL・24 クリック / 24 パルス）。親指の島の基板から子基板の 7 ピンの口へ:
+	 * 左のホイール: ALPS EC10E1220501（24 クリック / 12 パルス・横向き・中空の軸）。左の翼の基板から子基板の 7 ピンの口へ:
 	 * A 相 = 口の 3 番 = D4（P0.04）・B 相 = 口の 4 番 = D11（P0.15）。値の出所は spec.ENCODER。
-	 * **止まっている間に電流を流さない読み方**（foundry,encoder-gated・firmware/drivers/encoder_gated.c。
-	 * HHKB の実機で動いた B 案）: A は内蔵のプルアップで引き（クリックで止まった位置で必ず開いている相）、
-	 * B は読む瞬間だけドライバが引く。ZMK 標準の alps,ec11 は B が閉じた位置で止まると約 29µA 流れ続ける。
+	 * 12 パルスで 24 クリックなので、止まった位置で両相とも閉じていることがある（片相だけ引く foundry,encoder-gated は
+	 * 使えない）。**引き上げは翼の基板の 1MΩ（R_ENC_A/B）**: 両相が閉じて止まっても 3.3µA × 2。内蔵の引き上げ（約 13k）
+	 * は使わない（閉じて止まると 0.25mA × 2 流れ続ける）。1nF（C_ENC_A/B）と 1MΩ の立ち上がり（0.7VDD まで約 1.2ms）は
+	 * 毎秒 10 回転（端の間隔 約 2ms）まで間に合う。steps = 12 パルス × 4 端 = 48。
 	 * 右では status を okay にしない（右の D4 はトラックボールの MISO・D11 は SCK）。
 	 */
 	left_encoder: left_encoder {
-		compatible = "foundry,encoder-gated";
-		a-gpios = <&gpio0 4 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
-		b-gpios = <&gpio0 15 GPIO_ACTIVE_LOW>;
-		steps = <24>;
+		compatible = "alps,ec11";
+		a-gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>;
+		b-gpios = <&gpio0 15 GPIO_ACTIVE_HIGH>;
+		steps = <48>;
 		status = "disabled";
 	};
 

@@ -2,10 +2,10 @@
  * hhkb_tented 左半分。分割の中央側（セントラル）。本体基板は HHKB の左のまま、子基板は左右共通の新しい板
  * （XIAO nRF52840 **Plus**・決定記録 docs/decisions/2026-12-14-daughterboard.md）。
  *
- * 27 キー（行列）＋親指の島の 3 つ（左・右・中クリック。XIAO の端子に直結）＋ダイヤル。
+ * 27 キー（行列）＋左の翼の 3 つ（左・右・中クリック。XIAO の端子に直結）＋ホイール。
  * 列は 595 の出力 0..5（6・7 は空き）。行・列は HHKB の hhkb_split_left.overlay と同じ
  * （spec.ZMK["pins"]["left"] が出所。tests/test_hhkb_tented_zmk.py が突き合わせる）。
- * 親指の島の端子は spec.ACC_PORT / POD_PINS / POD_KEYS が出所（子基板の 7 ピンの口の 5〜7 番）。
+ * 左の翼の端子は spec.ACC_PORT / POD_PINS / POD_KEYS が出所（子基板の 7 ピンの口の 5〜7 番）。
  * 右から届くトラックボールの動きを、ここでマウスとして出す。
  */
 
@@ -36,9 +36,9 @@
 	};
 
 	/*
-	 * 親指の島のクリック 3 つ。押すと GND に落ちる。XIAO の内蔵のプルアップで引く（押していない間は電流 0）。
+	 * 左の翼のクリック 3 つ。押すと GND に落ちる。XIAO の内蔵のプルアップで引く（押していない間は電流 0）。
 	 * 並び順が列番号（spec.POD_KEYS の順）: 左クリック = 口の 6 番 = D19（P1.07）・右クリック = 7 番 = D18
-	 * （P1.05）・中クリック（ダイヤルの押し込み）= 5 番 = D13（P1.01）。割り込みで起きる（常時走査しない）。
+	 * （P1.05）・中クリック（ホイールの押し込み）= 5 番 = D13（P1.01）。割り込みで起きる（常時走査しない）。
 	 */
 	kscan_pod: kscan_pod {
 		compatible = "zmk,kscan-gpio-direct";
@@ -51,8 +51,8 @@
 	};
 
 	/*
-	 * 行列（27 キー）と親指の島（3 つ）を 1 つの読み取りにまとめる（ZMK の zmk,kscan-composite）。
-	 * 島は行 5 の列 0..2（transform の最後の 3 つ）。寝かせるとき・起こすときは、まとめ役が子の
+	 * 行列（27 キー）と左の翼（3 つ）を 1 つの読み取りにまとめる（ZMK の zmk,kscan-composite）。
+	 * 翼のクリックは行 5 の列 0..2（transform の最後の 3 つ）。寝かせるとき・起こすときは、まとめ役が子の
 	 * wakeup を入れ替える（zmk の app/module/drivers/kscan/kscan_composite.c）ので、子にも wakeup-source。
 	 */
 	kscan_left: kscan_left {
@@ -72,7 +72,7 @@
 	};
 };
 
-/* ダイヤルは左だけ（定義は hhkb_tented.dtsi）。 */
+/* ホイールは左だけ（定義は hhkb_tented.dtsi）。 */
 &left_encoder {
 	status = "okay";
 };
@@ -84,7 +84,7 @@
 
 /*
  * i2c1（xiao_i2c）を止める。ボード定義（xiao_ble_common.dtsi）は i2c1 を status "okay" で持ち、
- * その pinctrl が SDA = P0.04（D4 = ダイヤル A 相）・SCL = P0.05（D5 = 行 4）を掴む。I2C は使わない。
+ * その pinctrl が SDA = P0.04（D4 = ホイール A 相）・SCL = P0.05（D5 = 行 4）を掴む。I2C は使わない。
  * foundry/check_zmk_config.py がこの行を見る。
  */
 &xiao_i2c {

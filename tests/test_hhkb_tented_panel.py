@@ -1,4 +1,4 @@
-"""子基板と親指の島の基板の面付け（pcb/panel_db_pod.kicad_pcb・tools/panelize.py・決定記録 2026-12-14-co-order）。
+"""子基板と左の翼の基板の面付け（pcb/panel_db_pod.kicad_pcb・tools/panelize.py・決定記録 2026-12-14-co-order）。
 
 発注するのは面付けした板。だから「面付けした板が、検査を通した 2 枚そのものか」と「桟が口の前に無いか」を見る。
 """
@@ -50,7 +50,8 @@ def test_the_panel_orders_exactly_the_parts_of_the_two_boards(panel):
     for s in SOURCES:
         want.update(ordered(footprints(s.read_text())))
     assert ordered(panel) == want
-    assert len(want) == 10       # 子基板 6・島 4（Fabrication Toolkit の CPL で数えた。2026-12-14）
+    # 子基板 6・翼 7（ソケット 2・J_POD・1MΩ 2・1nF 2。エンコーダと中クリックのタクトは手ではんだ）（2026-12-15）
+    assert len(want) == 13
 
 
 def test_each_board_sits_in_the_panel_as_it_was_checked(panel):
@@ -85,22 +86,46 @@ def only_side_edges(lines):
     return all(max(x for x, _ in pts) - min(x for x, _ in pts) < 0.01 for pts in lines.values())
 
 
-def test_tabs_are_only_on_the_left_and_right_edges(panel):
-    """口（J_ACC・FFC・J_POD・XIAO の USB）は上下の縁にある。桟の跡が口の前に残るとプラグが奥まで入らない。"""
+def db_lines(panel, lines):
+    """子基板の切れ目だけ（翼の基板は多角形で、桟が斜めの縁にも付く）。切れ目の真ん中に一番近い部品がどちらの板の物か。"""
+    db = set(footprints(SOURCES[0].read_text())) - {r for r in panel if re.fullmatch(r"H\d+(_\d+)?", r)}
+    pod = set(footprints(SOURCES[1].read_text())) - {r for r in panel if re.fullmatch(r"H\d+(_\d+)?", r)}
+
+    def near(pts, refs):
+        cx, cy = sum(x for x, _ in pts) / len(pts), sum(y for _, y in pts) / len(pts)
+        return min((panel[r]["x"] - cx) ** 2 + (panel[r]["y"] - cy) ** 2 for r in refs)
+    return {k: v for k, v in lines.items() if near(v, db) < near(v, pod)}
+
+
+def nearest_bite(panel, lines, ref):
+    x, y = panel[ref]["x"], panel[ref]["y"]
+    return min(((px - x) ** 2 + (py - y) ** 2) ** 0.5 for pts in lines.values() for px, py in pts)
+
+
+def test_tabs_are_off_every_mouth(panel):
+    """子基板の口（J_ACC・FFC・XIAO の USB）は上下の縁にある → 子基板の桟は左右の縁だけ。翼の J_POD の口は外形から
+    6.2mm 内（プラグは基板の下に収まる）→ 桟がプラグの長さ（5）＋口の半分の奥行より近くに無い。
+    桟の跡が口の前に残るとプラグが奥まで入らない。"""
     lines = bite_lines(panel)
     assert len(lines) >= 8, lines.keys()
-    assert only_side_edges(lines)
-    for r in MOUTHS:
+    dbl = db_lines(panel, lines)
+    assert len(dbl) >= 4 and only_side_edges(dbl)
+    for r in ("J_ACC", "J_MAIN", "U_MCU"):
         assert panel[r]["rot"] in (0.0, 90.0, 180.0, 270.0)
     # 口は上下を向く: FFC・JST は 0/180、XIAO（USB が板の縦の端）は 90
-    assert {panel[r]["rot"] for r in ("J_ACC", "J_MAIN", "J_POD")} <= {0.0, 180.0}
+    assert {panel[r]["rot"] for r in ("J_ACC", "J_MAIN")} <= {0.0, 180.0}
     assert panel["U_MCU"]["rot"] in (90.0, 270.0)
+    assert nearest_bite(panel, lines, "J_POD") >= 5.0 + 4.25 / 2
 
 
-def test_the_edge_check_notices_a_tab_on_a_top_edge(panel):
+def test_the_edge_check_notices_a_tab_on_a_top_edge_or_by_the_pod_mouth(panel):
     lines = bite_lines(panel)
-    lines["999"] = [(10.0, 5.0), (10.8, 5.0), (11.6, 5.0)]
-    assert not only_side_edges(lines)
+    x, y = panel["J_ACC"]["x"], panel["J_ACC"]["y"]
+    lines["999"] = [(x, y + 5.0), (x + 0.8, y + 5.0), (x + 1.6, y + 5.0)]
+    assert not only_side_edges(db_lines(panel, lines))
+    x, y = panel["J_POD"]["x"], panel["J_POD"]["y"]
+    lines["998"] = [(x - 4.0, y)]
+    assert nearest_bite(panel, lines, "J_POD") < 5.0 + 4.25 / 2
 
 
 @pytest.fixture(scope="module")
@@ -115,7 +140,7 @@ def drc_record(tmp_path_factory):
 
 
 def test_the_panel_has_no_drc_violation(drc_record):
-    """違反 0・未配線 0。警告はミシン目の穴どうし（0.3mm・わざと）と、島の Kailh の足跡の 2 件（元の板と同じ）だけ。"""
+    """違反 0・未配線 0。警告はミシン目の穴どうし（0.3mm・わざと）と、翼の Kailh の足跡の 2 件（元の板と同じ）だけ。"""
     print("DRC 警告の内訳:", drc_record["warning_kinds"])
     assert drc_record["violations"] == 0, drc_record["details"]
     assert drc_record["unconnected"] == 0

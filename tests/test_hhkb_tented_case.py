@@ -28,12 +28,17 @@ TOUCH = 0.05        # 体積 mm³ 以下を「当たっていない」とみな�
 
 # 仮部品どうしでも当たってはいけない組（基板と裏の部品のように接して当然の組は入れない）
 MOCK_PAIRS = ({"battery", "db"}, {"ball", "cup"}, {"battery", "xiao"}, {"battery", "ffc"},
-              # 親指の島: 差し込む側・口とソケット・ネジの頭、エンコーダとスイッチの胴・柱、線と本体基板の裏
+              # 左の翼: 差し込む側・口とソケット・ネジの頭、エンコーダ・ホイール・押し棒・タクトとスイッチの胴・ソケット・
+              # ネジの頭、線と本体基板の裏
               {"pod_plug", "pod_sockets"}, {"pod_plug", "pod_screws"}, {"pod_conn", "pod_sockets"},
               {"pod_conn", "pod_screws"}, {"encoder", "pod_switches"}, {"encoder", "pod_screws"},
-              {"encoder", "pod_sockets"}, {"cable", "sockets"}, {"cable", "ffc"}, {"cable", "db"},
+              {"encoder", "pod_sockets"}, {"wheel", "pod_switches"}, {"wheel", "pod_screws"}, {"wheel", "pod_pcb"},
+              {"wheel", "pod_sockets"}, {"plunger", "pod_switches"}, {"plunger", "encoder"},
+              {"mid_switch", "encoder"}, {"mid_switch", "pod_switches"}, {"mid_switch", "pod_sockets"},
+              {"pod_plug", "pod_pcb"}, {"cable", "pod_sockets"}, {"cable", "pod_screws"},
+              {"cable", "sockets"}, {"cable", "ffc"}, {"cable", "db"},
               {"cable", "pcb"}, {"cable", "battery"}, {"pod_plug", "pcb"}, {"pod_plug", "sockets"},
-              # 子基板の口 J_ACC に挿したプラグと線の逃げ: FFC の脇・電池の端・ソケットの下を通る。島の線はここへ挿さる
+              # 子基板の口 J_ACC に挿したプラグと線の逃げ: FFC の脇・電池の端・ソケットの下を通る。翼の線はここへ挿さる
               {"plug", "ffc"}, {"plug", "battery"}, {"plug", "sockets"}, {"plug", "cable"})
 
 
@@ -42,6 +47,8 @@ def overlaps(half):
     parts = {"body": g.body_part(half), "plate": g.plate_part(half), "lid": g.lid_part(half)}
     if half == "right":
         parts["wing"] = g.tb_wing()
+    else:
+        parts["wing"], parts["wing_lid"] = g.pod_wing(), g.pod_lid()
     m = r.mocks(half)
     m.pop("caps")
     out = {}
@@ -297,11 +304,23 @@ def test_the_insert_holes_keep_clear_of_the_magnets():
                 assert ((hx - mx) ** 2 + (hy - my) ** 2) ** 0.5 > (S.M2_INSERT_D + S.MAGNET[0]) / 2 + 1.2, (h, hx, mx)
 
 
-def test_the_left_pod_is_off_the_stand():
-    """左の親指の島は台の上に載らない（島の床は体の底のまま台の外へ出る。台の天板を島の形に削らずに済む）。"""
-    x0, y0, x1, y1 = g.body_rect("left")
-    kx, ky = S.THUMB_POD["left"]["keys"]["dial"]
-    assert ky + 7.0 < y0, (ky, y0)
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", S.TENT_SET)
+def test_the_left_wing_is_off_the_stand(deg):
+    """左の翼と蓋は傾けの台に当たらない（翼は体の内側の壁の外。台は体の底の幅だけ。内側が上がるので翼は台の上へ浮く）。"""
+    L = g.body_to_desk("left", deg)
+    t = g.tent_part("left", deg)
+    hits = {"wing": (t & (L * g.pod_wing())).volume, "lid": (t & (L * g.pod_lid())).volume}
+    assert all(v <= TOUCH for v in hits.values()), hits
+
+
+@pytest.mark.slow
+def test_the_stand_check_notices_a_wing_hanging_low(monkeypatch):
+    real = g.pod_wing
+    monkeypatch.setattr(g, "pod_wing", lambda: real() + g.box(g.pod_geom.body_x1() - 30, -60, g.BODY_BOTTOM - 8,
+                                                             g.pod_geom.body_x1() + 5, -40, g.BODY_BOTTOM + 1))
+    L = g.body_to_desk("left", S.TENT_DEG)
+    assert (g.tent_part("left", S.TENT_DEG) & (L * g.pod_wing())).volume > TOUCH
 
 
 @pytest.mark.slow
@@ -334,13 +353,14 @@ def test_the_palm_rest_example_clears_the_cup(deg):
 @pytest.mark.slow
 @pytest.mark.parametrize("half", HALVES)
 def test_the_palm_rest_can_slide_up_to_the_body(half):
-    """手のひらの台を体の手前の縁まで寄せても、玉の受け・親指の島・体・台のどれにも当たらない。"""
+    """手のひらの台を体の手前の縁まで寄せても、玉の受け・左の翼・体・台のどれにも当たらない。"""
     deg = S.TENT_DEG
     L = g.body_to_desk(half, deg)
     palm = g.palm_part(half, deg)
     gap = g.body_rect(half)[1] - palm.bounding_box().max.Y
     palm = g.Pos(0, gap - 0.5, 0) * palm
-    others = [L * g.body_part(half), g.tent_part(half, deg)] + ([L * g.tb.body_cutout()] if half == "right" else [])
+    others = [L * g.body_part(half), g.tent_part(half, deg)] + (
+        [L * g.tb.body_cutout(), L * g.tb_wing()] if half == "right" else [L * g.pod_wing(), L * g.pod_lid()])
     assert all((palm & o).volume <= TOUCH for o in others)
 
 
@@ -350,28 +370,32 @@ def test_the_ffc_mock_starts_at_the_ordered_connector():
         assert abs(x - (JDB[h]["x"] - 150.0)) < 1e-3 and abs(y + (JDB[h]["y"] - 100.0)) < 1e-3, h
 
 
-def wing_head_hits():
-    """翼を留めるネジ（M2 なべ: 頭 φ3.8 × 1.6）の頭を、ざぐりの底に置いた仮部品が、本体基板・裏の部品・プレートに当たる体積。"""
-    xl = -(g.plate_dims("right")[0] / 2 + S.CASE_GAP - S.LEDGE_W)
-    m = r.mocks("right")
+def wing_head_hits(half="right"):
+    """翼を留めるネジ（M2 なべ: 頭 φ3.8 × 1.6）の頭を、ざぐりの底に置いた仮部品が、本体基板・裏の部品・プレートに当たる体積。
+    左は右の鏡（内側の壁が +x）。"""
+    sg = -1 if half == "right" else 1
+    xl = sg * (g.plate_dims(half)[0] / 2 + S.CASE_GAP - S.LEDGE_W)
+    m = r.mocks(half)
     heads = None
-    for y, z in S.TB_WING_SCREWS:
-        h = g.Pos(xl - g.WING_HEAD_SINK + 0.8, y, z) * g.Rot(0, 90, 0) * g.Cylinder(1.9, 1.6)
+    for y, z in (S.TB_WING_SCREWS if half == "right" else S.POD_WING_SCREWS):
+        h = g.Pos(xl + sg * (g.WING_HEAD_SINK - 0.8), y, z) * g.Rot(0, 90, 0) * g.Cylinder(1.9, 1.6)
         heads = h if heads is None else heads + h
     return {"pcb": (heads & m["pcb"]).volume, "sockets": (heads & m["sockets"]).volume,
-            "plate": (heads & g.plate_part("right")).volume, "body": (heads & g.body_part("right")).volume}
+            "plate": (heads & g.plate_part(half)).volume, "body": (heads & g.body_part(half)).volume}
 
 
 @pytest.mark.slow
-def test_the_wing_screw_heads_have_room():
-    hits = wing_head_hits()
+@pytest.mark.parametrize("half", HALVES)
+def test_the_wing_screw_heads_have_room(half):
+    hits = wing_head_hits(half)
     assert all(v <= TOUCH for v in hits.values()), hits
 
 
 @pytest.mark.slow
-def test_the_head_check_notices_a_shallow_counterbore(monkeypatch):
+@pytest.mark.parametrize("half", HALVES)
+def test_the_head_check_notices_a_shallow_counterbore(monkeypatch, half):
     monkeypatch.setattr(g, "WING_HEAD_SINK", 0.0)
-    assert wing_head_hits()["pcb"] > TOUCH
+    assert wing_head_hits(half)["pcb"] > TOUCH
 
 
 @pytest.mark.slow
@@ -461,10 +485,10 @@ def test_the_plate_ledge_runs_all_round(half):
     z = g.PLATE_BOTTOM - 0.5
     pts = [(x, sy * (hi - m)) for x in frange(-wi + 3, wi - 3, 5) for sy in (-1, 1)] \
         + [(sx * (wi - m), y) for y in frange(-hi + 3, hi - 3, 5) for sx in (-1, 1)]
-    # 左の手前の縁の、島の線の溝（幅 POD_SLOT_W）の所だけは棚が無い。そこはプレートが縁にならず、島の天板（舌）へ
-    # 続いている（プレートと 1 枚）ので、棚が無くても縁が落ちない
-    slot = g.pod_slot().bounding_box() if half == "left" else None
-    skip = [(x, y) for x, y in pts if slot and slot.min.X - 0.5 <= x <= slot.max.X + 0.5 and y < -hi + S.LEDGE_W]
+    # 左の内側の壁の、翼の線の穴（幅 POD_SLOT_W・床から 4.0）の所は、棚の柱の下が抜ける（棚の高さで突いても
+    # 抜けていれば、ここに数える。3 点まで）
+    yh = S.POD_WALL_HOLE_Y
+    skip = [(x, y) for x, y in pts if half == "left" and x > 0 and abs(y - yh) <= S.POD_SLOT_W / 2 + 0.5]
     assert len(skip) <= 3, skip
     missing = [(round(x, 1), round(y, 1)) for x, y in pts if (x, y) not in skip and not body.is_inside(g.Vector(x, y, z))]
     assert not missing, missing
@@ -484,28 +508,32 @@ def test_the_palm_rest_reaches_past_the_hand_centre(half):
 
 
 # ---------------------------------------------------------------------------
-# 左の親指の島（決定記録 2026-12-14-thumb-pod）: 線の道・差し込む余地・エンコーダの窓・柱
+# 左の翼（決定記録 2026-12-15-left-thumb-wing）: 線の道・壁の穴・窓・柱・体への留め方
 # ---------------------------------------------------------------------------
 
 def cable_hits():
     c = g.pod_geom.cable()
     m = r.mocks("left")
     return {"body": (g.body_part("left") & c).volume, "plate": (g.plate_part("left") & c).volume,
+            "wing": (g.pod_wing() & c).volume, "wing_lid": (g.pod_lid() & c).volume,
             **{k: (m[k] & c).volume for k in ("pcb", "sockets", "ffc", "db", "battery", "pod_pcb")}}
 
 
 @pytest.mark.slow
 def test_the_pod_cable_has_a_clear_route_to_the_daughterboard():
-    """島の口 → 体の手前の壁の溝 → 内側の壁ぎわの溝（本体基板の縁の外・棚の下）→ 本体基板の奥の縁と棚の間 → FFC の上 → 子基板の口まで、
-    線の束（3.0 × 1.6 の角棒）を、体・プレート・本体基板と裏の部品・FFC・子基板・電池のどれも塞がない。
-    本体基板の下は床まで 1.0 しかないので、基板の下は通さない（道は基板の外形の外だけ）。"""
+    """翼の口 → 翼の床へ下りる → 体の内側の壁ぎわを手前へ → 壁の穴 → 内側の壁ぎわの溝（本体基板の縁の外・棚の下）→
+    本体基板の奥の縁と棚の間 → FFC の上 → 子基板の口まで、線の束（3.0 × 1.6 の角棒）を、翼・蓋・体・プレート・
+    本体基板と裏の部品・FFC・子基板・電池・翼の基板のどれも塞がない。本体基板の下は床まで 1.0 しかないので通さない。"""
     hits = cable_hits()
     assert all(v <= TOUCH for v in hits.values()), hits
 
 
 @pytest.mark.slow
-def test_the_route_check_notices_a_missing_channel(monkeypatch):
+def test_the_route_check_notices_a_missing_channel_or_wall_hole(monkeypatch):
     monkeypatch.setattr(g, "side_channel", lambda half="left": g.box(0, 0, 0, 0.1, 0.1, 0.1))
+    assert cable_hits()["body"] > TOUCH
+    monkeypatch.undo()
+    monkeypatch.setattr(g, "pod_wall_hole", lambda: g.box(0, 0, 0, 0.1, 0.1, 0.1))
     assert cable_hits()["body"] > TOUCH
 
 
@@ -553,49 +581,81 @@ def test_the_cable_is_held_in_the_channel():
     assert g.FLOOR_TOP + g.POD_RIB[1] < g.SOCKET_BOTTOM
 
 
-@pytest.mark.slow
-def test_the_plug_slot_is_wide_enough(monkeypatch):
-    """差し込む側（幅 10.0）ごと、島の基板を上から体へ落とせる（溝が壁と棚を床から天板の下まで抜く）。
-    溝を差し込む側より狭くすると、体と差し込む側が当たる（検査が効いている）。"""
-    plug = g.pod_geom.plug()
-    assert (g.body_part("left") & plug).volume <= TOUCH
-    lowered = g.Pos(0, 0, 3.0) * plug      # 落とす途中（3mm 上）でも壁に当たらない
-    assert (g.body_part("left") & lowered).volume <= TOUCH
+def test_the_plug_passes_through_the_wall_hole():
+    """組むとき、線の子基板の側の差し込む側（SHR-07V-S-B: 幅 10.0・厚み 2.8）を、翼の側から体の壁の穴へ通す。
+    穴は幅 POD_SLOT_W・床から 4.0（pod_wall_hole）。それぞれ 0.5 以上余る。"""
+    bb = g.pod_wall_hole().bounding_box()
+    assert bb.max.Y - bb.min.Y >= S.SH_PLUG[0] + 1.0
+    assert bb.max.Z - bb.min.Z >= S.SH_PLUG[2] + 1.0
+
+
+def test_the_hole_check_notices_a_narrow_hole(monkeypatch):
     monkeypatch.setattr(S, "POD_SLOT_W", 8.0)
-    assert (g.body_part("left") & plug).volume > TOUCH
+    bb = g.pod_wall_hole().bounding_box()
+    assert bb.max.Y - bb.min.Y < S.SH_PLUG[0] + 1.0
+
+
+def window_hits():
+    m = r.mocks("left")
+    w = g.pod_wing()
+    return {k: (w & m[k]).volume for k in ("encoder", "wheel", "plunger", "mid_switch")}
 
 
 @pytest.mark.slow
-def test_the_encoder_window_clears_the_encoder(monkeypatch):
-    """エンコーダは基板にはんだ付けした爪と足だけで留まり、天板の窓には触れない（窓を狭めると当たる）。"""
-    enc = r.mocks("left")["encoder"]
-    assert (g.plate_part("left") & enc).volume <= TOUCH
-    monkeypatch.setattr(S, "ENC_OPEN_GAP", -0.5)
-    assert (g.plate_part("left") & enc).volume > TOUCH
+def test_the_wheel_window_clears_the_wheel_the_encoder_and_the_plunger():
+    """ホイール・エンコーダ・押し棒・タクトは翼の天板に触れない（エンコーダは脚のはんだで基板に留まり、押し棒は
+    窓の中を上下する）。"""
+    hits = window_hits()
+    assert all(v <= TOUCH for v in hits.values()), hits
+
+
+@pytest.mark.slow
+def test_the_window_check_notices_a_small_window(monkeypatch):
+    real = g.wheel_window
+
+    def small():
+        pts = real()
+        cx, cy = sum(x for x, _ in pts) / len(pts), sum(y for _, y in pts) / len(pts)
+        return [(cx + (x - cx) * 0.7, cy + (y - cy) * 0.7) for x, y in pts]
+    monkeypatch.setattr(g, "wheel_window", small)
+    assert max(window_hits().values()) > TOUCH
+
+
+def post_problems(wing):
+    bad = []
+    for x, y in g.pod_geom.holes():
+        if not wing.is_inside(g.Vector(x + S.M2_INSERT_D / 2 + 0.6, y, g.PCB_TOP + 0.2)):
+            bad.append((x, y, "柱が無い"))
+        if wing.is_inside(g.Vector(x, y, g.PCB_TOP + S.POD_INSERT_DEPTH - 0.2)):
+            bad.append((x, y, "下穴が浅い"))
+        if not wing.is_inside(g.Vector(x, y, -0.3)):
+            bad.append((x, y, "下穴が天板の上面を抜けた"))
+    return bad
 
 
 @pytest.mark.slow
 def test_the_pod_posts_carry_inserts_and_meet_the_board():
-    """島の基板の取付穴の真上に柱があり、柱は基板の上面まで届き、インサートの下穴が天板の上面を抜けない。"""
-    plate = g.plate_part("left")
-    for x, y in S.POD_HOLES:
-        assert plate.is_inside(g.Vector(x + S.M2_INSERT_D / 2 + 0.6, y, g.PCB_TOP + 0.2)), (x, y, "柱が無い")
-        assert not plate.is_inside(g.Vector(x, y, g.PCB_TOP + S.POD_INSERT_DEPTH - 0.2)), (x, y, "下穴が浅い")
-        assert plate.is_inside(g.Vector(x, y, -0.3)), (x, y, "下穴が天板の上面を抜けた")
+    """翼の基板の取付穴の真上に柱があり、柱は基板の上面まで届き、インサートの下穴が天板の上面を抜けない。"""
+    assert post_problems(g.pod_wing()) == []
     assert S.POD_SCREW_L - S.PCB_T <= S.POD_INSERT_DEPTH and S.POD_SCREW_L - S.PCB_T >= 1.5
 
 
-def test_the_pod_board_fits_inside_the_pod():
-    """島の基板は島の内側（壁の内面と体の手前の外面）に収まる（0.3 以上空く）。"""
-    ix0, iy0, ix1, iy1 = g.pod_inner()
-    x0, y0, x1, y1 = S.POD_PCB
-    assert x0 - ix0 >= 0.3 and ix1 - x1 >= 0.3 and y0 - iy0 >= 0.3 and iy1 - y1 >= 0.3
+@pytest.mark.slow
+def test_the_post_check_notices_a_missing_post():
+    x, y = g.pod_geom.holes()[0]
+    assert post_problems(g.pod_wing() - g.cyl(x, y, g.PCB_TOP - 1, -2.0, 8.0))
 
 
-def test_the_pod_fit_check_notices_a_big_board(monkeypatch):
-    monkeypatch.setattr(S, "POD_PCB", (17.0, -83.2, 76.0, -57.0))
-    ix0, iy0, ix1, iy1 = g.pod_inner()
-    assert ix1 - S.POD_PCB[2] < 0.3
+@pytest.mark.slow
+def test_the_left_wing_meets_the_body_on_a_wide_face():
+    """左の翼は体の内側の外面に面で当たる（ネジ 2 本で引き寄せる）。当たる面が 300mm² 以上・ネジの穴の周りが翼の中。"""
+    x1 = g.pod_geom.body_x1()
+    w = g.pod_wing()
+    face = w & g.box(x1, -1000, -1000, x1 + 0.1, 1000, 1000)
+    assert face.volume / 0.1 >= 300.0, face.volume / 0.1
+    for y, z in S.POD_WING_SCREWS:
+        probe = g.Pos(x1 + 2.0, y, z) * g.Box(4.0, S.M2_INSERT_D + 2.4, S.M2_INSERT_D + 2.4)
+        assert (w & probe).volume >= 0.7 * probe.volume, (y, z)
 
 
 def test_the_sensor_cable_is_long_enough_for_the_route():

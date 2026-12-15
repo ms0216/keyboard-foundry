@@ -3,7 +3,23 @@
   "Build-Revision: 2d4de019aa89e9fa3dc1dc44e09bf509760cafc1"
  ],
  "log_unrouted": 0,
- "one_sided_vias_dropped": [],
+ "one_sided_vias_dropped": [
+  [
+   238.93,
+   165.35,
+   "V3V3"
+  ],
+  [
+   239.38,
+   161.88,
+   "ENC_B"
+  ],
+  [
+   239.37,
+   158.88,
+   "CLICK_R"
+  ]
+ ],
  "one_sided_vias_left": [],
  "passes": 100,
  "unconnected_after_route": 0,
@@ -14,9 +30,9 @@
    "unconnected_after_route": 0
   }
  ],
- "gnd_vias": 68,
+ "gnd_vias": 67,
  "fab_fields": {
-  "lcsc": 4,
+  "lcsc": 7,
   "layer": 2,
   "excluded": 2
  },

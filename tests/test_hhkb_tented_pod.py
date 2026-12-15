@@ -1,10 +1,13 @@
-"""hhkb_tented の左手の親指の島の基板（projects/hhkb_tented/pcb/pod.kicad_pcb）とケースの島の部分の検査。
+"""hhkb_tented の左の翼の基板（projects/hhkb_tented/pcb/pod.kicad_pcb）の検査。左クリック・ホイール・右クリックを
+親指の弧に並べた板。
 
 突き合わせる外の事実（**生成器の定数とは比べない**）:
   - 子基板の口の並び（決まっている: 1 V3V3・2 GND・3 ENC_A・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R）
-  - TOP-UP の図面 EC12PSD-010（秋月 105770 と同じ系列）: 足の位置・爪の角穴・軸の長さ
-  - JST の eSH.pdf（SM07B-SRSS-TB・SHR-07V-S-B の寸法）
-  - HHKB の B 案（../2608042258_HHKB_devided の docs/hardware/joystick/BUILD.md 3-4: B 相の 100k は外す）
+  - ALPS の EC10E のカタログ（p.295 の取付穴の図・EC10E1220501）: 足 A・B・C の 2.5 おき・軸を差す面から見て
+    左から A・B・C（C が共通）・取付の脚の穴 1.8 × 2.1 の中心どうし 9.0・足の列から脚まで 2.0・取付の高さ 9.0
+  - JST の eSH.pdf（SM07B-SRSS-TB の側面図: 信号の足は口の反対の面から 0.7 出る。固定の金具は口の側。
+    SHR-07V-S-B の寸法）
+  - 手の型（tools/hand.py: 日本人の男の 50 パーセンタイルの手から出した親指の付け根と届く長さ）
 各検査の下に「故意に壊すと落ちる」検査を置く。
 """
 
@@ -23,6 +26,7 @@ from foundry.board_dump import AT, LAYER, REF, pads
 from foundry.boardhash import _blocks
 
 sys.path.insert(0, str(ROOT / "projects" / "hhkb_tented" / "tools"))
+import hand  # noqa: E402
 import pod_geom as pg  # noqa: E402
 
 BOARD = paths.PROJECTS / "hhkb_tented" / "pcb" / "pod.kicad_pcb"
@@ -30,12 +34,13 @@ S = pg.S
 
 # 子基板の口の並び（タスクで決まった表をそのまま写す。spec にも生成器にも依らない）
 CONNECTOR = {"1": "V3V3", "2": "GND", "3": "ENC_A", "4": "ENC_B", "5": "ENC_PUSH", "6": "CLICK_L", "7": "CLICK_R"}
-# TOP-UP の図面 EC12PSD-010（取付面から見た図。軸が原点。y は図の上が +）
-DRAWING_ABC = {"A": (-2.5, -7.5), "C": (0.0, -7.5), "B": (2.5, -7.5)}
-DRAWING_SW = {"4": (-3.0, 7.0), "3": (-1.0, 7.0), "2": (1.0, 7.0), "1": (3.0, 7.0)}
-DRAWING_LUG_OUTER = 13.2      # 2 つの角穴（2.0 × 2.1）の外側の縁から縁
-DRAWING_SHAFT_TOP = 25.0      # 取付面から軸の先
-DRAWING_SWITCH = ("4", "1")   # 押し込みのスイッチは端子 4 と 1（2・3 は LED）
+# ALPS EC10E のカタログの図（軸を差す面を見る。y は面を見て左が +・x は面から奥が +）
+DRAWING_PIN_P = 2.5
+DRAWING_PIN_DRILL = 1.0
+DRAWING_LUG_PITCH = 9.0       # 脚の穴の中心どうし（図の 10.8 は外の縁どうし）
+DRAWING_LUG_BEHIND = 2.0      # 足の列から脚の穴の中心まで
+DRAWING_LUG_HOLE = (1.8, 2.1)
+DRAWING_MOUNT_H = 9.0         # 基板の上面から軸の中心
 
 
 def kicad_to_body(x, y):
@@ -73,20 +78,19 @@ def wiring_problems(b):
         if j.get(n) != [want]:
             bad.append(f"J_POD {n}: {j.get(n)} / 期待 {want}")
     e = b["ENC1"]["pads"]
-    for pin, want in (("A", "ENC_A"), ("B", "ENC_B"), ("C", "GND"), ("4", "ENC_PUSH"), ("1", "GND")):
-        if e.get(pin) != [want]:
+    for pin, want in (("A", ["ENC_A"]), ("B", ["ENC_B"]), ("C", ["GND"]), ("MP", ["GND", "GND"])):
+        if e.get(pin) != want:
             bad.append(f"ENC1 {pin}: {e.get(pin)} / 期待 {want}")
-    for led in ("2", "3"):
-        if e.get(led) != [""]:
-            bad.append(f"ENC1 の LED の足 {led} がつながっている: {e.get(led)}")
-    for ref, net in (("SW_CLICK_L", "CLICK_L"), ("SW_CLICK_R", "CLICK_R")):
-        if sorted(sum((b[ref]["pads"].get(n, []) for n in ("1", "2")), [])) != sorted([net, "GND"]):
-            bad.append(f"{ref}: {b[ref]['pads']}")
-    for ref, net in (("R_ENC_A", "ENC_A"), ("R_ENC_B", "ENC_B")):
-        if sorted(sum(b[ref]["pads"].values(), [])) != sorted(["V3V3", net]):
+    for ref, nets in (("SW_CLICK_L", ["CLICK_L", "GND"]), ("SW_CLICK_R", ["CLICK_R", "GND"]),
+                      ("SW_MID", ["ENC_PUSH", "GND"]),
+                      ("R_ENC_A", ["V3V3", "ENC_A"]), ("R_ENC_B", ["V3V3", "ENC_B"]),
+                      ("C_ENC_A", ["ENC_A", "GND"]), ("C_ENC_B", ["ENC_B", "GND"])):
+        got = {n: sorted(set(v)) for n, v in b[ref]["pads"].items() if n in ("1", "2")}
+        if sorted(sum(got.values(), [])) != sorted(nets):
             bad.append(f"{ref}: {b[ref]['pads']}")
     # ダイオードも行列も無い（直接 GPIO）。板にある部品はこれだけ
-    want_refs = {"J_POD", "ENC1", "SW_CLICK_L", "SW_CLICK_R", "R_ENC_A", "R_ENC_B", "H1", "H2", "H3"}
+    want_refs = {"J_POD", "ENC1", "SW_CLICK_L", "SW_CLICK_R", "SW_MID", "R_ENC_A", "R_ENC_B", "C_ENC_A", "C_ENC_B",
+                 "H1", "H2", "H3"}
     if set(b) != want_refs:
         bad.append(f"部品の数が違う: 余り {sorted(set(b) - want_refs)} 不足 {sorted(want_refs - set(b))}")
     return bad
@@ -104,18 +108,22 @@ def test_the_wiring_check_notices_swapped_pins(board):
     b = copy.deepcopy(board)
     b["ENC1"]["pads"]["A"], b["ENC1"]["pads"]["B"] = b["ENC1"]["pads"]["B"], b["ENC1"]["pads"]["A"]
     assert len(wiring_problems(b)) == 2
+    b = copy.deepcopy(board)
+    b["SW_MID"]["pads"]["2"] = ["ENC_A"] * len(b["SW_MID"]["pads"]["2"])
+    assert wiring_problems(b)
 
 
-def test_only_the_a_phase_pull_up_is_fitted(board):
-    """HHKB の B 案: A 相の 100k は付け、B 相の 100k は付けない（足跡だけ）。BOM と CPL から外れていること。"""
-    text = BOARD.read_text()
+def test_both_phases_have_a_1m_pull_up_and_a_1nf_cap_and_hand_soldered_parts_are_off_the_order(board):
+    """EC10E1220501 は 24 クリック・12 パルス: 止まった所で両相とも閉じていることがある。内蔵の引き上げ（約 13k）だと
+    止まっている間ずっと 0.25mA 流れるので、外の 1MΩ で引き上げる（流れるのは 1 相 3.3µA）。1nF は線の雑音を落とす。
+    エンコーダと中クリックのタクトは手ではんだ付け（BOM と CPL から外れていること）。"""
     blk = {r: p["blk"] for r, p in board.items()}
-    assert "exclude_from_bom" in blk["R_ENC_B"] and "exclude_from_pos_files" in blk["R_ENC_B"]
-    assert "exclude_from_bom" not in blk["R_ENC_A"]
-    assert re.search(r'\(property "LCSC" "C149504"', blk["R_ENC_A"]), "A 相の 100k に LCSC の番号が無い"
-    assert S.PARTS["res_100k"]["lcsc"] == "C149504"
-    assert "res_100k_dnp" in S.NOT_ASSEMBLED and "encoder_ec12pl" in S.NOT_ASSEMBLED
-    del text
+    for ref, lcsc in (("R_ENC_A", "C17514"), ("R_ENC_B", "C17514"), ("C_ENC_A", "C1588"), ("C_ENC_B", "C1588")):
+        assert "exclude_from_bom" not in blk[ref], ref
+        assert re.search(rf'\(property "LCSC" "{lcsc}"', blk[ref]), ref
+    for ref in ("ENC1", "SW_MID"):
+        assert "exclude_from_bom" in blk[ref] and "exclude_from_pos_files" in blk[ref], ref
+    assert {"encoder_ec10e", "tact_ts1187a"} <= set(S.NOT_ASSEMBLED)
 
 
 def test_every_part_has_a_kind_for_ordering(board):
@@ -124,62 +132,124 @@ def test_every_part_has_a_kind_for_ordering(board):
 
 
 # ---------------------------------------------------------------------------
-# 位置: スイッチの中心 = spec のキーの位置。エンコーダの足 = 図面
+# 位置: 3 つの部品は親指の弧の上（手の型から）。エンコーダの足 = カタログの図。口は体の −x
 # ---------------------------------------------------------------------------
 
 def placement_problems(b):
+    """3 つの中心が付け根から届く長さ（手の型）にあり、隣どうし弧に沿って POD_PITCH・左クリックが一番手前（休めた
+    親指から POD_TURN0_DEG 回す）・部品の局所の −y が付け根を向く。外形の中に全部の部品。"""
     bad = []
-    keys = S.THUMB_POD["left"]["keys"]
-    for ref, name in (("SW_CLICK_L", "left_click"), ("SW_CLICK_R", "right_click"), ("ENC1", "dial")):
-        got = kicad_to_body(b[ref]["x"], b[ref]["y"])
-        if max(abs(got[0] - keys[name][0]), abs(got[1] - keys[name][1])) > 1e-3:
-            bad.append(f"{ref} {got} / spec {keys[name]}")
-    x0, y0, x1, y1 = S.POD_PCB
+    cx, cy = hand.cmc("left")
+    r = hand.reach()
+    rx, ry = hand.arc("left", 0.0)
+    rest = math.atan2(ry - cy, rx - cx)
+    prev = None
+    for i, (ref, name) in enumerate((("SW_CLICK_L", "left_click"), ("ENC1", "wheel"), ("SW_CLICK_R", "right_click"))):
+        x, y = kicad_to_body(b[ref]["x"], b[ref]["y"])
+        d = math.hypot(x - cx, y - cy)
+        if abs(d - r) > 1e-3:
+            bad.append(f"{ref} が弧の上にない: 付け根から {d:.3f} / {r:.3f}")
+        ang = math.atan2(y - cy, x - cx)
+        if prev is not None and abs(r * abs(prev - ang) - S.POD_PITCH) > 1e-3:
+            bad.append(f"{ref} の弧の間隔 {r * abs(prev - ang):.3f}")
+        if i == 0 and abs(abs(math.degrees(rest - ang)) - S.POD_TURN0_DEG) > 1e-3:
+            bad.append(f"左クリックの回す角 {math.degrees(rest - ang):.3f}")
+        prev = ang
+        t = math.radians(b[ref]["rot"])
+        cosang = ((cx - x) * math.sin(t) - (cy - y) * math.cos(t)) / math.hypot(cx - x, cy - y)
+        if cosang < 1 - 1e-6:
+            bad.append(f"{ref} の向き: 局所の −y が付け根を向かない（cos {cosang:.4f}）")
+    poly = pg.outline()
     for ref, p in b.items():
-        x, y = kicad_to_body(p["x"], p["y"])
-        if not (x0 < x < x1 and y0 < y < y1):
-            bad.append(f"{ref} が基板の外 {x, y}")
+        if not pg.inside(poly, *kicad_to_body(p["x"], p["y"])):
+            bad.append(f"{ref} が基板の外")
     return bad
 
 
-def test_the_switches_and_the_dial_sit_on_the_spec_key_positions(board):
+def test_the_clicks_and_the_wheel_sit_on_the_thumb_arc(board):
     assert placement_problems(board) == []
 
 
-def test_the_placement_check_notices_a_moved_switch(board):
+def test_the_placement_check_notices_a_moved_or_turned_part(board):
     b = copy.deepcopy(board)
     b["SW_CLICK_R"]["x"] += 1.0
+    assert placement_problems(b)
+    b = copy.deepcopy(board)
+    b["ENC1"]["rot"] += 10.0
     assert placement_problems(b)
 
 
 def encoder_pin_problems(b):
-    """エンコーダの足（パッドの位置）が図面と同じ。KiCad の足跡の座標は y 下向き → 図の y を反転して比べる。"""
+    """エンコーダの足と脚の穴が図と同じ。足跡の座標（KiCad の y 下向き）の y を反転すると部品の局所（+y が面を見て左）。"""
     bad = []
-    e = b["ENC1"]
-    assert e["rot"] == 0.0
     at = {}
-    for n, x, y in e["pad_at"]:
+    for n, x, y in b["ENC1"]["pad_at"]:
         at.setdefault(n, []).append((x, -y))
-    for n, (x, y) in {**DRAWING_ABC, **DRAWING_SW}.items():
-        if at.get(n) != [(x, y)]:
-            bad.append(f"足 {n}: {at.get(n)} / 図面 {(x, y)}")
-    lugs = sorted(at.get("MP", []))
-    hole = re.findall(r'\(pad "MP"[\s\S]*?\(drill oval ([\d.]+) ([\d.]+)\)', e["blk"])
-    if len(lugs) != 2 or abs((lugs[1][0] - lugs[0][0]) + float(hole[0][0]) - DRAWING_LUG_OUTER) > 1e-6:
-        bad.append(f"爪の角穴: {lugs} {hole}")
+    if not all(len(at.get(n, [])) == 1 for n in "ABC"):
+        return [f"足の数: {at}"]
+    (bx, by), = at["B"]
+    want = {"A": [(bx, by + DRAWING_PIN_P)], "C": [(bx, by - DRAWING_PIN_P)],
+            "MP": [(bx + DRAWING_LUG_BEHIND, by - DRAWING_LUG_PITCH / 2),
+                   (bx + DRAWING_LUG_BEHIND, by + DRAWING_LUG_PITCH / 2)]}
+    for n, w in want.items():
+        got = sorted((round(x, 3), round(y, 3)) for x, y in at.get(n, []))
+        if got != sorted((round(x, 3), round(y, 3)) for x, y in w):
+            bad.append(f"{n}: {got} / 図 {w}")
+    drills = re.findall(r'\(pad "([ABC]|MP)"[^\n]*\n[\s\S]*?\(drill (oval )?([\d.]+)(?: ([\d.]+))?\)', b["ENC1"]["blk"])
+    for n, oval, d1, d2 in drills:
+        got = (float(d1), float(d2)) if oval else float(d1)
+        if got != (DRAWING_LUG_HOLE if n == "MP" else DRAWING_PIN_DRILL):
+            bad.append(f"{n} の穴 {got}")
+    if len(drills) != 5:
+        bad.append(f"穴の数 {len(drills)}")
     return bad
 
 
-def test_the_encoder_pins_and_lugs_match_the_drawing(board):
-    """足 7 本と爪の角穴 2 つ（基板にはんだ付けして留める）が図面の位置。爪をはんだ付けすれば、エンコーダは
-    基板に固く留まる（HHKB で「爪は厚い板で曲がらない・はんだ付けして留める端子」と分かった）。"""
+def test_the_encoder_pins_and_lugs_match_the_catalog_drawing(board):
+    """足 3 本と脚の穴 2 つが図の位置・大きさ。脚をはんだ付けすれば、ホイールを押す力（中クリック）を基板が受ける。"""
     assert encoder_pin_problems(board) == []
 
 
 def test_the_encoder_check_notices_a_mirrored_footprint(board):
     b = copy.deepcopy(board)
-    b["ENC1"]["pad_at"] = [(n, -x, y) for n, x, y in b["ENC1"]["pad_at"]]
-    assert len(encoder_pin_problems(b)) >= 4
+    b["ENC1"]["pad_at"] = [(n, x, -y) for n, x, y in b["ENC1"]["pad_at"]]
+    assert len(encoder_pin_problems(b)) >= 2
+
+
+def test_the_wheel_top_is_level_with_the_key_caps():
+    """ホイールの軸の高さ = 基板の上面 ＋ 図の取付の高さ 9.0。ホイールの上端 = キーキャップの上面（親指が段差なしに
+    クリックからホイールへ滑る）。切り欠きはホイールの幅と、基板の上面で切ったホイールの弦より広い。"""
+    assert pg.wheel_axis_z() == pytest.approx(pg.PCB_TOP + DRAWING_MOUNT_H)
+    assert pg.wheel_axis_z() + pg.wheel_r() == pytest.approx(S.KEYCAP_Z[1])
+    x0, y0, x1, y1 = pg.wheel_cut()
+    chord = math.sqrt(pg.wheel_r() ** 2 - (pg.wheel_axis_z() - pg.PCB_TOP) ** 2)
+    assert x1 - x0 >= S.WHEEL_W + 0.6 and y1 - y0 >= 2 * chord + 0.6
+
+
+def mouth_direction(b):
+    """J_POD の口の向き（体の座標の単位ベクトル）。JST の図: 固定の金具（MP）が口の側、信号の足はその反対。
+    ファイルの足跡の座標（裏に返した後）で、信号の足の中心 → 金具の中心 を KiCad の回し方で回す。"""
+    j = b["J_POD"]
+    sig = [(x, y) for n, x, y in j["pad_at"] if n.isdigit()]
+    mp = [(x, y) for n, x, y in j["pad_at"] if n == "MP"]
+    dx = sum(x for x, _ in mp) / len(mp) - sum(x for x, _ in sig) / len(sig)
+    dy = sum(y for _, y in mp) / len(mp) - sum(y for _, y in sig) / len(sig)
+    t = math.radians(j["rot"])
+    kx, ky = dx * math.cos(t) + dy * math.sin(t), -dx * math.sin(t) + dy * math.cos(t)
+    n = math.hypot(kx, ky)
+    return kx / n, -ky / n
+
+
+def test_the_connector_mouth_faces_the_inner_wall(board):
+    """口は体の −x（内側の壁の穴へ線が下りる側）。裏に返した部品の回し方を間違えると口が板の内へ向き、差せない。"""
+    assert board["J_POD"]["layer"] == "B.Cu"
+    assert mouth_direction(board)[0] == pytest.approx(-1.0, abs=1e-6)
+
+
+def test_the_mouth_check_notices_a_turned_connector(board):
+    b = copy.deepcopy(board)
+    b["J_POD"]["rot"] = (b["J_POD"]["rot"] + 180) % 360
+    assert mouth_direction(b)[0] == pytest.approx(1.0, abs=1e-6)
 
 
 # ---------------------------------------------------------------------------
@@ -212,42 +282,11 @@ def test_the_committed_drc_record_is_what_the_drc_says_now(drc_record):
 
 
 # ---------------------------------------------------------------------------
-# 高さ: つまみとキーキャップ
-# ---------------------------------------------------------------------------
-
-def knob_facts():
-    """(つまみの上面, キーキャップの上面, つまみの側面と隣のキーキャップの横の隙)。プレートの上面から mm。"""
-    top = pg.PCB_TOP + DRAWING_SHAFT_TOP + S.KNOB_OVER_SHAFT
-    keys = S.THUMB_POD["left"]["keys"]
-    dx, dy = keys["dial"]
-    cap_half = (19.05 - 1.0) / 2           # render_case の仮のキーキャップと同じ幅
-    gap = min(math.hypot(max(abs(kx - dx) - cap_half, 0), max(abs(ky - dy) - cap_half, 0))
-              for n, (kx, ky) in keys.items() if n != "dial") - S.KNOB[0] / 2
-    return top, S.KEYCAP_Z[1], gap
-
-
-def test_the_knob_height_follows_the_drawing_and_sits_beside_the_caps():
-    """つまみの上面は図面の軸の長さから: 基板の上面 −5.0 ＋ 25.0 ＋ 1.0 = +21.0。DSA のキーキャップの上面 +13.8 より
-    7.2 高い（決定記録に書いた欠点）。つまみは隣のキャップの上に被らず、横に 2.0 以上空く。"""
-    top, cap, gap = knob_facts()
-    assert abs(top - pg.knob_top()) < 1e-9 and abs(top - 21.0) < 1e-9
-    assert gap >= 2.0, gap
-    assert top - S.KNOB[1] < cap, "つまみの下端がキャップの上面より上（キャップの上に浮いている）"
-
-
-def test_the_knob_check_notices_a_dial_next_to_a_key(monkeypatch):
-    keys = copy.deepcopy(S.THUMB_POD)
-    keys["left"]["keys"]["dial"] = (33.0, -67.0)
-    monkeypatch.setattr(S, "THUMB_POD", keys)
-    assert knob_facts()[2] < 2.0
-
-
-# ---------------------------------------------------------------------------
 # 線の長さ
 # ---------------------------------------------------------------------------
 
 def test_the_cable_is_long_enough_for_the_route():
-    """道の長さ（島の差し込む側の後ろ → 子基板の差し込む側の後ろ）＋余り 20 ≦ 買う線の長さ。"""
+    """道の長さ（翼の口の後ろ → 子基板の口の後ろ）＋余り 20 ≦ 買う線の長さ。"""
     assert pg.route_length() + 20.0 <= S.POD_CABLE_L, pg.route_length()
 
 
@@ -270,7 +309,7 @@ def test_the_fixed_connector_table_is_what_the_firmware_reads():
 
 def test_the_daughterboard_port_reaches_the_firmware_pins():
     """子基板の J_ACC の 3〜7 番 → 板の配線 → XIAO のパッド → nRF の端子 が spec.ACC_PORT（ファームが読む表）と同じ。
-    左はこの表でダイヤルとクリックを読むので、ここがずれると押したのと別のクリックが出る。"""
+    左はこの表でホイールとクリックを読むので、ここがずれると押したのと別のクリックが出る。"""
     import test_hhkb_tented_sensor as ts
     db = ts.daughterboard()
     mcu = dict(db["U_MCU"]["pads"])

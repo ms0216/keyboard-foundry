@@ -1,19 +1,18 @@
-"""左手の親指の島の基板（クリック 2 個・ダイヤル 1 個・子基板への口 1 個）を作る。**KiCad の Python。**
+"""左手の親指の翼の基板（クリック 2 個・ホイール・中クリック・子基板への口 1 個）を作る。**KiCad の Python。**
 
     "$KICAD_PYTHON" projects/hhkb_tented/tools/gen_pod.py
     .venv/bin/python3 -m foundry.drc projects/hhkb_tented/pcb/pod.kicad_pcb
 
-決定記録: docs/decisions/2026-12-14-thumb-pod.md。寸法・位置は spec.py の「左手の親指の島の基板」の節
-（体の座標）。ここは体の座標 → KiCad の座標の写しと、部品の結線だけを持つ。
+決定記録: docs/decisions/2026-12-15-left-thumb-wing.md。部品の位置・向き・外形は pod_geom（親指の弧の上・
+体の座標）。ここは体の座標 → KiCad の座標の写しと、部品の結線だけを持つ。
 
-回路（行列もダイオードも無い。マイコンの内蔵プルアップで読む）:
-  - クリック 2 個（MX・Kailh のホットスワップソケット）: 片側を CLICK_L / CLICK_R、もう片側を GND
-  - ダイヤル（秋月 105770 = TOP-UP EC12PL）: A → ENC_A・B → ENC_B・C → GND、押し込み（端子 4 と 1）→ ENC_PUSH と GND。
-    端子 2・3 は LED（使わない・つながない）。爪 2 本は GND
-  - ENC_A は 100kΩ で V3V3 へ（R_ENC_A・付ける）。ENC_B にも 100kΩ の足跡（R_ENC_B）を置くが**既定は付けない**
-    （HHKB の B 案: 止まっているとき B 相が閉じていても電流が流れない。../2608042258_HHKB_devided の
-    docs/hardware/joystick/BUILD.md 3-4。個体で「いつも開いている」相が B だったら、R_ENC_B を付け R_ENC_A を外す）
-  - 子基板への口 J_POD（JST SH 7 ピン横向き SM07B-SRSS-TB・裏・口を奥へ）。並びは子基板の口と同じ
+回路（行列もダイオードも無い。マイコンの端子に直結）:
+  - クリック 2 個（MX・Kailh のホットスワップソケット）: 片側を CLICK_L / CLICK_R、もう片側を GND（内蔵のプルアップ）
+  - ホイール（ALPS EC10E1220501）: A → ENC_A・B → ENC_B・C → GND。脚 2 本は GND
+  - A・B は 1MΩ で V3V3 へ（R_ENC_A・R_ENC_B）、1nF で GND へ（C_ENC_A・C_ENC_B）。止まった位置で両方の相が
+    閉じていても 6.6µA（spec.ENCODER の注記）
+  - 中クリック（XKB TS-1187A・表）: ENC_PUSH と GND（内蔵のプルアップ）
+  - 子基板への口 J_POD（JST SH 7 ピン横向き SM07B-SRSS-TB・裏・口を体の内側の壁へ）。並びは子基板の口と同じ
     （1 V3V3・2 GND・3 ENC_A・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R）。1 番どうしをつなぐまっすぐな線 1 本
 """
 
@@ -48,13 +47,8 @@ TRACK_W = 0.25
 GND_CLEAR = 0.3
 PASSES_TRIED = (100, 150, 200, 60, 80, 120, 250, 300)
 
-# エンコーダの足跡（TOP-UP の図面 EC12PSD-010 の P.W.B MOUNTING DETAIL・取付面から見た図＝KiCad の表から見た図）。
-# 軸が原点。図の上（押し込みと LED の 4 本）が KiCad の −y
-ENC_SW_PINS = {"4": (-3.0, -7.0), "3": (-1.0, -7.0), "2": (1.0, -7.0), "1": (3.0, -7.0)}   # φ1.0 +0.2/−0
-ENC_ABC_PINS = {"A": (-2.5, 7.5), "C": (0.0, 7.5), "B": (2.5, 7.5)}                        # φ1.1 +0.2/−0
-ENC_LUGS = ((-5.6, 0.0), (5.6, 0.0))   # 角穴 2.0（x）× 2.1（y）。図の 13.2 は 2 つの角穴の外側の縁から縁
-ENC_LUG_HOLE = (2.0, 2.1)
-ENC_NETS = {"A": "ENC_A", "B": "ENC_B", "C": "GND", "4": "ENC_PUSH", "1": "GND", "MP": "GND"}
+ENC_NETS = {"A": "ENC_A", "B": "ENC_B", "C": "GND", "MP": "GND"}
+J_POD_ROT = 90         # 裏に返した J_POD の口（足跡の +y・固定の金具の側）を体の −x へ（検査がパッドの位置で確かめる）
 
 
 def to_kicad(x, y):
@@ -63,9 +57,10 @@ def to_kicad(x, y):
 
 
 def encoder_footprint(board):
-    """秋月 105770（EC12PL）の足跡を図面の値で作る。KiCad の標準の EC12E とは押し込みの足の数と間隔が違う。"""
+    """ALPS EC10E1220501 の足跡（カタログ p.295 の「取付穴」の図）。原点はホイールの中心（足跡の局所 = ホイールの
+    局所。KiCad の y は下向きなので局所の y を反転して置く）。"""
     fp = pcbnew.FOOTPRINT(board)
-    fp.SetFPID(pcbnew.LIB_ID("", "RotaryEncoder_TopUp_EC12PL-Switch_Vertical"))
+    fp.SetFPID(pcbnew.LIB_ID("", "RotaryEncoder_Alps_EC10E_Horizontal"))
     fp.SetAttributes(pcbnew.FP_THROUGH_HOLE)
 
     def pad(num, x, y, drill, size, shape=pcbnew.PAD_SHAPE_CIRCLE):
@@ -80,21 +75,22 @@ def encoder_footprint(board):
             p.SetDrillSize(pcbnew.VECTOR2I_MM(*drill))
         else:
             p.SetDrillSize(pcbnew.VECTOR2I_MM(drill, drill))
-        p.SetPosition(pcbnew.VECTOR2I_MM(x, y))
+        p.SetPosition(pcbnew.VECTOR2I_MM(x, -y))
         fp.Add(p)
 
-    for n, (x, y) in ENC_SW_PINS.items():
+    pins, lugs = pod_geom.enc_pins()
+    for n, (x, y) in pins.items():
         pad(n, x, y, 1.0, (1.6, 1.6))
-    for n, (x, y) in ENC_ABC_PINS.items():
-        pad(n, x, y, 1.1, (1.8, 1.8))
-    for x, y in ENC_LUGS:
-        pad("MP", x, y, ENC_LUG_HOLE, (ENC_LUG_HOLE[0] + 1.0, ENC_LUG_HOLE[1] + 1.0), pcbnew.PAD_SHAPE_OVAL)
-    w, d, _h = SPEC.ENC_BODY
-    for layer, (hx, y0, y1) in ((pcbnew.F_Fab, (w / 2, -d / 2, d / 2)),
-                                (pcbnew.F_CrtYd, (7.15, -8.0, 8.65))):
+    _, _, lw, ll = SPEC.EC10E_LUG
+    for x, y in lugs:      # 脚の穴 1.8（局所の x）× 2.1（局所の y）
+        pad("MP", x, y, (lw, ll), (lw + 0.8, ll + 0.8), pcbnew.PAD_SHAPE_OVAL)
+    w, t, _top = SPEC.EC10E_BODY
+    f = pod_geom.enc_face()
+    for layer, (x0, x1, hy) in ((pcbnew.F_Fab, (f, f + t, w / 2)),
+                                (pcbnew.F_CrtYd, (f - 0.25, max(f + t, lugs[0][0] + lw / 2 + 0.4) + 0.25, w / 2 + 0.25))):
         r = pcbnew.PCB_SHAPE(fp, pcbnew.SHAPE_T_RECT)
-        r.SetStart(pcbnew.VECTOR2I_MM(-hx, y0))
-        r.SetEnd(pcbnew.VECTOR2I_MM(hx, y1))
+        r.SetStart(pcbnew.VECTOR2I_MM(x0, -hy))
+        r.SetEnd(pcbnew.VECTOR2I_MM(x1, hy))
         r.SetLayer(layer)
         r.SetWidth(MM(0.05 if layer == pcbnew.F_CrtYd else 0.1))
         fp.Add(r)
@@ -103,33 +99,42 @@ def encoder_footprint(board):
 
 def parts():
     """(参照名, 足跡（(ライブラリ, 名前) か "encoder"）, (x, y, 角度, 面)（KiCad の座標）, {パッド: ネット}, 値)。"""
-    keys = SPEC.THUMB_POD["left"]["keys"]
+    pg = pod_geom
     out = []
     for name, ref, net in (("left_click", "SW_CLICK_L", "CLICK_L"), ("right_click", "SW_CLICK_R", "CLICK_R")):
         # 足跡は表に置き、ソケットのパッド（裏）でつなぐ（本体基板と同じ。fab_fields が CPL の面を裏に直す）
-        out.append((ref, (KEYSW, SW_FP), (*to_kicad(*keys[name]), SPEC.POD_SWITCH_ROT[name], "F"),
-                    {"1": net, "2": "GND"}, "CPG151101S11-2"))
-    out.append(("ENC1", "encoder", (*to_kicad(*keys["dial"]), 0, "F"), ENC_NETS, "105770 EC12PL"))
-    cx, cy = to_kicad(SPEC.POD_CONN_X, conn_y())
+        x, y, r = pg.place(name)
+        out.append((ref, (KEYSW, SW_FP), (*to_kicad(x, y), r, "F"), {"1": net, "2": "GND"}, "CPG151101S11-2"))
+    wx, wy, wr = pg.place("wheel")
+    out.append(("ENC1", "encoder", (*to_kicad(wx, wy), wr, "F"), ENC_NETS, "EC10E1220501"))
+    mx, my = pg.local("wheel", *pg.mid_sw())
+    out.append(("SW_MID", (FP / "Button_Switch_SMD.pretty", "SW_Push_1P1T_XKB_TS-1187A"),
+                (*to_kicad(mx, my), wr + 90, "F"), {"1": "ENC_PUSH", "2": "GND"}, "TS-1187A-B-A-B"))
+    cx, cy = pg.conn()
     out.append(("J_POD", (FP / "Connector_JST.pretty", "JST_SH_SM07B-SRSS-TB_1x07-1MP_P1.00mm_Horizontal"),
-                (cx, cy, 0, "B"), J_POD_NETS, "SM07B-SRSS-TB"))
-    # 抵抗は裏（JLC で組む部品を全部裏にそろえる）。エンコーダの A・B の足の近く
-    ex, ey = to_kicad(*keys["dial"])
-    out.append(("R_ENC_A", (FP / "Resistor_SMD.pretty", "R_0805_2012Metric"), (ex, ey + 11.5, 0, "B"),
-                {"1": "V3V3", "2": "ENC_A"}, "100k"))
-    out.append(("R_ENC_B", (FP / "Resistor_SMD.pretty", "R_0805_2012Metric"), (ex + 4.5, ey + 11.5, 0, "B"),
-                {"1": "V3V3", "2": "ENC_B"}, "100k DNP"))
-    for i, (x, y) in enumerate(SPEC.POD_HOLES, 1):
+                (*to_kicad(cx, cy), J_POD_ROT, "B"), J_POD_NETS, "SM07B-SRSS-TB"))
+    # 抵抗とコンデンサは裏（JLC で組む部品を全部裏にそろえる）。2 × 2
+    for i, (ref, kind, nets, val) in enumerate((
+            ("R_ENC_A", "R_0805_2012Metric", {"1": "V3V3", "2": "ENC_A"}, "1M"),
+            ("R_ENC_B", "R_0805_2012Metric", {"1": "V3V3", "2": "ENC_B"}, "1M"),
+            ("C_ENC_A", "C_0603_1608Metric", {"1": "ENC_A", "2": "GND"}, "1nF"),
+            ("C_ENC_B", "C_0603_1608Metric", {"1": "ENC_B", "2": "GND"}, "1nF"))):
+        px, py = pg.local(*PASSIVES_AT[ref])
+        lib = "Resistor_SMD.pretty" if ref.startswith("R") else "Capacitor_SMD.pretty"
+        out.append((ref, (FP / lib, kind), (*to_kicad(px, py), pg.place(PASSIVES_AT[ref][0])[2], "B"), nets, val))
+    for i, (x, y) in enumerate(pg.holes(), 1):
         out.append((f"H{i}", (FP / "MountingHole.pretty", "MountingHole_2.2mm_M2"), (*to_kicad(x, y), 0, "F"), {}, "M2"))
     return out
 
 
+# 受け身の部品の位置（部品の局所）。エンコーダの足の列の手前（ホイールの局所 −y・付け根の側）に 2 × 2。
+# 引き上げと 1nF を足の近くに置く（雑音の入口の近く）。足の列の内側は切り欠き・+x は右クリックの受け口。
+# 左クリックの横に置いたときは真ん中の足 B が両隣の線に囲まれて出られなかった（2026-12-15）
+PASSIVES_AT = {"R_ENC_A": ("wheel", 5.8, -7.6), "C_ENC_A": ("wheel", 9.6, -7.6),
+               "R_ENC_B": ("wheel", 5.8, -9.6), "C_ENC_B": ("wheel", 9.6, -9.6)}
+
+
 SW_FP = "SW_Hotswap_Kailh_MX_1.00u"
-
-
-def conn_y():
-    """J_POD の中心の y（体の座標）。pod_geom（ケースの仮部品と同じ式）。"""
-    return pod_geom.conn_y()
 
 
 def place(board):
@@ -161,14 +166,23 @@ def place(board):
 
 
 def outline_kicad():
-    x0, y0, x1, y1 = SPEC.POD_PCB
-    a, b = to_kicad(x0, y1), to_kicad(x1, y0)
-    return a[0], a[1], b[0], b[1]
+    """翼の基板の外形（KiCad の座標の多角形）。"""
+    return [to_kicad(x, y) for x, y in pod_geom.outline()]
 
 
-def _outline(board):
-    X0, Y0, X1, Y1 = outline_kicad()
-    pts = [(X0, Y0), (X1, Y0), (X1, Y1), (X0, Y1)]
+def wheel_cut_kicad():
+    """ホイールが落ち込む切り欠き（KiCad の座標の 4 点）。"""
+    x0, y0, x1, y1 = pod_geom.wheel_cut()
+    return [to_kicad(*pod_geom.local("wheel", x, y)) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+
+
+def bbox_kicad():
+    pts = outline_kicad()
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _loop(board, pts):
     for a, b in zip(pts, pts[1:] + pts[:1]):
         seg = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_SEGMENT)
         seg.SetStart(pcbnew.VECTOR2I_MM(*a))
@@ -176,6 +190,34 @@ def _outline(board):
         seg.SetLayer(pcbnew.Edge_Cuts)
         seg.SetWidth(MM(0.1))
         board.Add(seg)
+
+
+def _outline(board):
+    _loop(board, outline_kicad())
+    _loop(board, wheel_cut_kicad())
+
+
+def _cut_keepout(board):
+    """ホイールの切り欠きの周り 0.6 に線・ビアを通さない（自動配線が切り欠きの縁の隙 0.3 を守らなかった）。"""
+    x0, y0, x1, y1 = pod_geom.wheel_cut()
+    m = 0.6
+    z = pcbnew.ZONE(board)
+    pts = pcbnew.VECTOR_VECTOR2I()
+    for x, y in ((x0 - m, y0 - m), (x1 + m, y0 - m), (x1 + m, y1 + m), (x0 - m, y1 + m)):
+        pts.append(pcbnew.VECTOR2I_MM(*to_kicad(*pod_geom.local("wheel", x, y))))
+    z.AddPolygon(pts)
+    z.SetIsRuleArea(True)
+    z.SetZoneName("WHEEL_CUT")
+    ls = pcbnew.LSET()
+    ls.AddLayer(pcbnew.F_Cu)
+    ls.AddLayer(pcbnew.B_Cu)
+    z.SetLayerSet(ls)
+    z.SetDoNotAllowTracks(True)
+    z.SetDoNotAllowVias(True)
+    z.SetDoNotAllowZoneFills(False)
+    z.SetDoNotAllowPads(False)
+    z.SetDoNotAllowFootprints(False)
+    board.Add(z)
 
 
 def _hole_keepouts(board):
@@ -218,7 +260,11 @@ def power_class(board):
 def pour(board):
     gnd = board.FindNet("GND")
     for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
-        z = db._rect_zone(board, *outline_kicad())
+        z = pcbnew.ZONE(board)
+        pts = pcbnew.VECTOR_VECTOR2I()
+        for x, y in outline_kicad():
+            pts.append(pcbnew.VECTOR2I_MM(x, y))
+        z.AddPolygon(pts)
         z.SetNet(gnd)
         z.SetLayer(layer)
         z.SetZoneName(f"GND_{'F' if layer == pcbnew.F_Cu else 'B'}")
@@ -232,16 +278,42 @@ def pour(board):
 
 
 def _grid():
-    X0, Y0, X1, Y1 = outline_kicad()
+    """GND を縫うビアの候補（外形の 1.2 内・ホイールの切り欠きの外）。"""
+    X0, Y0, X1, Y1 = bbox_kicad()
+    inner = pod_geom.offset(pod_geom.outline(), -1.2)
+    cx0, cy0, cx1, cy1 = pod_geom.wheel_cut()
     pts = []
     y = Y0 + 1.2
     while y < Y1 - 1.0:
         x = X0 + 1.2
         while x < X1 - 1.0:
-            pts.append((x, y))
+            bx, by = x - 150.0, 100.0 - y
+            lx, ly = _to_local("wheel", bx, by)
+            if pod_geom.inside(inner, bx, by) and not (cx0 - 1.0 < lx < cx1 + 1.0 and cy0 - 1.0 < ly < cy1 + 1.0):
+                pts.append((x, y))
             x += 3.0
         y += 3.0
     return pts
+
+
+def _to_local(name, x, y):
+    """体の (x, y) → 部品の局所。"""
+    import math
+    px, py, r = pod_geom.place(name)
+    a = math.radians(-r)
+    dx, dy = x - px, y - py
+    return dx * math.cos(a) - dy * math.sin(a), dx * math.sin(a) + dy * math.cos(a)
+
+
+def _edge_gap(x, y):
+    """KiCad の座標の点から、外形とホイールの切り欠きの辺までの最短距離。"""
+    best = 1e9
+    for loop in (outline_kicad(), wheel_cut_kicad()):
+        for (ax, ay), (bx, by) in zip(loop, loop[1:] + loop[:1]):
+            vx, vy = bx - ax, by - ay
+            t = max(0.0, min(1.0, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)))
+            best = min(best, ((x - ax - vx * t) ** 2 + (y - ay - vy * t) ** 2) ** 0.5)
+    return best
 
 
 def _routed_board(passes):
@@ -252,6 +324,7 @@ def _routed_board(passes):
     _outline(board)
     place(board)
     _hole_keepouts(board)
+    _cut_keepout(board)
     power_class(board)
     info = db.freeroute(board, passes, work=WORK, stem="pod")
     info["one_sided_vias_dropped"] = db.drop_one_sided_vias(board)
@@ -262,7 +335,7 @@ def _routed_board(passes):
 
 
 def tidy_silk(board):
-    """参照名は隠す（小さな板で互いに重なる）。口の 1 番と、付けない抵抗にだけ短い文字を裏に置く。"""
+    """参照名と足跡の絵の線は消す（小さな板で互いに重なる）。"""
     for fp in board.GetFootprints():
         for f in fp.GetFields():
             if f.IsReference():
@@ -270,17 +343,6 @@ def tidy_silk(board):
         for g in list(fp.GraphicalItems()):
             if g.GetLayer() in (pcbnew.F_SilkS, pcbnew.B_SilkS):
                 fp.Remove(g)
-    h = JLC["text_height_min"]
-    ex, ey = to_kicad(*SPEC.THUMB_POD["left"]["keys"]["dial"])
-    for text, (x, y) in {"A 100k": (ex, ey + 13.4), "B DNP": (ex + 5.0, ey + 13.4)}.items():
-        t = pcbnew.PCB_TEXT(board)
-        t.SetText(text)
-        t.SetLayer(pcbnew.B_SilkS)
-        t.SetMirrored(True)
-        t.SetPosition(pcbnew.VECTOR2I_MM(x, y))
-        t.SetTextSize(pcbnew.VECTOR2I_MM(h, h))
-        t.SetTextThickness(pcbnew.FromMM(0.15))
-        board.Add(t)
 
 
 def main():
@@ -302,14 +364,13 @@ def main():
     if unknown:
         raise SystemExit(f"種類の決まっていない部品（spec.FAB_KINDS）: {unknown}")
     info["fab_fields"] = n
-    X0, Y0, X1, Y1 = outline_kicad()
     bad = []
     for fp in board.GetFootprints():
         for pad in fp.Pads():
             if pad.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH:
                 continue
             x, y = pcbnew.ToMM(pad.GetPosition().x), pcbnew.ToMM(pad.GetPosition().y)
-            gap = min(x - X0, X1 - x, y - Y0, Y1 - y) - pcbnew.ToMM(pad.GetDrillSize().x) / 2
+            gap = _edge_gap(x, y) - pcbnew.ToMM(pad.GetDrillSize().x) / 2
             if gap < NPTH_EDGE_MIN:
                 bad.append(f"{fp.GetReference()} が外形まで {gap:.2f}mm")
     if bad:

@@ -16,7 +16,7 @@
 | 層 / 厚さ / 銅 | 2 層 / 1.6mm / 1oz | 2 層で足りた（HHKB） |
 | 表面処理 | 有鉛 HASL | ¥0（無鉛は +¥222） |
 | Remove Order Number | Yes | |
-| 注文 | ① 面付けの板（panel_db_pod）: 板 5 枚・組み立て 2 枚 → 子基板 2（左右）・島 2（1 は予備） ② センサー基板（tb_sensor）: 板 5・組み立て 2（1 は予備）。同じカートで | 決定記録 2026-12-14-co-order |
+| 注文 | ① 面付けの板（panel_db_pod）: 板 5 枚・組み立て 2 枚 → 子基板 2（左右）・翼の基板 2（1 は予備） ② センサー基板（tb_sensor）: 板 5・組み立て 2（1 は予備）。同じカートで | 決定記録 2026-12-14-co-order |
 | PCBA | Economic・実装面は ① 裏 ② 表 | Standard は部品から板端 2.5mm 以上・70×70 以上が条件 |
 | Confirm Parts Placement | Yes | §1 を見るため |
 
@@ -32,7 +32,7 @@ Fabrication Toolkit は `PYTHONPATH=~/Documents/KiCad/10.0/3rdparty/plugins` を
 
 | 見たもの | 期待 | 結果（日付） |
 |---|---|---|
-| **★ 発注する板: 子基板と島の面付け（pcb/panel_db_pod.kicad_pcb・tools/panelize.py）** | 2 枚の部品そのまま・全部 bottom・基準マークと基準穴とミシン目は BOM・CPL に無い | **BOM 7 行（2 枚の行を合わせた物。J_ACC と J_POD は同じ C160406 で 1 行）・CPL 10 部品すべて bottom・座標は板ごとに一定のずれ・回転は元の板と同じ。DRC 違反 0・未配線 0・警告はミシン目の穴どうし 40 と Kailh の 2（2026-12-14・test_hhkb_tented_panel）** |
+| **★ 発注する板: 子基板と左の翼の基板の面付け（pcb/panel_db_pod.kicad_pcb・tools/panelize.py）** | 2 枚の部品そのまま・全部 bottom・基準マークと基準穴とミシン目は BOM・CPL に無い | **BOM 7 行（2 枚の行を合わせた物。J_ACC と J_POD は同じ C160406 で 1 行・1MΩ は子基板の R_HI/R_LO と翼の R_ENC_A/B で 1 行 C17514・1nF C1588）・CPL 13 部品すべて bottom。翼の部品は親指の弧に沿って斜め（ソケット 213°・233.5°、R/C 223.2°）。エンコーダ EC10E と中クリックのタクトは出ない（手ではんだ）。DRC 違反 0・未配線 0・警告はミシン目の穴どうしと Kailh の 2（2026-12-15 に翼の基板を作り直して面付けし直し、複製に Fabrication Toolkit（-t）を通して読んだ・test_hhkb_tented_panel）。斜めの部品が正しく載るかは発注の画面のプレビューで人が見る** |
 | **トラックボールのセンサー基板（pcb/tb_sensor.kicad_pcb）** | 別の注文・部品は top | BOM 8 行・CPL 12 部品すべて top。PMW3610 は手ではんだで出ない（2026-12-14） |
 | **左右共通の子基板（pcb/db.kicad_pcb）** | BOM 全行に番号・CPL は全部 bottom・XIAO と手で付けるパッドと穴が無い | **BOM 5 行すべてに番号（D_PWR C8598・J_ACC C160406・J_MAIN C88360・R_HI/R_LO C17514・R_SDIO C17513）。CPL 6 部品すべて bottom。XIAO・パッド 2・穴 3・ジャンパは無い。D_PWR・J_MAIN・R_HI・R_LO の座標と回転は下の旧い板と同じ（2026-12-14）** |
 | BOM の LCSC Part # | 全行に番号 | 5 行すべてに番号（2026-12-14・右だけの旧い板） |
