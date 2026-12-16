@@ -16,7 +16,7 @@ siderakb v2.1 と**同じにするもの**（どれも siderakb の実物から�
 変えるもの（理由は docs/trackball.md §8）:
   - 取付穴 φ3.2（M3）→ **φ2.2（M2）**。M2 で留めるので 0.6 ずれていた
   - J1: 2.54mm の穴（線を手ではんだ付け）→ **JST SH 7 ピン横 SM07B-SRSS-TB**（子基板の J_ACC と同じ品・
-    同じ並び。まっすぐな SH のケーブルでつながる）。口は −x の縁（カップの座標の +y＝線の溝の側）
+    同じ並び。まっすぐな SH のケーブルでつながる）。siderakb とは 2 番と 3 番を入れ替えた（GND を SDIO と SCLK の間に）。口は −x の縁（カップの座標の +y＝線の溝の側）
   - 外形の左の辺を 1.75 外へ（138.25 → 136.5）。J1 の固定の金具と外形の間を 0.4 以上、J1 の信号のパッドと
     U1 の足の間を 1.55 取るため
   - JP1（電圧の切り替えのジャンパ）を消し、**VDDIO を VIN へ銅で直結**（siderakb の「3.3V Logic」[1-2 3] と同じ結線）。
@@ -40,6 +40,8 @@ from foundry import fab_fields, paths                  # noqa: E402
 from foundry.pcb import _apply_rules, thicken_silk   # noqa: E402
 from foundry.pcb_rules import JLC, sync_project_rules  # noqa: E402
 from foundry.project import load                        # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gen_db as db                                     # noqa: E402  ベタへのサーマルの決め方を子基板と共有する
 
 SPEC = load("hhkb_tented").spec
 
@@ -58,6 +60,11 @@ TRACK_W = 0.25
 PWR_W = 0.4
 GND_CLEAR = 0.3
 POWER_NETS = {"VIN", "GND", "+1V8"}
+# チャージポンプとレーザーの線。データシート（図 6 の注記）は CP・CN・VCP を 20mil（0.508mm）より太く 3mm 未満で、と書く。
+# siderakb の .kicad_pcb はこの 3 本と −VCSEL を 0.5、+VCSEL を 0.3〜0.5 で引いている。レーザーの ±VCSEL も同じ組に入れる
+# （2026-12-17 の基板の見直し・それまではどれも 0.25）
+PUMP_W = 0.51
+PUMP_NETS = {"CP", "CN", "VCP", "+VCSEL", "-VCSEL"}
 # ねじの頭・座金（F）とシム（B）が載る円に線・ビアを通さない（両面）。半径は spec の外径から導く
 HEAD_R = max(SPEC.TB_WASHER[0], SPEC.TB_SHIM_OD, SPEC.TB_SCREW_HEAD[0]) / 2 + 0.4
 PASSES_TRIED = (100, 150, 200, 60, 80, 120, 250, 300)
@@ -66,9 +73,9 @@ PASSES_TRIED = (100, 150, 200, 60, 80, 120, 250, 300)
 U1_NETS = {"1": "+VCSEL", "2": "SDIO", "3": "SCLK", "5": "nCS", "6": "VIN", "7": "nRESET", "8": "MOTION",
            "9": "VCP", "10": "+VCSEL", "11": "GND", "12": "CP", "13": "CN", "14": "+1V8",
            "15": "-VCSEL", "16": "-VCSEL"}
-# J1 の並びは子基板の J_ACC と 1:1（1 VIN・2 GND・3 SDIO・4 SCLK・5 nCS・6 MOTION・7 nRESET）。
-# siderakb の J1（2.54mm）の並びとも同じ
-J1_NETS = {"1": "VIN", "2": "GND", "3": "SDIO", "4": "SCLK", "5": "nCS", "6": "MOTION", "7": "nRESET",
+# J1 の並びは子基板の J_ACC と 1:1（1 VIN・2 SDIO・3 GND・4 SCLK・5 nCS・6 MOTION・7 nRESET）。
+# siderakb の J1（2.54mm・1 VIN・2 GND・3 SDIO）から 2 と 3 を入れ替えた: GND を SDIO と SCLK の間の盾に（spec.ACC_PORT）
+J1_NETS = {"1": "VIN", "2": "SDIO", "3": "GND", "4": "SCLK", "5": "nCS", "6": "MOTION", "7": "nRESET",
            "MP": "GND"}
 
 R0603 = (FP / "Resistor_SMD.pretty", "R_0603_1608Metric")
@@ -96,8 +103,12 @@ PARTS = [
     ("C5", C0603, (142.4, 92.8, 90, "F"), {"1": "+VCSEL", "2": "GND"}, "10nF"),       # 1 番の上
     ("C6", C0805, (159.459, 107.811, 90, "F"), {"1": "VCP", "2": "GND"}, "10uF"),
     ("C7", C0603, (157.5, 108.0, 90, "F"), {"1": "VCP", "2": "GND"}, "10nF"),
-    ("C8", C0603, (146.5, 88.0, 90, "F"), {"1": "VIN", "2": "GND"}, "1uF"),
-    ("C9", C0603, (153.5, 88.0, 90, "F"), {"1": "+1V8", "2": "GND"}, "1uF"),
+    # C8 は横向き（VIN を U2 の側・GND を外の側）。縦だと U2 の 1 番と 3 番（どちらも VIN）をつなぐ線が C8 の GND の
+    # パッドを三方から囲み、ベタが細い隙間 1 か所からしか届かなかった（2026-12-17・スポークが 1 本の DRC で見つけた）
+    ("C8", C0603, (146.0, 88.0, 180, "F"), {"1": "VIN", "2": "GND"}, "1uF"),
+    # C9 も同じ理由で横向き（+1V8 を U2 の側・GND を外へ）。縦では GND のパッドが線に囲まれ、つながりはパッドに重なった
+    # ビアだけだった（ビアをパッドに載せないようにしたら島になった・2026-12-17）
+    ("C9", C0603, (154.0, 88.0, 0, "F"), {"1": "+1V8", "2": "GND"}, "1uF"),
     ("R1", R0603, (141.3, 108.25, 180, "F"), {"1": "VIN", "2": "nRESET"}, "10k"),    # nRESET の引き上げ。VIN を U1 の側へ
     # 測る所（siderakb と同じ 3 つ・同じ位置）。手で当てるだけで部品ではない
     ("TP1", TP, (160.35, 91.25, 0, "F"), {"1": "GND"}, "GND"),
@@ -292,6 +303,11 @@ def power_class(board):
     ns.SetNetclass("PWR", nc)
     for n in sorted(POWER_NETS):
         ns.SetNetclassPatternAssignment(n, "PWR")
+    pump = pcbnew.NETCLASS("PUMP")
+    pump.SetTrackWidth(MM(PUMP_W))
+    ns.SetNetclass("PUMP", pump)
+    for n in sorted(PUMP_NETS):
+        ns.SetNetclassPatternAssignment(n, "PUMP")
     board.SynchronizeNetsAndNetClasses(True)
 
 
@@ -364,10 +380,14 @@ def _collides(board, via):
     r = via.GetWidth(pcbnew.F_Cu) / 2 + MM(0.3)
     for fp in board.GetFootprints():
         for pad in fp.Pads():
-            if pad.GetNetname() == "GND" and pad.GetAttribute() == pcbnew.PAD_ATTRIB_SMD:
-                continue                    # GND の面実装のパッドの脇に GND のビアを打つのはよい
             bb = pad.GetBoundingBox()
-            bb.Inflate(int(r))
+            if pad.GetNetname() == "GND" and pad.GetAttribute() == pcbnew.PAD_ATTRIB_SMD:
+                # GND の面実装のパッドの脇に GND のビアを打つのはよいが、パッドに載せない（0.1 離す）。以前は載ってよいことに
+                # なっていて、C6・C8・C9 の GND にビアが重なった: スポークを飛ばして裏のベタへ直結し、穴にはんだが吸われる
+                # （2026-12-17 の独立の見直し）
+                bb.Inflate(int(via.GetWidth(pcbnew.F_Cu) / 2 + MM(0.1)))
+            else:
+                bb.Inflate(int(r))
             if bb.Contains(pos):
                 return True
     for t in board.GetTracks():
@@ -436,6 +456,7 @@ def _via_spot_ok(x, y):
 
 
 def pour(board):
+    db.thermal_pads(board)
     gnd = board.FindNet("GND")
     for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
         z = _poly_zone(board, [(X0, Y0), (X1, Y0), (X1, Y1), (X0, Y1)])
@@ -445,6 +466,7 @@ def pour(board):
         z.SetLocalClearance(MM(GND_CLEAR))
         z.SetMinThickness(MM(0.25))
         z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+        db.pour_zone_thermal(z)
         z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
         board.Add(z)
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())

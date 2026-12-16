@@ -122,7 +122,7 @@ def test_the_connector_pins_are_the_daughterboards_one_to_one(ours):
     mine, theirs_ = j1_roles(ours), db_roles(daughterboard())
     assert sorted(mine) == [str(i) for i in range(1, 8)]
     assert mine == theirs_, (mine, theirs_)
-    assert mine == {"1": "vin", "2": "gnd", "3": "sdio", "4": "sclk", "5": "ncs", "6": "motion", "7": "nreset"}
+    assert mine == {"1": "vin", "2": "sdio", "3": "gnd", "4": "sclk", "5": "ncs", "6": "motion", "7": "nreset"}
 
 
 def test_the_pin_check_notices_a_swap(ours):
@@ -155,8 +155,12 @@ def test_the_mouth_check_notices_a_turned_connector(ours):
 # ---------------------------------------------------------------------------
 # 2. 結線が siderakb v2.1 と同じ（VDDIO を VIN へ寄せ、消した部品を除く）
 # ---------------------------------------------------------------------------
-def netlist(b, merge_vddio=False):
-    """{ネット名: {(参照名, 足)}}。消した部品・固定の金具 MP・1 つしか残らないネットは除く。"""
+# J1 の 2 番と 3 番は siderakb と入れ替えた（GND を SDIO と SCLK の間に・2026-12-17）。siderakb の 2 番 → この板の 3 番
+J1_SWAP = {"2": "3", "3": "2"}
+
+
+def netlist(b, merge_vddio=False, j1_swap=None):
+    """{ネット名: {(参照名, 足)}}。消した部品・固定の金具 MP・1 つしか残らないネットは除く。j1_swap で J1 の足の番号を読み替える。"""
     nets = {}
     for ref, p in b.items():
         if ref in REMOVED:
@@ -164,6 +168,8 @@ def netlist(b, merge_vddio=False):
         for n, net in p["pads"]:
             if not net or net.startswith("unconnected-") or n == "MP":
                 continue
+            if ref == "J1" and j1_swap:
+                n = j1_swap.get(n, n)
             if merge_vddio and net == "VDDIO":
                 net = "VIN"
             nets.setdefault(net, set()).add((ref, n))
@@ -177,8 +183,11 @@ def same_connections(a, b):
 
 
 def test_every_pin_is_wired_as_in_siderakb(ours, theirs):
-    only_ours, only_theirs = same_connections(netlist(ours), netlist(theirs, merge_vddio=True))
+    only_ours, only_theirs = same_connections(netlist(ours), netlist(theirs, merge_vddio=True, j1_swap=J1_SWAP))
     assert only_ours == [] and only_theirs == [], (only_ours, only_theirs)
+    # 入れ替えは J1 の 2・3 番だけ（読み替えないと違いはちょうどその 2 本）
+    a, b = same_connections(netlist(ours), netlist(theirs, merge_vddio=True))
+    assert {p for net in a + b for p in net if p[0] == "J1"} == {("J1", "2"), ("J1", "3")}
     # 母数: U1 の 16 本のうち NC の 4 番以外の 15 本がどこかのネットに入っている
     covered = {pin for net in netlist(ours).values() for ref, pin in net if ref == "U1"}
     assert covered == {str(i) for i in range(1, 17)} - {"4"}
@@ -188,8 +197,8 @@ def test_the_wiring_check_notices_a_swapped_cap_and_an_unmerged_vddio(ours, thei
     b = copy.deepcopy(ours)
     b["C4"]["pads"] = [(n, {"CP": "CN", "CN": "CP"}.get(net, net)) for n, net in b["C4"]["pads"]]
     b["C5"]["pads"] = [(n, "VCP" if net == "+VCSEL" else net) for n, net in b["C5"]["pads"]]
-    assert same_connections(netlist(b), netlist(theirs, merge_vddio=True)) != ([], [])
-    assert same_connections(netlist(ours), netlist(theirs, merge_vddio=False)) != ([], [])
+    assert same_connections(netlist(b), netlist(theirs, merge_vddio=True, j1_swap=J1_SWAP)) != ([], [])
+    assert same_connections(netlist(ours), netlist(theirs, merge_vddio=False, j1_swap=J1_SWAP)) != ([], [])
 
 
 def vddio_is_vin(b):
@@ -351,3 +360,131 @@ def test_the_pin_trace_notices_a_firmware_swap(ours, monkeypatch):
     tb["sck"], tb["ncs"] = tb["ncs"], tb["sck"]
     monkeypatch.setattr(SPEC, "TRACKBALL", tb)
     assert j1_roles(ours) != db_roles(daughterboard())
+
+
+# ---------------------------------------------------------------------------
+# GND のベタへの繋ぎ方（未発注の 3 枚・2026-12-17 の基板の見直し）
+# ---------------------------------------------------------------------------
+
+UNORDERED = ("tb_sensor", "db", "pod")
+# 手ではんだ付けする GND の足（見直しで名指しした物）。規則の式が変わってもこれは必ずサーマル
+HAND_GND = {"tb_sensor": {("U1", "11")}, "db": {("U_MCU", "13"), ("BT1_-", "1")},
+            "pod": {("ENC1", "C"), ("ENC1", "MP"), ("SW_MID", "2")}}
+
+
+def gnd_pads(text):
+    """{(参照名, パッド番号): サーマルか} を GND のパッドについて。パッドの塊の (zone_connect 1) を読む。"""
+    out = {}
+    for _, blk in _blocks(text):
+        ref = REF.search(blk).group(1)
+        for p in re.split(r"\n\s*\(pad ", blk)[1:]:
+            if re.search(r'\(net (?:\d+ )?"GND"\)', p):
+                n = re.match(r'"([^"]*)"', p).group(1)
+                out[(ref, n)] = out.get((ref, n), False) or "(zone_connect 1)" in p
+    return out
+
+
+def thermal_wanted(text):
+    """手ではんだの部品（spec.NOT_ASSEMBLED の種類）の GND と、JLC が付ける 2 端子の R・C の GND の側。"""
+    want = set()
+    for _, blk in _blocks(text):
+        ref = REF.search(blk).group(1)
+        kind = next((k for pat, k in SPEC.FAB_KINDS.items() if re.fullmatch(pat, ref)), None)
+        two = re.fullmatch(r"[RC]\w*", ref) and len(re.findall(r"\n\s*\(pad ", blk)) == 2
+        if kind and (kind in SPEC.NOT_ASSEMBLED or two):
+            want |= {(ref, n) for n, net in pads(blk) if net == "GND"}
+    return want
+
+
+def check_thermal(name, text):
+    got = gnd_pads(text)
+    want = thermal_wanted(text)
+    bad = [k for k, th in got.items() if th != (k in want)]
+    missing = HAND_GND[name] - {k for k, th in got.items() if th}
+    return bad, missing
+
+
+@pytest.mark.parametrize("name", UNORDERED)
+def test_hand_soldered_and_two_pin_gnd_pads_are_thermal_and_the_rest_solid(name):
+    """手ではんだの GND はスポークで（両面のベタに熱が逃げてこてで温まらない。センサーは 260°C・7 秒まで）、
+    JLC の 2 端子の部品の GND もスポークで（片側だけ直結だと立ち上がる）。ほかは直結（GND の戻りを細くしない）。"""
+    text = (PROJ / "pcb" / f"{name}.kicad_pcb").read_text()
+    bad, missing = check_thermal(name, text)
+    assert not bad and not missing, (bad, missing)
+
+
+def test_the_thermal_check_notices_a_solid_hand_pad():
+    text = (PROJ / "pcb" / "tb_sensor.kicad_pcb").read_text()
+    blk = next(b for _, b in _blocks(text) if REF.search(b).group(1) == "U1")
+    assert "(zone_connect 1)" in blk
+    broken = text.replace(blk, blk.replace("(zone_connect 1)", ""))
+    assert check_thermal("tb_sensor", broken) != ([], set())
+
+
+PUMP = {"CP", "CN", "VCP", "+VCSEL", "-VCSEL"}
+
+
+def thin_pump_traces(text):
+    """CP・CN・VCP・±VCSEL の線のうち 0.508 より細いもの。5 本とも線があることも見る。"""
+    segs = re.findall(r'\(segment\s*\(start [\d. -]+\)\s*\(end [\d. -]+\)\s*\(width ([\d.]+)\)\s*\(layer "[^"]+"\)\s*'
+                      r'\(net "([^"]+)"\)', text)
+    assert len(segs) > 20
+    pump = [(float(w), n) for w, n in segs if n in PUMP]
+    assert {n for _, n in pump} == PUMP
+    return [(w, n) for w, n in pump if w < 0.508]
+
+
+def test_the_charge_pump_and_laser_traces_are_wide():
+    """データシートの図 6: CP・CN・VCP は 20mil（0.508mm）より太く。±VCSEL も同じ（siderakb は 0.5）。"""
+    assert thin_pump_traces(BOARD.read_text()) == []
+
+
+def test_the_width_check_notices_a_thin_pump_trace():
+    text = BOARD.read_text()
+    m = re.search(r'\(width ([\d.]+)\)(\s*\(layer "[^"]+"\)\s*\(net "CP"\))', text)
+    broken = text[:m.start()] + "(width 0.25)" + m.group(2) + text[m.end():]
+    assert thin_pump_traces(broken)
+
+
+def vias_on_smd_pads(text, gap=0.0):
+    """面実装のパッド（回した長方形）に、ビアの円が gap より近い組 [(参照名, パッド, ビアの位置)]。パッドに載ったビアは
+    スポークを飛ばして裏のベタへ直結し、穴にはんだが吸われる（2026-12-17 の独立の見直しで C6・C8・C9 に見つかった）。"""
+    vias = [(float(x), float(y), float(d)) for x, y, d in
+            re.findall(r'\(via\s*\(at ([-\d.]+) ([-\d.]+)\)\s*\(size ([\d.]+)\)', text)]
+    out = []
+    for _, blk in _blocks(text):
+        ref = REF.search(blk).group(1)
+        a = AT.search(blk)
+        fx, fy, fr = float(a.group(1)), float(a.group(2)), math.radians(float(a.group(3) or 0))
+        for p in re.split(r"\n\s*\(pad ", blk)[1:]:
+            m = re.match(r'"([^"]*)" smd \w+\s*\(at ([-\d.]+) ([-\d.]+)(?: ([-\d.]+))?\)\s*\(size ([\d.]+) ([\d.]+)\)', p)
+            if not m:
+                continue
+            px, py = float(m.group(2)), float(m.group(3))
+            pr = math.radians(float(m.group(4) or 0))
+            cx = fx + px * math.cos(fr) + py * math.sin(fr)
+            cy = fy - px * math.sin(fr) + py * math.cos(fr)
+            hw, hh = float(m.group(5)) / 2, float(m.group(6)) / 2
+            for vx, vy, d in vias:
+                dx, dy = vx - cx, vy - cy
+                u = dx * math.cos(pr) - dy * math.sin(pr)
+                v = dx * math.sin(pr) + dy * math.cos(pr)
+                ex, ey = max(abs(u) - hw, 0), max(abs(v) - hh, 0)
+                if math.hypot(ex, ey) < d / 2 + gap:
+                    out.append((ref, m.group(1), (vx, vy)))
+    return out
+
+
+@pytest.mark.parametrize("name", UNORDERED)
+def test_no_via_sits_on_a_surface_pad(name):
+    assert vias_on_smd_pads((PROJ / "pcb" / f"{name}.kicad_pcb").read_text()) == []
+
+
+def test_the_via_check_notices_a_via_on_a_pad():
+    text = BOARD.read_text()
+    blk = next(b for _, b in _blocks(text) if REF.search(b).group(1) == "C9")
+    a = AT.search(blk)
+    assert float(a.group(3) or 0) == 0                  # 横向き: GND の 2 番は +x へ 0.775
+    via = f'\t(via\n\t\t(at {float(a.group(1)) + 0.775:g} {a.group(2)})\n\t\t(size 0.6)\n'
+    i = text.index("\t(via\n")
+    assert vias_on_smd_pads(text[:i] + via + text[i:])

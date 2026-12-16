@@ -188,15 +188,15 @@ def test_no_left_pin_is_used_twice(project):
     pins += [S.ACC_PORT[pin_of[name]] for _, name in S.POD_KEYS]
     nrf = [_nrf(p) for p in pins]
     assert len(nrf) == len(set(nrf)) == 14, nrf
-    # ホイールと左の角のクリックは子基板の口の 3〜7 番のちょうど 5 本
+    # ホイールと左の角のクリックは子基板の口の 2・4〜7 番のちょうど 5 本
     assert set(S.ACC_PORT.values()) == {S.ENCODER["a"], S.ENCODER["b"]} | {S.ACC_PORT[pin_of[n]] for _, n in S.POD_KEYS}
 
 
 def test_the_port_pins_mean_the_same_on_both_sides(project):
     """右のトラックボールの 5 本も、同じ口の同じ番号（同じ子基板を左右で使うので）。"""
     S, tb = project.spec, project.spec.TRACKBALL
-    assert [S.ACC_PORT[n] for n in (3, 4, 5, 6, 7)] == [tb["miso"], tb["sck"], tb["ncs"], tb["motion"], tb["nreset"]]
-    assert [S.POD_PINS[n] for n in (3, 4)] == ["ENC_A", "ENC_B"]
+    assert [S.ACC_PORT[n] for n in (2, 4, 5, 6, 7)] == [tb["miso"], tb["sck"], tb["ncs"], tb["motion"], tb["nreset"]]
+    assert [S.POD_PINS[n] for n in (2, 4)] == ["ENC_A", "ENC_B"]
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
@@ -284,7 +284,7 @@ def check_trackball(text, tb):
     assert "GPIO_ACTIVE_LOW" in re.search(r"reset-gpios\s*=\s*<([^>]*)>", sensor).group(1)
     assert prop_int(sensor, "spi-max-frequency") == tb["spi_hz"]
     assert prop_int(sensor, "res-cpi") == tb["cpi"]
-    # MOSI と MISO は別のピン（送信は 1kΩ を通し、受信は直接 SDIO へ）
+    # MOSI と MISO は別のピン（送信は R_SDIO 2.2kΩ を通し、受信は直接 SDIO へ）
     assert tb["mosi"] != tb["miso"]
 
 

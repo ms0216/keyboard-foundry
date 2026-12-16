@@ -13,7 +13,7 @@
     閉じていても 6.6µA（spec.ENCODER の注記）
   - 中クリック（XKB TS-1187A・表）: ENC_PUSH と GND（内蔵のプルアップ）
   - 子基板への口 J_POD（JST SH 7 ピン横向き SM07B-SRSS-TB・裏・口を面の座標の +y（付け根と反対）へ）。並びは子基板の口と同じ
-    （1 V3V3・2 GND・3 ENC_A・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R）。1 番どうしをつなぐまっすぐな線 1 本
+    （1 V3V3・2 ENC_A・3 GND・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R）。1 番どうしをつなぐまっすぐな線 1 本
 """
 
 import json
@@ -40,8 +40,8 @@ KEYSW = paths.LIB / "keyswitch.pretty"
 MM = pcbnew.FromMM
 
 # 子基板の口と同じ並び（決まっている。tests/test_hhkb_tented_pod.py が別に書いた表と突き合わせる）
-# 口の 3〜7 番の役目は spec.POD_PINS が唯一の出所（ファームも同じ表を読む）
-J_POD_NETS = {"1": "V3V3", "2": "GND", **{str(n): name for n, name in SPEC.POD_PINS.items()}}
+# 口の 2・4〜7 番の役目は spec.POD_PINS が唯一の出所（ファームも同じ表を読む）
+J_POD_NETS = {"1": "V3V3", "3": "GND", **{str(n): name for n, name in SPEC.POD_PINS.items()}}
 POWER_NETS = {"V3V3", "GND"}
 TRACK_W = 0.25
 GND_CLEAR = 0.3
@@ -260,6 +260,7 @@ def power_class(board):
 
 
 def pour(board):
+    db.thermal_pads(board)
     gnd = board.FindNet("GND")
     for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
         z = pcbnew.ZONE(board)
@@ -273,6 +274,7 @@ def pour(board):
         z.SetLocalClearance(MM(GND_CLEAR))
         z.SetMinThickness(MM(0.25))
         z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+        db.pour_zone_thermal(z)
         z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
         board.Add(z)
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())

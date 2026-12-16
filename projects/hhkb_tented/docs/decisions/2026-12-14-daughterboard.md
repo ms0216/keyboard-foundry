@@ -32,7 +32,7 @@
 | 3 | 左右とも FFC の口の x が本体基板の J_DB から 2.0mm 以内 | **左 0.0・右 1.4**（旧右の板は 1.9） | test_the_ffc_reaches_the_main_board_connector（J_DB は発注した板の写し・子基板は板のファイルから） |
 | 4 | 左右とも子基板がコブの内側の壁から 0.8 以上・電池と重ならない | 右は壁から 0.8（ちょうど）、左は 1.0 | test_the_spine_holds_the_battery_and_the_daughterboard |
 | 5 | アンテナ（禁止域＝チップ＋2.0 の縁）と電池の箱が 10mm 以上 | **左 15.9・右 50.0** | test_the_antenna_is_kept_away_from_the_battery（禁止域は板のファイルの ANTENNA_KEEPOUT。チップの位置は Seeed の Plus の基板の ANT1＝外） |
-| 6 | 付属品の口のピン → XIAO の端子が固定の表のとおり | 1 V3V3・2 GND・3 D4 直結＋D12 を 1kΩ 経由・4 D11・5 D13・6 D19・7 D18（4・5・7 は 2026-12-17 から直列の 1kΩ を通す・open-gaps #49） | test_the_accessory_port_is_the_fixed_pin_table（Seeed の Plus の端子表＝外） |
+| 6 | 付属品の口のピン → XIAO の端子が固定の表のとおり | 1 V3V3・2 D4 直結＋D12 を 2.2kΩ 経由・3 GND（2026-12-17 に 2 と 3 を入れ替え・SDIO と SCLK の間に GND）・4 D11・5 D13・6 D19・7 D18（4・5・7 は 2026-12-17 から直列の 1kΩ を通す・open-gaps #49） | test_the_accessory_port_is_the_fixed_pin_table（Seeed の Plus の端子表＝外） |
 | 7 | 口に挿したプラグと線の逃げ（口の前 6mm・高さ 2.95）が体・蓋・FFC・電池に当たらない | 当たらない（子基板の前だけ、コブから本体の下への通り道を子基板の下面まで上げた） | test_the_accessory_plug_has_room・test_nothing_interferes（プラグの仮部品） |
 | 8 | 電源部（電池の受け・スイッチ・ショットキー・分圧）は HHKB と同じ | 部品・結線・位置とも同じ | 条件 1 と同じ検査 |
 | 9 | DRC 違反 0・未配線 0・警告 0 | 0・0・0 | test_the_board_has_no_drc_violation_and_nothing_unrouted・記録 pcb/db.drc.json |

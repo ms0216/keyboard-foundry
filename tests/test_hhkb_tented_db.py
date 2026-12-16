@@ -35,9 +35,9 @@ PLUS_PAD = {"1": "D0", "2": "D1", "3": "D2", "4": "D3", "5": "D4", "6": "D5", "7
 PLUS_GPIO = {"D4": "&gpio0 4", "D11": "&gpio0 15", "D12": "&gpio0 19", "D13": "&gpio1 1",
              "D17": "&gpio1 3", "D18": "&gpio1 5", "D19": "&gpio1 7"}
 # 付属品の口 J_ACC のピン → XIAO の端子（**固定**。決定記録 2026-12-14-daughterboard。左右の付属品の基板がこれに合わせる）。
-# 3 番は D4 に直結、D12 は R_SDIO（1kΩ）を通して
-ACC_PINS = {"1": "3V3", "2": "GND", "3": "D4", "4": "D11", "5": "D13", "6": "D19", "7": "D18"}
-ACC_VIA_R = ("3", "D12")
+# 2 番は D4 に直結、D12 は R_SDIO（2.2kΩ）を通して。3 番の GND が 2 番（SDIO）と 4 番（SCLK）の間の盾
+ACC_PINS = {"1": "3V3", "2": "D4", "3": "GND", "4": "D11", "5": "D13", "6": "D19", "7": "D18"}
+ACC_VIA_R = ("2", "D12")
 # 4・5・7 番は XIAO の端子から直列の 1kΩ を通して口へ（右のファームを左に焼いたときの短絡よけ・spec.ACC_SERIES_OHM）
 ACC_SERIES = {"4": "R_ACC4", "5": "R_ACC5", "7": "R_ACC7"}
 
@@ -51,8 +51,8 @@ def series_r(b, pin, xiao_net, j_net):
     if sorted(r["pads"].values()) != sorted([xiao_net, j_net]) or xiao_net == j_net:
         return f"{ref} {r['pads']} が XIAO の {xiao_net!r} と口の {pin} 番 {j_net!r} の間に無い"
     return None
-# siderakb pmw3610-pcb rev2.1 の J1（1 VIN・2 GND・3 SDIO・4 SCLK・5 nCS・6 MOTION・7 nRESET）
-SENSOR_J1 = {"1": "vin", "2": "gnd", "3": "sdio", "4": "sclk", "5": "ncs", "6": "motion", "7": "nreset"}
+# センサー基板の J1（1 VIN・2 SDIO・3 GND・4 SCLK・5 nCS・6 MOTION・7 nRESET。siderakb rev2.1 から 2 と 3 を入れ替えた）
+SENSOR_J1 = {"1": "vin", "2": "sdio", "3": "gnd", "4": "sclk", "5": "ncs", "6": "motion", "7": "nreset"}
 # Seeed の Plus の基板の ANT1: モジュールの中心から (−9.40, −1.80)、チップ 1.6 × 3.2（lib/README.md）
 ANT_CENTER, ANT_HALF = (-9.40, -1.80), (0.8, 1.6)
 

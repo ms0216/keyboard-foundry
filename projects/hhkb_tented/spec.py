@@ -64,12 +64,14 @@ ZMK = {
     },
 }
 
-# 子基板の 7 ピンの口（JST SH・SM07B-SRSS-TB）。**左右で同じ子基板**を使い、口の 3〜7 番がどの XIAO の端子かも
+# 子基板の 7 ピンの口（JST SH・SM07B-SRSS-TB）。**左右で同じ子基板**を使い、口の 2・4〜7 番がどの XIAO の端子かも
 # 同じ（決定記録 docs/decisions/2026-12-14-daughterboard.md）。1 = 電源のレール（電池 2 本をショットキー経由・
-# 1.8〜3.2V）・2 = GND。3 番には D4 が直結し、D12 も 1kΩ（R_SDIO）を通してつながる（右のセンサーの送信用。
-# 左では D12 を使わない＝入力のまま。1kΩ の先で浮いているだけ）。
+# 1.8〜3.2V）・3 = GND。**GND を SDIO（2）と SCLK（4）の間に挟む**: 線の中で SCLK の縁が隣の SDIO に乗らないように
+# （書き込みの間の SDIO は R_SDIO を通して駆動するので、隣からの結合に弱い。2026-12-17 の基板の見直し）。
+# 2 番には D4 が直結し、D12 も 2.2kΩ（R_SDIO）を通してつながる（右のセンサーの送信用。
+# 左では D12 を使わない＝入力のまま。抵抗の先で浮いているだけ）。
 # 番号 → XIAO の端子（Zephyr の gpio の書き方。D 番号との対応は右の overlay の冒頭）
-ACC_PORT = {3: "&gpio0 4",   # D4（P0.04）
+ACC_PORT = {2: "&gpio0 4",   # D4（P0.04）
             4: "&gpio0 15",  # D11（P0.15）
             5: "&gpio1 1",   # D13（P1.01）
             6: "&gpio1 7",   # D19（P1.07）
@@ -78,7 +80,7 @@ ACC_PORT = {3: "&gpio0 4",   # D4（P0.04）
 # 左に焼くと右の出力（SCK はモード 3 で休みが High・NCS・NRESET）が左のホイールの B 相（止まると閉じていることがある）・
 # 中クリック・右クリックの GND に直接ぶつかる。nRF52840 の資料に出力を GND に短絡したときの電流と耐えられる時間は無い。
 # 1kΩ なら 3.3mA（標準の駆動の範囲）。左の入力では内蔵のプルアップ（約 13kΩ）と分けて Low は 0.24V、
-# 右の SCK・NCS・NRESET は 1MHz で時定数が 1kΩ × 数十 pF ＝ 数十 ns（半周期 500ns）。3 番は R_SDIO で、6 番は両方とも入力
+# 右の SCK・NCS・NRESET は 1MHz で時定数が 1kΩ × 数十 pF ＝ 数十 ns（半周期 500ns）。2 番は R_SDIO で、6 番は両方とも入力
 ACC_SERIES_OHM = 1000
 
 # 左の角の基板（tools/gen_pod.py）。口の番号の役目。クリック 3 つは**XIAO の端子に直結**（行列にも
@@ -87,7 +89,7 @@ ACC_SERIES_OHM = 1000
 # ソケットのはんだを温め直す。2026-12-14 の監査で致命として取り下げた）。
 # 押す手と動かす手を分ける: 玉は右手、クリックは左手（玉を転がしながら押さない＝押した瞬間に
 # カーソルがずれない・ドラッグが楽。MacKenzie 1991: トラックボールはドラッグが特に苦手）。
-POD_PINS = {3: "ENC_A", 4: "ENC_B", 5: "ENC_PUSH", 6: "CLICK_L", 7: "CLICK_R"}
+POD_PINS = {2: "ENC_A", 4: "ENC_B", 5: "ENC_PUSH", 6: "CLICK_L", 7: "CLICK_R"}
 # キーマップの 62〜64 個目の順（transform の最後の 3 つ・row 5 の col 0..2）
 POD_KEYS = (("左クリック", "CLICK_L"), ("右クリック", "CLICK_R"), ("中クリック（ホイールの押し込み）", "ENC_PUSH"))
 
@@ -96,16 +98,19 @@ POD_KEYS = (("左クリック", "CLICK_L"), ("右クリック", "CLICK_R"), ("�
 # 出力は決められない」）。以前の「止まると必ず開いている相だけを引く」読み方（foundry,encoder-gated・EC12PL 用）は
 # 使えない。両方の相を角の基板の 1MΩ（R_ENC_A・R_ENC_B）で引く: 両方閉じて止まっても 3.3V ÷ 1MΩ × 2 ≈ 6.6µA。
 # 1nF（C_ENC_A・C_ENC_B）と組んで 1ms（速く回しても 1 刻み約 4ms・雑音よけ）。内蔵のプルアップは使わない
-ENCODER = {"a": ACC_PORT[3], "b": ACC_PORT[4], "steps": 48, "triggers_per_rotation": 24}
+ENCODER = {"a": ACC_PORT[2], "b": ACC_PORT[4], "steps": 48, "triggers_per_rotation": 24}
 
 # 右のトラックボール: PMW3610（自前のセンサー基板 pcb/tb_sensor・VDDIO は銅で VIN＝子基板の 3V3 に直結）。
 # **専用の SPI**（キーの読み取りの 595 と線を共有しない）。XIAO Plus の増えた端子だけで足りる。
-# センサーの送受信は 1 本の線（SDIO）。**送信の線は 1kΩ を通して、受信の線は直接**つなぐ
+# センサーの送受信は 1 本の線（SDIO）。**送信の線は 2.2kΩ を通して、受信の線は直接**つなぐ
 # （Zephyr のドライバは読み出しの間も送信の線を動かすので、2 本を 1 つのピンにまとめる配線は
-# nRF52840 の資料で裏付けが無い。抵抗を挟めば、ぶつかっても電流は 3.3mA で済み、受信は正しい）。
+# nRF52840 の資料で裏付けが無い。抵抗を挟めば、ぶつかっても電流は約 1.1mA で済み、受信は正しい）。
+# 1kΩ から 2.2kΩ に上げた（2026-12-17 の基板の見直し）: 読み出しの間 nRF の SPIM は送信の線に 0xFF（High）を出すので、
+# センサーが Low を出すと抵抗に電流が流れる。1kΩ では約 3mA を受けてセンサーの Low が約 1.1V まで上がりうり、
+# nRF の Low の閾値 0.3 × VDD（約 0.9V）を超える。2.2kΩ なら約 1.1mA・約 0.66V
 # 子基板の R_SDIO の横に短絡用のはんだジャンパを置く（1 本にまとめる方式も実機で試せる）。
 # 暫定の値は辞書の外に出す（tests/test_meta の [暫定] の走査は代入の行しか見ない）
-TB_SPI_HZ = 1000000          # [暫定] データシートの上限は 2MHz。抵抗 1kΩ と SDIO の負荷（上限 100pF）の時定数 0.1µs に余裕を見た
+TB_SPI_HZ = 1000000          # [暫定] データシートの上限は 2MHz。抵抗 2.2kΩ と SDIO の負荷（上限 100pF）の時定数 0.22µs（半周期 0.5µs）
 TB_CPI = 800                 # [暫定] 200〜3200。玉の大きさと好みで決める（ファームの設定だけで変えられる）
 TRACKBALL = {
     "sensor": "PMW3610DM-SUDU",
@@ -115,14 +120,14 @@ TRACKBALL = {
     # D4 は HHKB では FFC の 7 番（SPARE）だったが、右の新しい子基板では FFC へ出さない（線の先の
     # 本体基板は露出ビアで終わるだけ）。
     "sck": ACC_PORT[4],      # D11（P0.15）・口の 4 番
-    "mosi": "&gpio0 19",     # D12（P0.19）→ R_SDIO 1kΩ → SDIO
-    "miso": ACC_PORT[3],     # D4 （P0.04）── SDIO・口の 3 番
+    "mosi": "&gpio0 19",     # D12（P0.19）→ R_SDIO 2.2kΩ → SDIO
+    "miso": ACC_PORT[2],     # D4 （P0.04）── SDIO・口の 2 番
     "ncs": ACC_PORT[5],      # D13（P1.01）・口の 5 番
     "motion": ACC_PORT[6],   # D19（P1.07）・口の 6 番。動いたら Low（ドライバに必須）
     "nreset": ACC_PORT[7],   # D18（P1.05）・口の 7 番。固まったときにやり直せるように
     "spi_hz": TB_SPI_HZ,
     "cpi": TB_CPI,
-    "r_sdio_ohm": 1000,
+    "r_sdio_ohm": 2200,
 }
 
 # --- ケース（projects/hhkb_tented/tools/gen_case.py）-------------------------------------------
@@ -289,7 +294,7 @@ TB_SENSOR_NOT_ASSEMBLED = {"pmw3610"}
 # --- 左右共通の子基板（projects/hhkb_tented/tools/gen_db.py が作る pcb/db.kicad_pcb・2 枚組む）---
 # 参照名 → 部品の種類（foundry/fab_fields.py が発注の道具に LCSC の番号を焼き込む）。fullmatch
 FAB_KINDS = {"U_MCU": "xiao_nrf52840_plus", "J_MAIN": "ffc_12p", "J_ACC": "jst_sh_7p",
-             r"R_SDIO|R_ACC[457]": "res_1k", "JP_SDIO": "solder_jumper", "D_PWR": "schottky",
+             r"R_ACC[457]": "res_1k", "R_SDIO": "res_2k2", "JP_SDIO": "solder_jumper", "D_PWR": "schottky",
              r"R_(HI|LO)": "res_1M", r"BT1_-|SW_PWR_1": "wire_pads",
              # 左の角の基板（gen_pod.py）
              r"SW_CLICK_[LR]": "keyswitch", "ENC1": "encoder_ec10e", "SW_MID": "tact_ts1187a", "J_POD": "jst_sh_7p",
@@ -305,6 +310,8 @@ PARTS = {
     **TB_SENSOR_PARTS,
     # 1kΩ 0805 1%。Basic（段取り費 $0）・在庫 3,400 万（2026-12-13 tools/kb の API）
     "res_1k": {"lcsc": "C17513", "desc": "1kOhm 0805 1% (0805W8F1001T5E)"},
+    # 2.2kΩ 0805 1%（R_SDIO）。Basic・在庫 227 万（2026-12-17 tools/kb の API）
+    "res_2k2": {"lcsc": "C17520", "desc": "2.2kOhm 0805 1% (0805W8F2201T5E)"},
     # JST SH 7 ピン横向き。Extended・在庫 20,863・$0.32（2026-12-13）。もう 1 つの番号 C20089329 と
     # C5306076 は在庫 0。センサー基板（pcb/tb_sensor）の J1 と同じ品・同じ並びで、1 番どうしの SH のケーブル 1 本で繋ぐ
     "jst_sh_7p": {"lcsc": "C160406", "desc": "JST SM07B-SRSS-TB(LF)(SN) 1.0mm 7P 横"},
@@ -361,9 +368,11 @@ CABLE_D = 3.0                # 線 7 本（被覆 φ0.4〜0.8）の束を丸め�
 # A07SR07SR30K○○○A。**末尾 A が 1 番どうし（1:1）、B は 1 番 → 7 番（1:N）**（2026-12-17 に直した。それまで逆に書いていた:
 # Digi-Key は A を「Socket to Socket, Reversed」と書くが、これはハウジングの向きが逆＝圧接の線では 1:1。Mouser は A を
 # 「SR JUMPER ASSY 1:1」、GAM の図面は B を「Pin Out: 1 to N」と書く。3 つとも本文ではなく検索の要約で読んだ）。
-# B を挿すと右では 3V3 がセンサーの NRESET に、GND が MOTION の出力に入る（PMW3610 は LCSC の在庫 0）。**届いたら挿す前に
+# B を挿すと右では 3V3 がセンサーの NRESET に、D4 が MOTION の出力に、GND が nCS に入り、センサーの VIN は NRESET の端子から 1kΩ 越しに
+# 給電される（2026-12-17 の並び。PMW3610 は LCSC の在庫 0）。**届いたら挿す前に
 # テスタで両端の 1 番どうしの導通を見る**（trackball.md・handover）。A の長さは 51・254・305mm を確かめた（254A は Digi-Key）。
-# 102・152・203 の A は見つけていない
+# 2026-12-17 の検索で A07SR07SR30K102A（101.6mm・Digi-Key 9922199・納期 8 週の表示）と A07SR07SR30K152A（Digi-Key 455-3715-ND・
+# 長さは検索の要約に無く、型番の並びからの推定）も見つけた。203 の A は見つけていない
 POD_CABLE_L = 203.0          # 角の基板 → 左の子基板（gen_case.cable_length が測る道＋余り 20 以下）
 TB_CABLE_L = 254.0           # 右のセンサー → 右の子基板（同）
 TB_CABLE_IN_CUP = 25.0       # [暫定] カップの中で、センサー基板の J1 から線の溝のいちばん下まで（基板の半分 16 ＋曲げ）

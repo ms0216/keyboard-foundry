@@ -18,7 +18,7 @@
  "gnd_vias": {
   "ring": 23,
   "ring_spots": 26,
-  "grid": 61
+  "grid": 52
  },
  "ring_skipped": [
   [

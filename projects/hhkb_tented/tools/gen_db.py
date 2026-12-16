@@ -15,7 +15,7 @@
   - XIAO を **Plus を面実装**（増えた端子は縁の半穴だけで、ソケットでは届かない。Seeed の SMD の足跡）
   - 付属品の口 J_ACC（JST SH 7 ピン・横向き）。**並びは固定**（右はトラックボールのセンサー基板 siderakb rev2.1 の
     J1 と同じ・左は角の基板が同じ並びに合わせる）:
-      1 V3V3・2 GND・3 D4 直結と D12 を R_SDIO 1kΩ 経由（JP_SDIO で短絡できる）・4 D11・5 D13・6 D19・7 D18。
+      1 V3V3・2 D4 直結と D12 を R_SDIO 2.2kΩ 経由（JP_SDIO で短絡できる）・3 GND（2 と 4 の間の盾）・4 D11・5 D13・6 D19・7 D18。
       4・5・7 は 1kΩ（R_ACC4・R_ACC5・R_ACC7）を直列に通す（右のファームを左に焼いても出力が GND に直接ぶつからない・
       spec.ACC_SERIES_OHM）
   - アンテナのチップ（Seeed の Plus の基板から位置を読んだ）の周り 2.0mm は、両面とも線・ビア・ベタを置かない。
@@ -69,6 +69,9 @@ ANTENNA_HALF = (0.8, 1.6)
 ANTENNA_CLEAR = 2.0             # HHKB の ANTENNA_CLEAR_KEEPOUT（4 方向同時に取れた上限 2.2 から 0.2 引いた・実測）
 RING_PITCH = 1.2                # 禁止域の縁の GND ビアの間隔（docs/knowledge/rf-antenna.md・4 辺とも）
 GND_CLEAR = 0.3
+# ベタへサーマル（スポーク）でつなぐ GND のパッドの隙と太さ。JLC の最小の線 0.1 より十分太く、0603 のパッドの幅 0.9 の半分以下
+THERMAL_GAP = 0.3
+THERMAL_SPOKE = 0.4
 TRACK_W = 0.25
 PWR_W = 0.4
 # Freerouting の最大の回数。**結果は障害物の小さな違いで変わり、ログが「全部引けた」と言っても KiCad で
@@ -100,7 +103,7 @@ XIAO_NETS = {
     "2": "ROW_E",        # D1
     "3": "ROW_D",        # D2
     "4": "ROW_C",        # D3
-    "5": "ACC_3",        # D4 (P0.04) ── 口の 3 番に直結
+    "5": "ACC_2",        # D4 (P0.04) ── 口の 2 番に直結
     "6": "ROW_A",        # D5
     "7": "ROW_B",        # D6
     "8": "CS",           # D7
@@ -110,7 +113,7 @@ XIAO_NETS = {
     "12": "V3V3",
     "13": "GND",
     "15": "ACC_4_X",     # D11 (P0.15) → R_ACC4 → 口の 4 番
-    "16": "ACC_3_R",     # D12 (P0.19) → R_SDIO → 口の 3 番
+    "16": "ACC_2_R",     # D12 (P0.19) → R_SDIO → 口の 2 番
     "17": "ACC_5_X",     # D13 (P1.01) → R_ACC5 → 口の 5 番
     "22": "ACC_7_X",     # D18 (P1.05) → R_ACC7 → 口の 7 番
     "23": "ACC_6",       # D19 (P1.07)
@@ -121,9 +124,9 @@ XIAO_NETS = {
 # HHKB の J_MAIN（子基板の番号）。7 番だけ空ける
 J_MAIN_NETS = {"1": "GND", "2": "V3V3", "3": "SPI_MOSI", "4": "CS", "5": "SPI_SCK", "6": "SPARE2",
                "8": "ROW_A", "9": "ROW_B", "10": "ROW_C", "11": "ROW_D", "12": "ROW_E"}
-# 付属品の口（並びは固定。右: siderakb rev2.1 の J1 = 1 VIN・2 GND・3 SDIO・4 SCLK・5 nCS・6 MOTION・7 nRESET。
-# 左: 1・2 電源・3 ENC_A・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R）。ネットは役目でなくピンの番号で呼ぶ
-J_ACC_NETS = {"1": "V3V3", "2": "GND", "3": "ACC_3", "4": "ACC_4", "5": "ACC_5", "6": "ACC_6", "7": "ACC_7"}
+# 付属品の口（並びは固定。右: センサー基板の J1 = 1 VIN・2 SDIO・3 GND・4 SCLK・5 nCS・6 MOTION・7 nRESET。
+# 左: 1 電源・2 ENC_A・3 GND・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R。GND を 2 と 4 の間に挟む: spec.ACC_PORT）。ネットは役目でなくピンの番号で呼ぶ
+J_ACC_NETS = {"1": "V3V3", "2": "ACC_2", "3": "GND", "4": "ACC_4", "5": "ACC_5", "6": "ACC_6", "7": "ACC_7"}
 
 PARTS = [
     # (参照名, (ライブラリ, 名前), (x, y, 角度, 面), {パッド: ネット}, 値)。LCSC の番号は spec.PARTS から
@@ -137,10 +140,14 @@ PARTS = [
     # 裏・口が下端。JLC で組む部品を全部裏に揃える（片面実装）
     ("J_ACC", (FP / "Connector_JST.pretty", "JST_SH_SM07B-SRSS-TB_1x07-1MP_P1.00mm_Horizontal"),
      J_ACC_AT, J_ACC_NETS, "SM07B-SRSS-TB"),
-    ("R_SDIO", (FP / "Resistor_SMD.pretty", "R_0805_2012Metric"), (145.0, 97.5, 90, "B"),
-     {"1": "ACC_3_R", "2": "ACC_3"}, f"{SPEC.TRACKBALL['r_sdio_ohm'] / 1000:g}k"),
+    # R_SDIO と JP_SDIO の位置は、口の並びを変えた（2 SDIO・3 GND・2026-12-17）あと 5 通りを Freerouting で引いて比べた:
+    # 入れ替えた今の位置が、線が最も短く（GND 以外 487 mm・ビア 27）、板の上でも SDIO と SCLK が隣り合わない（中心の間
+    # 1.1 未満の長さ 0。元の位置のままでは引ききれず、ほかの置き方は 0〜10.6 mm 隣り合った）。左右の縁の帯
+    # （TAB_EDGE_KEEP）を足して引き直した今の板は 463 mm・ビア 27・隣り合う長さ 0
+    ("R_SDIO", (FP / "Resistor_SMD.pretty", "R_0805_2012Metric"), (148.0, 97.5, 90, "B"),
+     {"1": "ACC_2_R", "2": "ACC_2"}, f"{SPEC.TRACKBALL['r_sdio_ohm'] / 1000:g}k"),
     ("JP_SDIO", (FP / "Jumper.pretty", "SolderJumper-2_P1.3mm_Open_RoundedPad1.0x1.5mm"),
-     (148.0, 97.5, 90, "B"), {"1": "ACC_3_R", "2": "ACC_3"}, "ACC3_SHORT"),
+     (145.0, 97.5, 90, "B"), {"1": "ACC_2_R", "2": "ACC_2"}, "ACC2_SHORT"),
     # 口の 4・5・7 番の直列の 1kΩ（spec.ACC_SERIES_OHM）。XIAO の下の裏（XIAO は表）で、それぞれの端子の側・アンテナの
     # 禁止域の外。5 通りの置き方を Freerouting で引いて比べ（2026-12-17）、線が最も短い組の 1 つでビアが最も少なく、
     # 口へ 1 束で下りるものを選んだ（線の長さ 465 mm・ビア 24。抵抗の無い板は 416 mm・25）
@@ -221,6 +228,29 @@ def _keepout(board):
     z.SetDoNotAllowPads(False)      # XIAO 自身のパッドはそこにある
     z.SetDoNotAllowFootprints(False)
     board.Add(z)
+
+
+# 面付け（tools/panelize.py）の桟は板の左右の縁に付き、ミシン目の穴（φ0.5・縁から 0.25 内へずらす）が板へ 0.5 食い込む。
+# 穴と銅の隙 0.25 を足して、左右の縁から 0.8 の帯に線を通さない（2026-12-17: 口の並びを変えて引き直したら、右の縁に沿った
+# SPI_MOSI が面付けで穴に 0.197 まで寄った。桟の位置は隣の板の高さで変わるので、帯は縁の全長）
+TAB_EDGE_KEEP = 0.25 + 0.5 / 2 + 0.25 + 0.05
+
+
+def _tab_edge_keepouts(board):
+    for x0, x1 in ((X0, X0 + TAB_EDGE_KEEP), (X1 - TAB_EDGE_KEEP, X1)):
+        z = _rect_zone(board, x0, Y0, x1, Y1)
+        z.SetIsRuleArea(True)
+        z.SetZoneName("TAB_EDGE_KEEPOUT")
+        ls = pcbnew.LSET()
+        ls.AddLayer(pcbnew.F_Cu)
+        ls.AddLayer(pcbnew.B_Cu)
+        z.SetLayerSet(ls)
+        z.SetDoNotAllowTracks(True)
+        z.SetDoNotAllowVias(False)      # アンテナの縁の GND ビアがある（ビアと穴は DRC の hole_to_hole が見る）
+        z.SetDoNotAllowZoneFills(False)
+        z.SetDoNotAllowPads(False)
+        z.SetDoNotAllowFootprints(False)
+        board.Add(z)
 
 
 def _hole_keepouts(board):
@@ -317,7 +347,35 @@ def power_class(board):
     board.SynchronizeNetsAndNetClasses(True)
 
 
+def thermal_pads(board):
+    """GND のパッドのうち、ベタへスポークでつなぐもの（ほかは直結）。2026-12-17 の基板の見直しで、3 枚とも直結だった:
+      - 手ではんだ付けする部品（spec.NOT_ASSEMBLED の種類）の GND: 直結だと両面のベタに熱が逃げてこてで温まらない。
+        センサーの 11 番は 260°C・7 秒まで（データシート）なので特に
+      - JLC が付ける 2 端子の部品（R・C）の GND の側: 片側だけ直結だと熱の差で立ち上がる（JLC の DFM の注意・cckb と同じ）
+    {参照名: [パッド番号]} を返す。"""
+    out = {}
+    for fp in board.GetFootprints():
+        ref = fp.GetReference()
+        kind = next((k for pat, k in SPEC.FAB_KINDS.items() if re.fullmatch(pat, ref)), None)
+        if kind is None:
+            continue
+        pads = list(fp.Pads())
+        if kind not in SPEC.NOT_ASSEMBLED and not (re.fullmatch(r"(R|C)_?\w*", ref) and len(pads) == 2):
+            continue
+        for p in pads:
+            if p.GetNetname() == "GND":
+                p.SetLocalZoneConnection(pcbnew.ZONE_CONNECTION_THERMAL)
+                out.setdefault(ref, []).append(p.GetNumber())
+    return out
+
+
+def pour_zone_thermal(z):
+    z.SetThermalReliefGap(MM(THERMAL_GAP))
+    z.SetThermalReliefSpokeWidth(MM(THERMAL_SPOKE))
+
+
 def pour(board):
+    thermal_pads(board)
     gnd = board.FindNet("GND")
     for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
         z = _rect_zone(board, X0, Y0, X1, Y1)
@@ -327,6 +385,7 @@ def pour(board):
         z.SetLocalClearance(MM(GND_CLEAR))
         z.SetMinThickness(MM(0.25))
         z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+        pour_zone_thermal(z)
         z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
         board.Add(z)
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
@@ -506,6 +565,7 @@ def _routed_board(passes):
     _outline(board)
     place(board)
     _keepout(board)
+    _tab_edge_keepouts(board)
     _hole_keepouts(board)
     power_class(board)
     prewire(board)

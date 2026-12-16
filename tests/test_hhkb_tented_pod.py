@@ -2,7 +2,7 @@
 左の角の面に一列に並べた板（面の座標: 原点は面の真ん中・x は面の中で下向き・z は面の外向きの法線）。
 
 突き合わせる外の事実（**生成器の定数とは比べない**）:
-  - 子基板の口の並び（決まっている: 1 V3V3・2 GND・3 ENC_A・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R）
+  - 子基板の口の並び（決まっている: 1 V3V3・2 ENC_A・3 GND・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R）
   - ALPS の EC10E のカタログ（p.295 の取付穴の図・EC10E1220501）: 足 A・B・C の 2.5 おき・軸を差す面から見て
     左から A・B・C（C が共通）・取付の脚の穴 1.8 × 2.1 の中心どうし 9.0・足の列から脚まで 2.0・取付の高さ 9.0
   - JST の eSH.pdf（SM07B-SRSS-TB の側面図: 信号の足は口の反対の面から 0.7 出る。固定の金具は口の側。
@@ -34,7 +34,7 @@ BOARD = paths.PROJECTS / "hhkb_tented" / "pcb" / "pod.kicad_pcb"
 S = pg.S
 
 # 子基板の口の並び（タスクで決まった表をそのまま写す。spec にも生成器にも依らない）
-CONNECTOR = {"1": "V3V3", "2": "GND", "3": "ENC_A", "4": "ENC_B", "5": "ENC_PUSH", "6": "CLICK_L", "7": "CLICK_R"}
+CONNECTOR = {"1": "V3V3", "2": "ENC_A", "3": "GND", "4": "ENC_B", "5": "ENC_PUSH", "6": "CLICK_L", "7": "CLICK_R"}
 # ALPS EC10E のカタログの図（軸を差す面を見る。y は面を見て左が +・x は面から奥が +）
 DRAWING_PIN_P = 2.5
 DRAWING_PIN_DRILL = 1.0
@@ -299,11 +299,11 @@ def test_the_plug_dimensions_are_the_jst_drawing():
 def test_the_fixed_connector_table_is_what_the_firmware_reads():
     """この検査が独立に持つ口の並び（CONNECTOR）と、ファームが読む spec.POD_PINS が同じ。片方だけ直すと、
     基板は正しくてもクリックが別の端子で読まれる。"""
-    assert {k: v for k, v in CONNECTOR.items() if k not in ("1", "2")} == {str(n): v for n, v in S.POD_PINS.items()}
+    assert {k: v for k, v in CONNECTOR.items() if k not in ("1", "3")} == {str(n): v for n, v in S.POD_PINS.items()}
 
 
 def test_the_daughterboard_port_reaches_the_firmware_pins():
-    """子基板の J_ACC の 3〜7 番 → 板の配線 → XIAO のパッド → nRF の端子 が spec.ACC_PORT（ファームが読む表）と同じ。
+    """子基板の J_ACC の 2・4〜7 番 → 板の配線 → XIAO のパッド → nRF の端子 が spec.ACC_PORT（ファームが読む表）と同じ。
     左はこの表でホイールとクリックを読むので、ここがずれると押したのと別のクリックが出る。"""
     import test_hhkb_tented_sensor as ts
     db = ts.daughterboard()

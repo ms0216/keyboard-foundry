@@ -1,7 +1,7 @@
 /*
  * hhkb_tented 右半分。分割の周辺側（ペリフェラル）。本体基板は HHKB の右のまま、子基板は左右共通の新しい板
  * （XIAO nRF52840 **Plus**・決定記録 docs/decisions/2026-12-14-daughterboard.md）。トラックボールは子基板の
- * 7 ピンの口 J_ACC の 3〜7 番（spec.ACC_PORT）。
+ * 7 ピンの口 J_ACC の 2・4〜7 番（spec.ACC_PORT。3 番は GND）。
  *
  * ビルドは xiao_ble//zmk のまま（ZMK の Zephyr に Plus のボード定義が無い。チップは同じ nRF52840）。
  * Plus で増えた端子は D 番号でなく &gpio0 / &gpio1 で直接書く。対応は Zephyr 本体の
@@ -57,7 +57,7 @@
  *   - spi0 と組になる i2c0 はボード定義で有効になっていない（xiao_ble_common.dtsi に &i2c0 が無い）
  *   nRF52840 の spi0 の既定は "nordic,nrf-spim"（EasyDMA 付き・上限 8MHz。nrf52840.dtsi）。
  *
- * センサーの送受信は 1 本の線（SDIO）。**送信（MOSI）は 1kΩ を通して、受信（MISO）は直接**つなぐ
+ * センサーの送受信は 1 本の線（SDIO）。**送信（MOSI）は 2.2kΩ を通して、受信（MISO）は直接**つなぐ
  * （spec.TRACKBALL の注記）。だから MOSI と MISO は別のピン。
  * アンテナの真上の D16・D17 は使わない（spec の注記）。
  */
