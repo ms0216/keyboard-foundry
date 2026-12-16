@@ -554,12 +554,44 @@ def test_the_ball_and_the_flange_seat_sit_where_the_body_expects(built):
     top = np.array(p.center) + BALL_D / 2 * np.array(p.axis)
     assert top == pytest.approx(np.array(p.top), abs=0.01)
     d = g.hand.dist("right", top[:2])
-    # 付け根に近すぎない（Trudeau 2012 の下限）・休めた親指より遠くない（伸ばしきらない）
+    # 上から見て付け根に近すぎない（Trudeau 2012 の下限）・休めた親指より遠くない。**高さの差は入れていない**:
+    # 3D で届くかは下の test_the_thumb_reaches_the_ball_from_home（今は届かない・open-gaps #43）
     assert S.THUMB_BAND[0] <= d <= g.hand.reach() + 0.01, f"軸の頂が親指の付け根から {d:.1f}mm"
     q, n, _ = g.hand.corner("right", p.deg)
     assert np.allclose(p.axis, n)
     assert float(np.dot(top - np.array(q), n)) == pytest.approx(S.TB_BALL_PROTRUDE, abs=0.01)
     _check_seat(g.body_insert_points(p))
+
+
+def cmc_to_exposed_ball(deg):
+    """親指の付け根（CMC・キーの上面の上 THUMB_CMC_H）から、角の面から外へ出た玉の面（帽子・半角は TB_BALL_PROTRUDE
+    から）までの最短の 3D 距離（mm・体の座標）。"""
+    _, n, c = g.hand.corner("right", deg)
+    n, c = np.array(n), np.array(c)
+    R = BALL_D / 2
+    cap = math.acos((R - S.TB_BALL_PROTRUDE) / R)
+    cx, cy = g.hand.cmc("right")
+    cmc = np.array((cx, cy, S.KEYCAP_Z[1] + S.THUMB_CMC_H))
+    u = np.cross(n, (0.0, 0.0, 1.0))
+    u /= np.linalg.norm(u)
+    v = np.cross(n, u)
+    return min(float(np.linalg.norm(c + R * (math.cos(t) * n + math.sin(t) * (math.cos(f) * u + math.sin(f) * v)) - cmc))
+               for t in np.linspace(0, cap, 40) for f in np.linspace(0, 2 * math.pi, 72))
+
+
+@pytest.mark.xfail(strict=True, reason="open-gaps #43: ホームのままでは親指が玉に届かない（利用者の答え待ち）")
+@pytest.mark.parametrize("deg", S.SHELL_DEGS)
+def test_the_thumb_reaches_the_ball_from_home(deg):
+    """休めた親指の長さ（hand.reach）の内に、外へ出た玉の面がある（3D）。"""
+    d = cmc_to_exposed_ball(deg)
+    assert d <= g.hand.reach(), f"{deg}°: 付け根から玉の面まで {d:.1f} mm・休めた親指は {g.hand.reach():.1f} mm"
+
+
+def test_the_reach_check_passes_a_ball_moved_to_the_thumb(monkeypatch):
+    # 壊す向きの逆: 付け根がキーの上面のすぐ上（THUMB_CMC_H 5）なら、窓の縁ぎわには届く（検査が通りうることを示す）。
+    # 玉を OMNIS_BALL_FROM_THUMB で寄せても位置は変わらない: hand.corner が本体基板の角から FACET_TO_PCB の面へ押し出す
+    monkeypatch.setattr(S, "THUMB_CMC_H", 5.0)
+    assert cmc_to_exposed_ball(28.0) <= g.hand.reach()
 
 
 def _check_seat(points, p=None):
