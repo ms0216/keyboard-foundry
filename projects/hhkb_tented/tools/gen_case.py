@@ -758,29 +758,118 @@ def inner_footprint(half, deg, z):
 
 def base_screws(half, deg):
     """底板を殻へ留める M2 の位置（机の xy）。内面の床の高さの断面の、上から見た 4 つの角（外側の手前・奥、内側の手前・
-    奥）から、ボスが壁に 1.0 食い込む所。そこでボス（頭の円錐まで）の上に本体基板の裏のソケットまで FLOOR_CLEAR が
-    無ければ、手前・奥の壁に沿って内側（高い側）へ 0.5 mm ずつずらす（外側の縁を低くすると、外側の隅にはボスの高さが
-    無い）。以前は真ん中へ斜めに寄せていて、外側の 2 本が壁から 6 mm 離れて宙に浮いていた（2026-12-17 の独立の見直し）。"""
+    奥）から内面に沿って 0.5 mm ずつ両方向へたどり、最初に次を満たす所: ねじの中心が台を切る断面（pad_sections）から
+    直角に base_screw_inset()・ボス（頭の円錐まで）の上に本体基板の裏のソケットまで FLOOR_CLEAR・ボスがトレイの入る道
+    （tray_shadow）の外。外側の縁を低くすると外側の隅にはボスの高さが無いので、内側へ寄る。以前は真ん中へ斜めに寄せて
+    外側の 2 本が宙に浮き（#50）、次に手前・奥の壁に沿って y で測ってずらし、斜めの壁でバカ穴の肉が欠けた（#59）。"""
     poly = np.array(inner_footprint(half, deg, S.BASE_T + 0.5))
-    c = poly.mean(0)
+    secs = pad_sections(half, deg)
+    shadow = tray_shadow(half, deg)
     r = S.CASE_BOSS_D / 2
+    k_in = base_screw_inset()
     top = S.BASE_PAD[1] + S.BASE_BOSS_H + r + S.FLOOR_CLEAR
+    n = len(poly)
+    edges = [(poly[i], poly[(i + 1) % n]) for i in range(n)]
+    lens = [float(np.linalg.norm(b - a)) for a, b in edges]
+    per = sum(lens)
+
+    def at(arc):                    # 周の上の点と内向きの法線（反時計回りなので左が内）
+        arc %= per
+        for (a, b), ln in zip(edges, lens):
+            if arc <= ln:
+                e = (b - a) / ln
+                return a + e * arc, np.array((-e[1], e[0]))
+            arc -= ln
+
+    def place(arc):
+        q, nn = at(arc)
+        p = q + nn * k_in
+        for _ in range(6):          # 角の近くでは隣の辺からも k_in 離す
+            qq, dist = min((_nearest_on(sec, p) for sec in secs), key=lambda t: t[1])
+            if dist >= k_in - 1e-6:
+                return p
+            u = (p - qq) / dist if dist > 1e-9 else nn
+            p = p + u * (k_in - dist)
+        return p
+
+    def ok(p):
+        if min(socket_plane_z(half, deg, *(p + d)) for d in r * np.array([(1, 0), (-1, 0), (0, 1), (0, -1)])) < top:
+            return False
+        return _poly_dist(shadow, p) >= r + 0.5
     out = []
+    starts = np.cumsum([0.0] + lens[:-1])
     for sx in (-1, 1):
         for sy in (-1, 1):
             k = int(np.argmax(poly[:, 0] * sx + poly[:, 1] * sy))
-            corner = poly[k]
-            v = (c - corner) / np.linalg.norm(c - corner)
-            p = corner + v * (r - 1.0) * math.sqrt(2)
-            step = math.copysign(0.5, c[0] - corner[0])
-            while min(socket_plane_z(half, deg, *(p + d)) for d in r * np.array([(1, 0), (-1, 0), (0, 1), (0, -1)])) < top:
-                x = p[0] + step            # 手前・奥の壁に沿って: その x での床の外形の手前（奥）の縁から r − 1.0 内
-                ys = [a[1] + (x - a[0]) * (b[1] - a[1]) / (b[0] - a[0]) for a, b in zip(poly, np.roll(poly, -1, 0))
-                      if (a[0] - x) * (b[0] - x) < 0]
-                y = (min(ys) + (r - 1.0)) if sy < 0 else (max(ys) - (r - 1.0))
-                p = np.array((x, y))
-                assert abs(x - c[0]) > 1.0, (half, deg, "底板のボスの置き場が無い")
-            out.append(tuple(p))
+            for t in np.arange(0.0, per / 4, 0.5):
+                cand = [place(starts[k] + sg * t) for sg in (1, -1)]
+                good = [p for p in cand if ok(p)]
+                if good:
+                    out.append(tuple(good[0]))
+                    break
+            else:
+                raise AssertionError((half, deg, "底板のボスの置き場が無い", sx, sy))
+    return out
+
+
+def tray_shadow(half, deg):
+    """トレイ（子基板・XIAO ごと）を机に真っすぐ下ろして入れる道の、上から見た外形（机の xy の凸の多角形）。滑らせる前
+    （PWR_SW_SLIDE 手前）と後の両方と、手前でキーの面に直角に TRAY_LIFT 下げた所。底板を留めるボスはこの外に置く（rise_hits の検査）。"""
+    I = interior(half)
+    z0, z1, poly = I["tray"]
+    d = I["db"]
+    pts = [(x, y, z) for x, y in tray_outline(half) for z in (z0, z1)] + \
+          [(x, y, z) for x in (d[0], d[3]) for y in (d[1], d[4]) for z in (d[2], d[5] + S.XIAO_H)]
+    dy = np.array(desk_dir(half, deg, (0.0, -1.0, 0.0)))[:2] * S.PWR_SW_SLIDE
+    dz = np.array(desk_dir(half, deg, (0.0, 0.0, -1.0)))[:2] * S.TRAY_LIFT
+    xy = [desk_point(half, deg, c)[:2] for c in pts]
+    xy = np.array([q + o for q in xy for o in (0.0, dy, dy + dz)])
+    h = ConvexHull(xy)
+    return xy[h.vertices]
+
+
+def _poly_dist(poly, p):
+    """凸多角形（反時計回り）から p までの距離。中なら 0。"""
+    inside = all((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >= 0
+                 for a, b in zip(poly, np.roll(poly, -1, 0)))
+    return 0.0 if inside else _nearest_on(poly, p)[1]
+
+
+def pad_sections(half, deg):
+    """底板のねじの台の下端と上端の高さでの、殻の内面の断面（凸なので、その間の断面は 2 つの共通部分を含む）。"""
+    return [np.array(inner_footprint(half, deg, z)) for z in (S.BASE_T + 0.05, S.BASE_PAD[1] + 0.05)]
+
+
+def _nearest_on(poly, p):
+    """多角形の辺の上で p に最も近い点と距離。"""
+    best, bd = None, None
+    for a, b in zip(poly, np.roll(poly, -1, 0)):
+        t = np.clip(np.dot(p - a, b - a) / np.dot(b - a, b - a), 0, 1)
+        q = a + t * (b - a)
+        d = float(np.linalg.norm(q - p))
+        if bd is None or d < bd:
+            best, bd = q, d
+    return best, bd
+
+
+def base_screw_inset():
+    """底板のねじの中心から殻の内面まで: バカ穴の半径 ＋ 肉 TB_MIN_WALL ＋ 底板の台と壁の隙 0.3（台は内面の 0.3 内で切る）。
+    以前はボスが壁に 1.0 食い込む所（内面から約 1.6）に置き、台を内面で切るとバカ穴の肉が 0.05〜0.2 になった
+    （2026-12-17 の独立の見直し）。"""
+    return S.M2_CLEAR_D / 2 + S.TB_MIN_WALL + 0.3
+
+
+def base_boss_spots(half, deg):
+    """底板を留める殻のボスを壁へつなぐ: ねじごとに、ボスの円を最も近い内面の方へ 3 つ並べる中心（ねじの中心から、ボスが
+    壁に 1.0 食い込む所まで）。ボスはその 3 つの和（頭の 45° の円錐ごと）で、宙に浮かない（#50）。"""
+    poly = np.array(inner_footprint(half, deg, S.BASE_PAD[1] + 0.5))
+    r = S.CASE_BOSS_D / 2
+    out = []
+    for p in map(np.array, base_screws(half, deg)):
+        best, dist = _nearest_on(poly, p)
+        u = (best - p) / dist
+        s = max(0.0, dist - (r - 1.0))
+        out.append([tuple(p + u * s * f) for f in (0.0, 0.5, 1.0)])
     return out
 
 
@@ -820,18 +909,13 @@ def body_part(half, deg):
         body = body - L * cyl(x, y, PLATE_BOTTOM - ins, PLATE_BOTTOM + 1, S.M2_INSERT_D)
     # 底板を留めるボス（底板のねじの台 BASE_PAD の上から BASE_BOSS_H・頭は 45° の円錐で、刷るときに支え無しで閉じる）
     r = S.CASE_BOSS_D / 2
-    inner_clip = None
-    for z in (S.BASE_T + 0.05, S.BASE_PAD[1]):
-        c = Pos(0, 0, -1) * _prism(inner_footprint(half, deg, z), S.BASE_PAD[1] + 2)
-        inner_clip = c if inner_clip is None else inner_clip & c
-    for x, y in base_screws(half, deg):
-        boss = Pos(x, y, S.BASE_PAD[1] - EPS) * (Pos(0, 0, S.BASE_BOSS_H / 2) * Cylinder(r, S.BASE_BOSS_H)
-                                             + Pos(0, 0, S.BASE_BOSS_H + r / 2 - EPS) * Cone(r, 0.0, r))
-        body = body + (boss & shell_outer)
+    one = Pos(0, 0, S.BASE_PAD[1]) * (Pos(0, 0, S.BASE_BOSS_H / 2) * Cylinder(r, S.BASE_BOSS_H)
+                                         + Pos(0, 0, S.BASE_BOSS_H + r / 2 - EPS) * Cone(r, 0.0, r))
+    # 底板のねじの台は殻の内面の 0.3 内で切ってあるので、体の側に台の逃げは要らない（外壁を削らない・#57）
+    for (x, y), spots in zip(base_screws(half, deg), base_boss_spots(half, deg)):
+        for bx, by in spots:
+            body = body + ((Pos(bx, by, 0) * one) & shell_outer)
         body = body - cyl(x, y, S.BASE_PAD[1] - 1, S.BASE_PAD[1] + ins, S.M2_INSERT_D)
-        # 底板のねじの台が入る所。殻の内面より外は削らない（台も内面の 0.3 内で切ってある）。削っていた頃は外壁が 0.3 mm に
-        # なっていた（2026-12-17 の独立の見直し）
-        body = body - (cyl(x, y, S.BASE_T - 1, S.BASE_PAD[1], S.BASE_PAD[0] + 0.4) & inner_clip)
     # 奥の壁: USB の口（XIAO の中心）と、その真下（トレイの上の受け）の電源スイッチのつまみの口
     d = interior(half)["db"]
     ux = xiao_x(half)
@@ -914,6 +998,11 @@ def interior_margin(half, deg):
 # 底板（机の座標・傾きごと）
 # ---------------------------------------------------------------------------
 
+def door_boss_r():
+    """ふたのねじのインサートのボスの半径（下穴のまわりに TB_MIN_WALL）。"""
+    return S.M2_INSERT_D / 2 + S.TB_MIN_WALL
+
+
 def battery_door(half, deg):
     """電池の窓とふたの置き方（机の xy）: window（窓）・door（閉じたふた）・rebate（ふたの沈み。ねじの側へ爪の長さ＋隙だけ
     長く、ふたをそこへ置いてから爪の側へ滑らせて爪を溝へ差す）・hook（爪）・slide（ふたを外すときに滑らせる向きと長さ）・
@@ -924,19 +1013,20 @@ def battery_door(half, deg):
     e, lip, (tl, _, ti), g = S.BATT_WINDOW_IN, S.BATT_DOOR_LIP, S.BATT_DOOR_TONGUE, S.BATT_DOOR_GAP
     w = (x0 + e, y0 + e, x1 - e, y1 - e)
     t = S.BATT_CRADLE[0] + S.BATT_CRADLE_GAP
-    r = S.CASE_BOSS_D / 2
+    r = door_boss_r()
+    m_ = S.M2_FLAT_HEAD[0] / 2 + 0.1 + 1.4 - r     # 皿穴の縁からふたの端まで 1.4
     if (x1 - x0) >= (y1 - y0):
         if inner_sign(half) > 0:
             sc = (x0 - t - r - 0.3, (y0 + y1) / 2)
-            d = (sc[0] - r - 0.5, w[1] - lip, w[2] + lip, w[3] + lip)
+            d = (sc[0] - r - m_, w[1] - lip, w[2] + lip, w[3] + lip)
             hook = (d[2] - g - 0.5, w[1] + ti, d[2] + tl, w[3] - ti)
         else:
             sc = (x1 + t + r + 0.3, (y0 + y1) / 2)
-            d = (w[0] - lip, w[1] - lip, sc[0] + r + 0.5, w[3] + lip)
+            d = (w[0] - lip, w[1] - lip, sc[0] + r + m_, w[3] + lip)
             hook = (d[0] - tl, w[1] + ti, d[0] + g + 0.5, w[3] - ti)
     else:
         sc = ((x0 + x1) / 2, y0 - t - r - 0.3)
-        d = (w[0] - lip, sc[1] - r - 0.5, w[2] + lip, w[3] + lip)
+        d = (w[0] - lip, sc[1] - r - m_, w[2] + lip, w[3] + lip)
         hook = (w[0] + ti, d[3] - g - 0.5, w[2] - ti, d[3] + tl)
     k = tl + g + 0.1                   # 爪が溝から抜けきるまで滑らせる長さ
     if (x1 - x0) >= (y1 - y0):
@@ -957,34 +1047,40 @@ def base_part(half, deg):
     base = _prism(footprint(half, deg), S.BASE_T)
     b = battery(half, deg)
     D = battery_door(half, deg)
-    pt, dt, gp_d = S.BATT_PLAT_T, S.BATT_DOOR_T, S.BATT_DOOR_GAP
+    pt, dt = S.BATT_PLAT_T, S.BATT_REBATE_D
     clip = None                     # 台は殻の内面から 0.3 内（底の高さと台の上面の高さの両方で）
     for z in (S.BASE_T + 0.05, pt + 0.5):
         c = _prism(pg.offset(inner_footprint(half, deg, z), -0.3), pt + 1)
         clip = c if clip is None else clip & c
     pl = D["plat"]
     plat = box(pl[0], pl[1], S.BASE_T - EPS, pl[2], pl[3], pt) & clip
-    for x, y in base_screws(half, deg):      # 殻のボスは底板のねじの台（BASE_PAD[1]）の上に立つ: 台はそこで BASE_PAD[1] まで
-        plat = plat - cyl(x, y, S.BASE_PAD[1], pt + 1, S.CASE_BOSS_D + 0.6)
+    for spots in base_boss_spots(half, deg):  # 殻のボスは底板のねじの台（BASE_PAD[1]）の上に立つ: 台はそこで BASE_PAD[1] まで
+        for x, y in spots:
+            plat = plat - cyl(x, y, S.BASE_PAD[1], pt + 1, S.CASE_BOSS_D + 0.6)
     base = base + plat
     t, gp = S.BATT_CRADLE[0], S.BATT_CRADLE_GAP
     ring = box(b[0] - gp - t, b[1] - gp - t, pt - EPS, b[3] + gp + t, b[4] + gp + t, pt + S.BATT_CRADLE[1]) \
         - box(b[0] - gp, b[1] - gp, pt - 1, b[3] + gp, b[4] + gp, pt + S.BATT_CRADLE[1] + 1)
     base = base + ring
-    for x, y in base_screws(half, deg):      # 台は殻の内面から 0.3 内で切る（体の逃げと合わせて外壁を削らない）
-        base = base + (cyl(x, y, S.BASE_T - EPS, S.BASE_PAD[1], S.BASE_PAD[0]) & clip)
+    a, b = (_prism(pg.offset([tuple(v) for v in sec], -0.3), pt + 1) for sec in pad_sections(half, deg))
+    pad_clip = a & b
+    for x, y in base_screws(half, deg):      # 台は殻の内面から 0.3 内で切る（外壁を削らない・#57）
+        base = base + (cyl(x, y, S.BASE_T - EPS, S.BASE_PAD[1], S.BASE_PAD[0]) & pad_clip)
         base = base - cyl(x, y, -1, S.BASE_PAD[1] + 1, S.M2_CLEAR_D) - cyl(x, y, -1, S.BASE_HEAD_SINK, S.TB_CBORE_D)
     ins = S.TB_INSERT_L + S.TB_INSERT_EXTRA
     sx, sy = D["screw"]
-    base = base + cyl(sx, sy, pt - EPS, dt + ins + 1.0, S.CASE_BOSS_D) - cyl(sx, sy, dt - 0.1, dt + ins, S.M2_INSERT_D)
+    base = base + cyl(sx, sy, pt - EPS, dt + ins + S.TB_MIN_WALL, 2 * door_boss_r()) \
+        - cyl(sx, sy, dt - 0.1, dt + ins, S.M2_INSERT_D)
     w, d, hk = D["window"], D["rebate"], D["slot"]
     tt = S.BATT_DOOR_TONGUE[1]
     # 窓の縁は沈みの天井から 45° で窓へ絞る（刷るとき窓の縁が片持ちの張り出しにならない・独立の見直し）
     c = min(S.BATT_DOOR_LIP, pt - dt - 0.4)
     cw, ch = w[2] - w[0], w[3] - w[1]
     funnel = Pos((w[0] + w[2]) / 2, (w[1] + w[3]) / 2, dt - EPS) * extrude(Rectangle(cw + 2 * c, ch + 2 * c), c + EPS, taper=45)
-    base = base - box(w[0], w[1], -1, w[2], w[3], pt + 1) - box(d[0], d[1], -1, d[2], d[3], dt) - funnel \
-        - box(hk[0] - 0.3, hk[1] - 0.3, dt - gp_d - tt - 0.1, hk[2] + 0.3, hk[3] + 0.3, dt)
+    e = S.PLATE_TOP_CHAMFER         # 沈みの口（ベッドの面）の象の足をふたの面取りと一緒に逃がす
+    mouth = Pos((d[0] + d[2]) / 2, (d[1] + d[3]) / 2, -EPS) * extrude(Rectangle(d[2] - d[0] + 2 * e, d[3] - d[1] + 2 * e), e + EPS, taper=45)
+    base = base - box(w[0], w[1], -1, w[2], w[3], pt + 1) - box(d[0], d[1], -1, d[2], d[3], dt) - funnel - mouth \
+        - box(hk[0] - 0.3, hk[1] - 0.3, dt - tt - 0.1, hk[2] + 0.3, hk[3] + 0.3, dt)
     return base
 
 
@@ -993,12 +1089,17 @@ def door_part(half, deg):
     下面に沈む）。刷るときは内の面を下にする（print_pose）。"""
     D = battery_door(half, deg)
     d, hk, (sx, sy) = D["door"], D["hook"], D["screw"]
-    g_, dt, tt = S.BATT_DOOR_GAP, S.BATT_DOOR_T, S.BATT_DOOR_TONGUE[1]
-    top = dt - g_                   # ふたの内の面（刷るときベッドに着く面）
-    door = box(d[0] + g_, d[1] + g_, 0.0, d[2] - g_, d[3] - g_, top) + box(hk[0], hk[1], top - tt, hk[2], hk[3], top)
+    g_, tt = S.BATT_DOOR_GAP, S.BATT_DOOR_TONGUE[1]
+    top = S.BATT_REBATE_D           # ふたの内の面（刷るときベッドに着く面）。ねじで沈みの天井へ引き寄せる
+    z0 = top - S.BATT_DOOR_T        # 外の面は底面より BATT_REBATE_D − BATT_DOOR_T 引っ込む（天井の橋が垂れても出ない）
+    x0, y0, x1, y1 = d[0] + g_, d[1] + g_, d[2] - g_, d[3] - g_
+    e = S.PLATE_TOP_CHAMFER         # ベッドに着く面の縁の面取り（象の足で沈みの口に当たらない・プレートと同じ）
+    keep = Pos((x0 + x1) / 2, (y0 + y1) / 2, top - e) * extrude(Rectangle(x1 - x0, y1 - y0), e, taper=45)
+    door = box(x0, y0, z0, x1, y1, top) - (box(x0 - 1, y0 - 1, top - e, x1 + 1, y1 + 1, top + 1) - keep)
+    door = door + box(hk[0], hk[1], top - tt, hk[2], hk[3], top)
     R, r = S.M2_FLAT_HEAD[0] / 2 + 0.1, S.M2_CLEAR_D / 2
-    return door - cyl(sx, sy, -1, dt + 1, S.M2_CLEAR_D) \
-        - Pos(sx, sy, (R - r) / 2 - EPS) * Cone(R, r, R - r + 2 * EPS)     # 90° の頭に合う 45° の皿穴
+    return door - cyl(sx, sy, z0 - 1, top + 1, S.M2_CLEAR_D) \
+        - Pos(sx, sy, z0 + (R - r) / 2 - EPS) * Cone(R, r, R - r + 2 * EPS)     # 90° の頭に合う 45° の皿穴
 
 
 # ---------------------------------------------------------------------------

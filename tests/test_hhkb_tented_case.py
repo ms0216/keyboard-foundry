@@ -301,15 +301,15 @@ def test_the_battery_door_opens_without_removing_the_base(half, deg):
     x = base & door
     assert x is None or x.volume < TOUCH, (half, deg, "ふたが底板に当たる", x.volume)
     assert door.bounding_box().min.Z >= -1e-6, (half, deg, "ふたが底面より出る")
-    down = base & (Pos(0, 0, -0.5) * door)
-    assert down is not None and down.volume > 0.05, (half, deg, "閉じたふたが爪で留まらない")
+    down = base & (Pos(0, 0, -0.2) * door)       # 爪の上下の遊びは 0.2 未満（電池の重さで爪の側が垂れて底面から出ない）
+    assert down is not None and down.volume > 0.02, (half, deg, "閉じたふたが爪で留まらない")
     sl = D["slide"]
     for dz in (0.0, -0.5, -3.0):
         x = base & (Pos(sl[0], sl[1], dz) * door)
         assert x is None or x.volume < TOUCH, (half, deg, "滑らせたふたが外せない", dz, x.volume)
     d = D["rebate"]
-    dt = S.BATT_DOOR_T
-    ring = g.box(d[0] - 1.0, d[1] - 1.0, 0.2, d[2] + 1.0, d[3] + 1.0, dt - 0.2) - g.box(*d[:2], 0.0, *d[2:], dt) \
+    dt = S.BATT_REBATE_D
+    ring = g.box(d[0] - 1.0, d[1] - 1.0, S.PLATE_TOP_CHAMFER + 0.05, d[2] + 1.0, d[3] + 1.0, dt - 0.2) - g.box(*d[:2], 0.0, *d[2:], dt) \
         - g.box(hk[0] - 0.4, hk[1] - 0.4, 0.0, hk[2] + 0.4, hk[3] + 0.4, dt + 2)
     c = min(S.BATT_DOOR_LIP, S.BATT_PLAT_T - dt - 0.4)        # 窓の縁の 45° の絞りの分は天井から除く
     roof = g.box(hk[0] - 1.0, hk[1] - 1.0, dt + 0.05, hk[2] + 1.0, hk[3] + 1.0, dt + 1.0) \
@@ -318,10 +318,11 @@ def test_the_battery_door_opens_without_removing_the_base(half, deg):
         miss = solid - base
         assert miss is None or miss.volume < 0.5, (half, deg, name + "の肉が欠ける", miss.volume)
     sx, sy = D["screw"]
-    rod = g.cyl(sx, sy, dt + 0.05, S.BATT_DOOR_SCREW_L, 1.2)
+    tip = door.bounding_box().min.Z + S.BATT_DOOR_SCREW_L    # 皿ねじの頭はふたの外の面と面一
+    rod = g.cyl(sx, sy, dt + 0.05, tip, 1.2)
     hit = base & rod
     assert hit is None or hit.volume < TOUCH, (half, deg, "ふたのねじの先が下穴の底に当たる")
-    assert S.BATT_DOOR_SCREW_L - dt >= S.TB_INSERT_L, (half, deg, "ふたのねじがインサートを抜けきらない")
+    assert tip - dt >= S.TB_INSERT_L, (half, deg, "ふたのねじがインサートを抜けきらない")
 
 
 @pytest.mark.slow
@@ -393,13 +394,30 @@ def test_every_printed_body_is_one_piece(half, deg, tmp_path):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("half", HALVES)
-@pytest.mark.parametrize("what", ["base", "door", "plate", "tray"])
-def test_every_other_printed_part_is_one_piece(half, what, tmp_path):
+@pytest.mark.parametrize("what,deg", [*((w, d) for w in ("base", "door") for d in DEGS), ("plate", None), ("tray", None)])
+def test_every_other_printed_part_is_one_piece(half, what, deg, tmp_path):
     """底板・電池のふた・プレート・トレイも 1 つの塊。2026-12-17 まで電池のふたの爪が本体から 0.2 離れて浮いていた
     （独立の見直し。体しか見ていなかった）。"""
-    part = {"base": lambda: g.base_part(half, 35.0), "door": lambda: g.door_part(half, 35.0),
+    part = {"base": lambda: g.base_part(half, deg), "door": lambda: g.door_part(half, deg),
             "plate": lambda: g.plate_part(half), "tray": lambda: g.tray_part(half)}[what]()
     assert pieces(part, tmp_path) == 1
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("half", HALVES)
+@pytest.mark.parametrize("deg", DEGS)
+def test_the_base_screw_pads_keep_wall_around_the_hole_and_under_the_head(half, deg):
+    """底板のねじの台: バカ穴のまわりに TB_MIN_WALL の肉が全周あり、なべ頭（φ3.8）の座面を台が全部受ける。台を殻の内面で
+    切ったら、壁ぎわのねじで肉が 0.05〜0.2 になり穴が横に開いた（2026-12-17 の独立の見直し）。"""
+    base = g.base_part(half, deg)
+    for x, y in g.base_screws(half, deg):
+        ring = g.cyl(x, y, S.BASE_HEAD_SINK + 0.05, S.BASE_PAD[1] - 0.05, S.M2_CLEAR_D + 2 * S.TB_MIN_WALL) \
+            - g.cyl(x, y, 0, 10, S.M2_CLEAR_D)
+        miss = ring - base
+        assert miss is None or miss.volume < 0.05, (half, deg, (round(x, 1), round(y, 1)), "穴のまわりの肉", miss.volume)
+        seat = g.cyl(x, y, S.BASE_HEAD_SINK + 0.05, S.BASE_HEAD_SINK + 0.3, 3.8) - g.cyl(x, y, 0, 10, S.M2_CLEAR_D)
+        miss = seat - base
+        assert miss is None or miss.volume < 0.05, (half, deg, (round(x, 1), round(y, 1)), "頭の座面", miss.volume)
 
 
 @pytest.mark.slow
@@ -648,7 +666,7 @@ def test_the_hook_check_notices_a_missing_tunnel(monkeypatch):
         test_the_tray_hook_stops_the_tray_turning("left", S.TENT_DEG)
 
 
-def rise_hits(half, deg, step=2.0, firsts=(0.0, 3.0, 6.0, 10.0)):
+def rise_hits(half, deg, step=2.0, firsts=(0.0, S.TRAY_LIFT, 6.0, 10.0)):
     """組む順の最初: 空の体に、トレイ（子基板・XIAO・電源スイッチ・J_ACC のプラグごと）を、滑らせる前の位置（PWR_SW_SLIDE
     手前）から抜く道を探す。道は 2 段: まずキーの面に直角に firsts のどれかだけ下げ、そこから机へ真っすぐ下ろす。どれかの道で
     体と、先に入れた玉の受け・センサー基板・角の部品に当たらなければ {}、どれも当たるなら最初の道で当たる体積
