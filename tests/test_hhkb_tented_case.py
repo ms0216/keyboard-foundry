@@ -780,6 +780,47 @@ def test_the_boss_overhang_check_notices_a_flat_top(monkeypatch):
     assert max(boss_overhangs("left", 28.0)) > 10.0
 
 
+BODY_STRAY_MAX = 150.0  # 座の外の下向きの面の上限（mm²）。2026-12-17 に 105〜108（USB・スイッチの口とインサートの下穴の天井。
+                        # 幅 3〜13 の橋）。ボス 4 本が宙に浮くと 1 体で 100〜290 増える
+
+
+def body_stray_overhang(half, deg, tmp_path):
+    """刷る向きの体で、ベッドから 3 より上の、50° を越えて下を向く面のうち、サポートを付けると決めた所（右: 玉のカップの耳の
+    座・左: 角の基板の柱と窪み。どれも組むと部品が当たる面・open-gaps #62）の外にある面積（mm²）。"""
+    R = Rot(180, 0, 0) * g.to_desk(half, deg).inverse()
+    body = R * g.body_part(half, deg)
+    dz = -body.bounding_box().min.Z
+    f = tmp_path / f"{half}{deg:g}.stl"
+    export_stl(Pos(0, 0, dz) * body, str(f))
+    m = trimesh.load(str(f))
+    L = g.to_desk(half, deg)
+    seat = g.cup_seat(deg) if half == "right" else L * (g.pod_location(deg) * (g.pod_posts() + g.pod_cuts()))
+    bb = (R * seat).bounding_box()
+    lo = np.array((bb.min.X, bb.min.Y, bb.min.Z + dz)) - 1.0
+    hi = np.array((bb.max.X, bb.max.Y, bb.max.Z + dz)) + 1.0
+    c = m.triangles_center
+    down = (m.face_normals[:, 2] < -math.cos(math.radians(BOSS_SLOPE)) - 1e-6) & (c[:, 2] > 3.0)
+    inside = ((c >= lo) & (c <= hi)).all(axis=1)
+    return float(m.area_faces[down & ~inside].sum())
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", DEGS)
+@pytest.mark.parametrize("half", HALVES)
+def test_the_body_needs_support_only_at_the_known_seats(half, deg, tmp_path):
+    """体（キーの面を下に刷る）で宙から始まる所は、プレートの棚（ベッドから 3 以内）と角の面の内側の座だけ。ほかは橋だけ。
+    ボスの頭が宙に浮いていたのを形の検査が見ていなかった（2026-12-17・#62）ので、体の全体で見る。"""
+    a = body_stray_overhang(half, deg, tmp_path)
+    assert a < BODY_STRAY_MAX, (half, deg, a)
+
+
+@pytest.mark.slow
+def test_the_body_support_check_notices_floating_bosses(monkeypatch, tmp_path):
+    flat = lambda half, deg, screw: Pos(0, 0, S.BASE_PAD[1] + S.BASE_BOSS_H - 100) * Box(400, 400, 200)
+    monkeypatch.setattr(g, "base_boss_cut", flat)
+    assert body_stray_overhang("left", 28.0, tmp_path) > BODY_STRAY_MAX
+
+
 # ---------------------------------------------------------------------------
 # 線の長さ: 道（gen_case.cable_route）＋余り 20 が、買う線の長さに収まる
 # ---------------------------------------------------------------------------
