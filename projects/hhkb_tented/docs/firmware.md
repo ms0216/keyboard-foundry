@@ -75,7 +75,7 @@ D 番号 ↔ P 番号は、D0〜D10 が zmkfirmware/zephyr v4.1.0+zmk-fixes の
   `steps = 48`（12 パルス × 4 端）・`triggers-per-rotation = 24`（クリックの数）。ZMK の文書
   （zmk.dev の docs/config/encoders・hardware-integration/encoders）: `CONFIG_EC11` と、読む処理の場所
   （`CONFIG_EC11_TRIGGER_GLOBAL_THREAD`）を 1 つ選ぶ
-- **角のクリックは XIAO の端子に直結**（行列・ダイオードなし）。押していない間は電流 0（内蔵のプルアップは
+- **角のクリックは XIAO の端子に直結**（行列・ダイオードなし。子基板の上で中クリックと右クリックの線は直列の 1kΩ を通る・open-gaps #49）。押していない間は電流 0（内蔵のプルアップは
   開いた接点では流れない）。`zmk,kscan-composite` は寝かせるときに子の wakeup を入れ替える（ZMK main の
   `app/module/drivers/kscan/kscan_composite.c`）ので、まとめ役と子の両方に `wakeup-source` を付けた
 - **外したもの**: 右のスティック関係（押し込み・中心の取り直し・左 Ctrl の低速）。この機種にスティックは無い。

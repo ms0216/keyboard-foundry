@@ -91,6 +91,15 @@ def j1_roles(b):
     return {n: "/".join(sorted(by_net.get(net, {"?"}))) for n, net in b["J1"]["pads"] if n.isdigit()}
 
 
+def behind_series(db, net):
+    """口のネット → XIAO の側のネット。4・5・7 番は直列の 1kΩ（R_ACC4・R_ACC5・R_ACC7・spec.ACC_SERIES_OHM）を 1 本通る。"""
+    for ref, p in db.items():
+        nets = [pn for _, pn in p["pads"]]
+        if re.fullmatch(r"R_ACC\d", ref) and net in nets:
+            return next(x for x in nets if x != net)
+    return net
+
+
 def db_roles(db):
     """子基板の J_ACC のピン → 役目。**板の配線 → XIAO のパッド → nRF の端子 → ファームの設定**とたどって決める
     （名前ではなく、ファームがその端子を何として使うかで）。"""
@@ -103,6 +112,7 @@ def db_roles(db):
         if net in ("V3V3", "GND"):
             out[n] = {"V3V3": "vin", "GND": "gnd"}[net]
             continue
+        net = behind_series(db, net)
         roles = {gpio_role.get(XIAO_PAD_GPIO.get(pad), "?") for pad, pnet in mcu.items() if pnet == net}
         out[n] = "/".join(sorted(roles)) if roles else "?"
     return out

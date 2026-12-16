@@ -38,6 +38,19 @@ PLUS_GPIO = {"D4": "&gpio0 4", "D11": "&gpio0 15", "D12": "&gpio0 19", "D13": "&
 # 3 番は D4 に直結、D12 は R_SDIO（1kΩ）を通して
 ACC_PINS = {"1": "3V3", "2": "GND", "3": "D4", "4": "D11", "5": "D13", "6": "D19", "7": "D18"}
 ACC_VIA_R = ("3", "D12")
+# 4・5・7 番は XIAO の端子から直列の 1kΩ を通して口へ（右のファームを左に焼いたときの短絡よけ・spec.ACC_SERIES_OHM）
+ACC_SERIES = {"4": "R_ACC4", "5": "R_ACC5", "7": "R_ACC7"}
+
+
+def series_r(b, pin, xiao_net, j_net):
+    """口の pin 番が XIAO のネットから抵抗 1 本を通って来ているか。違えば理由の文字列。"""
+    ref = ACC_SERIES[pin]
+    r = b.get(ref)
+    if r is None:
+        return f"{ref} が無い"
+    if sorted(r["pads"].values()) != sorted([xiao_net, j_net]) or xiao_net == j_net:
+        return f"{ref} {r['pads']} が XIAO の {xiao_net!r} と口の {pin} 番 {j_net!r} の間に無い"
+    return None
 # siderakb pmw3610-pcb rev2.1 の J1（1 VIN・2 GND・3 SDIO・4 SCLK・5 nCS・6 MOTION・7 nRESET）
 SENSOR_J1 = {"1": "vin", "2": "gnd", "3": "sdio", "4": "sclk", "5": "ncs", "6": "motion", "7": "nreset"}
 # Seeed の Plus の基板の ANT1: モジュールの中心から (−9.40, −1.80)、チップ 1.6 × 3.2（lib/README.md）
@@ -116,7 +129,12 @@ def accessory_port(b):
     j = b["J_ACC"]["pads"]
     xiao = pad_names(b["U_MCU"])
     for pin, want in ACC_PINS.items():
-        if j.get(pin, "") == "" or xiao.get(want) != j.get(pin):
+        if pin in ACC_SERIES:
+            why = j.get(pin, "") and series_r(b, pin, xiao.get(want), j.get(pin))
+            if why is None:
+                continue
+            bad.append(f"J_ACC {pin}: {why or '空'}")
+        elif j.get(pin, "") == "" or xiao.get(want) != j.get(pin):
             bad.append(f"J_ACC {pin}: ネット {j.get(pin)!r} / XIAO {want} のネット {xiao.get(want)!r}")
     pin, via = ACC_VIA_R
     r = b["R_SDIO"]["pads"]
@@ -140,6 +158,19 @@ def test_the_accessory_check_catches_a_swapped_pin(board):
     b = copy.deepcopy(board)
     b["R_SDIO"]["pads"] = {"1": "GND", "2": b["R_SDIO"]["pads"]["2"]}
     assert any("R_SDIO" in s for s in accessory_port(b))
+    b = copy.deepcopy(board)                            # 直列の抵抗を飛ばして XIAO から直結
+    xiao_d11 = pad_names(b["U_MCU"])["D11"]
+    b["J_ACC"]["pads"]["4"] = xiao_d11
+    assert any("R_ACC4" in s for s in accessory_port(b))
+    b = copy.deepcopy(board)
+    del b["R_ACC7"]
+    assert any("R_ACC7" in s for s in accessory_port(b))
+
+
+def test_the_series_resistors_are_on_the_back(board):
+    """JLC の Economic は片面だけ組むので、ほかの部品と同じ裏に。"""
+    for ref in ACC_SERIES.values():
+        assert board[ref]["layer"] == "B.Cu", ref
 
 
 # ---------------------------------------------------------------------------
@@ -155,6 +186,14 @@ def trackball_trace(b):
             by_net.setdefault(net, []).append(SENSOR_J1[n])
     xiao = pad_names(b["U_MCU"])
     r = b["R_SDIO"]["pads"]
+    # 直列の抵抗の XIAO 側のネット → 口の側のネット（抵抗があることは accessory_port が見る）
+    through = {}
+    for pin, ref in ACC_SERIES.items():
+        if ref in b:
+            p = list(b[ref]["pads"].values())
+            for a, c in ((p[0], p[1]), (p[1], p[0])):
+                if c == jtb.get(pin):
+                    through[a] = c
     bad = []
     tb = SPEC.TRACKBALL
     gpio_to_pin = {g: d for d, g in PLUS_GPIO.items()}
@@ -162,6 +201,7 @@ def trackball_trace(b):
                          ("miso", "sdio")):
         pin = gpio_to_pin.get(tb[role])
         net = xiao.get(pin, "")
+        net = through.get(net, net)
         if sensor not in by_net.get(net, []):
             bad.append(f"{role}: {tb[role]} = {pin} のネット {net!r} が J_ACC の {sensor} に来ない")
     # MOSI は R_SDIO を通って SDIO へ（直結ではない）

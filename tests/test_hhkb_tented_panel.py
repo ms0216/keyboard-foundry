@@ -50,8 +50,9 @@ def test_the_panel_orders_exactly_the_parts_of_the_two_boards(panel):
     for s in SOURCES:
         want.update(ordered(footprints(s.read_text())))
     assert ordered(panel) == want
-    # 子基板 6・角 7（ソケット 2・J_POD・1MΩ 2・1nF 2。エンコーダと中クリックのタクトは手ではんだ）（2026-12-15）
-    assert len(want) == 13
+    # 子基板 9（口の直列の 1kΩ 3 を 2026-12-17 に足した）・角 7（ソケット 2・J_POD・1MΩ 2・1nF 2。エンコーダと中クリックの
+    # タクトは手ではんだ）
+    assert len(want) == 16
 
 
 def test_each_board_sits_in_the_panel_as_it_was_checked(panel):

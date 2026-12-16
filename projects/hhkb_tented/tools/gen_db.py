@@ -15,7 +15,9 @@
   - XIAO を **Plus を面実装**（増えた端子は縁の半穴だけで、ソケットでは届かない。Seeed の SMD の足跡）
   - 付属品の口 J_ACC（JST SH 7 ピン・横向き）。**並びは固定**（右はトラックボールのセンサー基板 siderakb rev2.1 の
     J1 と同じ・左は角の基板が同じ並びに合わせる）:
-      1 V3V3・2 GND・3 D4 直結と D12 を R_SDIO 1kΩ 経由（JP_SDIO で短絡できる）・4 D11・5 D13・6 D19・7 D18
+      1 V3V3・2 GND・3 D4 直結と D12 を R_SDIO 1kΩ 経由（JP_SDIO で短絡できる）・4 D11・5 D13・6 D19・7 D18。
+      4・5・7 は 1kΩ（R_ACC4・R_ACC5・R_ACC7）を直列に通す（右のファームを左に焼いても出力が GND に直接ぶつからない・
+      spec.ACC_SERIES_OHM）
   - アンテナのチップ（Seeed の Plus の基板から位置を読んだ）の周り 2.0mm は、両面とも線・ビア・ベタを置かない。
     縁には GND ビアを 1.2mm おきに 4 辺とも（HHKB と同じ作法・docs/knowledge/rf-antenna.md）
   - 外形・穴。**左右の体のどちらにも入る大きさ**（gen_case.db_board が板のファイルから外形・口・穴を読む）
@@ -107,10 +109,10 @@ XIAO_NETS = {
     "11": "SPI_MOSI",    # D10
     "12": "V3V3",
     "13": "GND",
-    "15": "ACC_4",       # D11 (P0.15)
+    "15": "ACC_4_X",     # D11 (P0.15) → R_ACC4 → 口の 4 番
     "16": "ACC_3_R",     # D12 (P0.19) → R_SDIO → 口の 3 番
-    "17": "ACC_5",       # D13 (P1.01)
-    "22": "ACC_7",       # D18 (P1.05)
+    "17": "ACC_5_X",     # D13 (P1.01) → R_ACC5 → 口の 5 番
+    "22": "ACC_7_X",     # D18 (P1.05) → R_ACC7 → 口の 7 番
     "23": "ACC_6",       # D19 (P1.07)
 }
 # 14 = 5V・18/19 = NFC・20 = 電池の分圧（XIAO の中）・21 = D17（アンテナの上）・24〜27 = SWD/RESET・28/29 = BAT は
@@ -139,6 +141,12 @@ PARTS = [
      {"1": "ACC_3_R", "2": "ACC_3"}, f"{SPEC.TRACKBALL['r_sdio_ohm'] / 1000:g}k"),
     ("JP_SDIO", (FP / "Jumper.pretty", "SolderJumper-2_P1.3mm_Open_RoundedPad1.0x1.5mm"),
      (148.0, 97.5, 90, "B"), {"1": "ACC_3_R", "2": "ACC_3"}, "ACC3_SHORT"),
+    # 口の 4・5・7 番の直列の 1kΩ（spec.ACC_SERIES_OHM）。XIAO の下の裏（XIAO は表）で、それぞれの端子の側・アンテナの
+    # 禁止域の外。5 通りの置き方を Freerouting で引いて比べ（2026-12-17）、線が最も短い組の 1 つでビアが最も少なく、
+    # 口へ 1 束で下りるものを選んだ（線の長さ 465 mm・ビア 24。抵抗の無い板は 416 mm・25）
+    *((f"R_ACC{n}", (FP / "Resistor_SMD.pretty", "R_0805_2012Metric"), at, {"1": f"ACC_{n}_X", "2": f"ACC_{n}"},
+       f"{SPEC.ACC_SERIES_OHM / 1000:g}k")
+      for n, at in ((4, (140.4, 99.0, 90, "B")), (5, (138.2, 99.0, 90, "B")), (7, (156.0, 100.0, 90, "B")))),
     ("D_PWR", (FP / "Diode_SMD.pretty", "D_SOD-123"), POWER["D_PWR"], {"1": "V3V3", "2": "VBATT_SW"},
      "B5819W"),
     ("R_HI", (FP / "Resistor_SMD.pretty", "R_0805_2012Metric"), POWER["R_HI"],

@@ -74,6 +74,12 @@ ACC_PORT = {3: "&gpio0 4",   # D4（P0.04）
             5: "&gpio1 1",   # D13（P1.01）
             6: "&gpio1 7",   # D19（P1.07）
             7: "&gpio1 5"}   # D18（P1.05）
+# 口の 4・5・7 番は子基板の上で 1kΩ を直列に通す（R_ACC4・R_ACC5・R_ACC7・open-gaps #49）。同じ子基板なので、右のファームを
+# 左に焼くと右の出力（SCK はモード 3 で休みが High・NCS・NRESET）が左のホイールの B 相（止まると閉じていることがある）・
+# 中クリック・右クリックの GND に直接ぶつかる。nRF52840 の資料に出力を GND に短絡したときの電流と耐えられる時間は無い。
+# 1kΩ なら 3.3mA（標準の駆動の範囲）。左の入力では内蔵のプルアップ（約 13kΩ）と分けて Low は 0.24V、
+# 右の SCK・NCS・NRESET は 1MHz で時定数が 1kΩ × 数十 pF ＝ 数十 ns（半周期 500ns）。3 番は R_SDIO で、6 番は両方とも入力
+ACC_SERIES_OHM = 1000
 
 # 左の角の基板（tools/gen_pod.py）。口の番号の役目。クリック 3 つは**XIAO の端子に直結**（行列にも
 # ダイオードにも通さない）。押すと GND に落ち、XIAO の内蔵のプルアップで引く（押していない間は電流 0）。
@@ -274,7 +280,7 @@ TB_SENSOR_NOT_ASSEMBLED = {"pmw3610"}
 # --- 左右共通の子基板（projects/hhkb_tented/tools/gen_db.py が作る pcb/db.kicad_pcb・2 枚組む）---
 # 参照名 → 部品の種類（foundry/fab_fields.py が発注の道具に LCSC の番号を焼き込む）。fullmatch
 FAB_KINDS = {"U_MCU": "xiao_nrf52840_plus", "J_MAIN": "ffc_12p", "J_ACC": "jst_sh_7p",
-             "R_SDIO": "res_1k", "JP_SDIO": "solder_jumper", "D_PWR": "schottky",
+             r"R_SDIO|R_ACC[457]": "res_1k", "JP_SDIO": "solder_jumper", "D_PWR": "schottky",
              r"R_(HI|LO)": "res_1M", r"BT1_-|SW_PWR_1": "wire_pads",
              # 左の角の基板（gen_pod.py）
              r"SW_CLICK_[LR]": "keyswitch", "ENC1": "encoder_ec10e", "SW_MID": "tact_ts1187a", "J_POD": "jst_sh_7p",

@@ -310,6 +310,7 @@ def test_the_daughterboard_port_reaches_the_firmware_pins():
     mcu = dict(db["U_MCU"]["pads"])
     for n, net in db["J_ACC"]["pads"]:
         if n.isdigit() and int(n) in S.ACC_PORT:
+            net = ts.behind_series(db, net)
             pads = {p for p, pn in mcu.items() if pn == net and p in ts.XIAO_PAD_GPIO}
             assert {ts.XIAO_PAD_GPIO[p] for p in pads} == {S.ACC_PORT[int(n)]}, (n, net, pads)
 
