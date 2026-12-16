@@ -732,7 +732,8 @@ def inner_footprint(half, deg, z):
 def base_screws(half, deg):
     """底板を殻へ留める M2 の位置（机の xy）。内面の床の高さの断面の、上から見た 4 つの角（外側の手前・奥、内側の手前・
     奥）から、ボスが壁に 1.0 食い込む所。そこでボス（頭の円錐まで）の上に本体基板の裏のソケットまで FLOOR_CLEAR が
-    無ければ、真ん中へ 0.5 mm ずつ寄せる（外側の縁を低くすると、外側の隅にはボスの高さが無い）。"""
+    無ければ、手前・奥の壁に沿って内側（高い側）へ 0.5 mm ずつずらす（外側の縁を低くすると、外側の隅にはボスの高さが
+    無い）。以前は真ん中へ斜めに寄せていて、外側の 2 本が壁から 6 mm 離れて宙に浮いていた（2026-12-17 の独立の見直し）。"""
     poly = np.array(inner_footprint(half, deg, S.BASE_T + 0.5))
     c = poly.mean(0)
     r = S.CASE_BOSS_D / 2
@@ -744,9 +745,14 @@ def base_screws(half, deg):
             corner = poly[k]
             v = (c - corner) / np.linalg.norm(c - corner)
             p = corner + v * (r - 1.0) * math.sqrt(2)
+            step = math.copysign(0.5, c[0] - corner[0])
             while min(socket_plane_z(half, deg, *(p + d)) for d in r * np.array([(1, 0), (-1, 0), (0, 1), (0, -1)])) < top:
-                p = p + v * 0.5
-                assert np.linalg.norm(p - c) > 1.0, (half, deg, "底板のボスの置き場が無い")
+                x = p[0] + step            # 手前・奥の壁に沿って: その x での床の外形の手前（奥）の縁から r − 1.0 内
+                ys = [a[1] + (x - a[0]) * (b[1] - a[1]) / (b[0] - a[0]) for a, b in zip(poly, np.roll(poly, -1, 0))
+                      if (a[0] - x) * (b[0] - x) < 0]
+                y = (min(ys) + (r - 1.0)) if sy < 0 else (max(ys) - (r - 1.0))
+                p = np.array((x, y))
+                assert abs(x - c[0]) > 1.0, (half, deg, "底板のボスの置き場が無い")
             out.append(tuple(p))
     return out
 
@@ -777,8 +783,11 @@ def body_part(half, deg):
     ring = box(-wi - 1, -hi - 1, SOCKET_BOTTOM, wi + 1, hi + 1, PLATE_BOTTOM) \
         - box(-wi + lw, -hi + lw, SOCKET_BOTTOM - 1, wi - lw, hi - lw, PLATE_BOTTOM + 1)
     ins = S.TB_INSERT_L + S.TB_INSERT_EXTRA
-    for x, y in case_screws(half):        # プレートを留めるボスとインサートの下穴（上から）
-        ring = ring + cyl(x, y, SOCKET_BOTTOM, PLATE_BOTTOM, S.CASE_BOSS_D)
+    rb = S.CASE_BOSS_D / 2
+    for x, y in case_screws(half):        # プレートを留めるボス（壁と一体の D 形）とインサートの下穴（上から）
+        wy = math.copysign(hi + 1.0, y)    # 中心から壁の中まで角で埋める（knowledge: 単独の柱は割れる → 壁と一体に）
+        ring = ring + cyl(x, y, SOCKET_BOTTOM, PLATE_BOTTOM, S.CASE_BOSS_D) \
+            + box(x - rb, min(y, wy), SOCKET_BOTTOM, x + rb, max(y, wy), PLATE_BOTTOM)
     body = body + ((L * ring) & shell_outer)
     for x, y in case_screws(half):
         body = body - L * cyl(x, y, PLATE_BOTTOM - ins, PLATE_BOTTOM + 1, S.M2_INSERT_D)

@@ -248,6 +248,26 @@ def test_the_fit_check_notices_a_board_through_the_back_wall(monkeypatch):
     with pytest.raises(AssertionError):
         test_the_inside_fits_in_the_shell("right", 28.0)
 
+def pieces(solid, tmp_path):
+    """刷る形を STL にして、つながった塊のうち体積 1 mm³ を超えるものの数（面積 0 の破片は数えない）。"""
+    f = tmp_path / "piece.stl"
+    export_stl(solid, str(f))
+    return sum(1 for p in trimesh.load(str(f)).split(only_watertight=False) if abs(p.volume) > 1.0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", DEGS)
+@pytest.mark.parametrize("half", HALVES)
+def test_every_printed_body_is_one_piece(half, deg, tmp_path):
+    """体が 1 つにつながっている（宙に浮いた島は刷れず、何も留めない）。2026-12-17 まで底板の外側のボス 2 本が壁から
+    約 6 mm 離れて浮いていた（独立の見直し）。"""
+    assert pieces(g.body_part(half, deg), tmp_path) == 1
+
+
+def test_the_piece_check_notices_a_floating_boss(tmp_path):
+    assert pieces(g.box(0, 0, 0, 10, 10, 10) + g.box(20, 0, 0, 25, 5, 5), tmp_path) == 2
+
+
 def _missing(body, solid):
     """solid のうち body に無い体積（mm³）。"""
     x = solid - body
@@ -382,7 +402,7 @@ def slide_hits(half, deg, step=1.5):
     動かない物（体・本体基板・裏の部品・スペーサー・玉や角の部品）に当たる体積 {(ずらし, 相手): mm³}。FFC と線は撓むので、
     電池は底板と一緒に後から入るので見ない。"""
     m = r.mocks(half, deg)
-    moving = ("tray", "db", "xiao", "pwr_sw", "plug")
+    moving = ("tray", "db", "db_under", "xiao", "pwr_sw", "plug")
     still = {"body": g.body_part(half, deg)}
     still.update({k: v for k, v in m.items() if k not in moving + ("ffc", "cable", "battery", "caps")})
     unit = None
@@ -444,16 +464,20 @@ def test_the_hook_check_notices_a_missing_tunnel(monkeypatch):
 def rise_hits(half, deg, step=2.0, firsts=(0.0, 3.0, 6.0, 10.0)):
     """組む順の最初: 空の体に、トレイ（子基板・XIAO・電源スイッチ・J_ACC のプラグごと）を、滑らせる前の位置（PWR_SW_SLIDE
     手前）から抜く道を探す。道は 2 段: まずキーの面に直角に firsts のどれかだけ下げ、そこから机へ真っすぐ下ろす。どれかの道で
-    体に当たらなければ {}、どれも当たるなら最初の道で当たる体積 {(段, 長さ): mm³}。本体基板・スペーサー・玉の受け・角の部品は、
-    トレイを奥へ差したあとに入れる（handover の組む順）。"""
+    体と、先に入れた玉の受け・センサー基板・角の部品に当たらなければ {}、どれも当たるなら最初の道で当たる体積
+    {(段, 長さ): mm³}。本体基板とスペーサーはトレイを奥へ差したあとに入れる（handover の組む順。玉の受けと角の部品は
+    ねじに工具が届くよう本体基板より先: open-gaps #53）。"""
     m = r.mocks(half, deg)
     unit = None
-    for k in ("tray", "db", "xiao", "pwr_sw", "plug"):
+    for k in ("tray", "db", "db_under", "xiao", "pwr_sw", "plug"):
         unit = m[k] if unit is None else unit + m[k]
     dy = np.array(g.desk_dir(half, deg, (0.0, -1.0, 0.0)))
     dz = np.array(g.desk_dir(half, deg, (0.0, 0.0, -1.0)))
     unit = Location(tuple(dy * S.PWR_SW_SLIDE)) * unit
     body = g.body_part(half, deg)
+    for k in ("cup", "sensor", "pod_pcb", "pod_sockets", "pod_switches", "pod_screws", "encoder", "pod_plug", "pod_conn"):
+        if k in m:
+            body = body + m[k]
 
     def hit(v):
         x = body & (Location(tuple(v)) * unit)
