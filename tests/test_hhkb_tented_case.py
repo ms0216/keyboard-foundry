@@ -14,7 +14,7 @@ import sys
 import numpy as np
 import pytest
 import trimesh
-from build123d import Cylinder, Location, Plane, export_stl
+from build123d import Cylinder, Location, Plane, Pos, export_stl
 
 from conftest import ROOT
 
@@ -54,7 +54,7 @@ MOCK_PAIRS = (*({"db_under", k} for k in ("tray", "pwr_sw", "standoffs", "batter
 
 def overlaps(half, deg):
     """{(a, b): 重なりの体積 mm³}。刷る部品と仮部品の組み合わせ全部（机の座標）。"""
-    parts = {"body": g.body_part(half, deg), "base": g.base_part(half, deg),
+    parts = {"body": g.body_part(half, deg), "base": g.base_part(half, deg), "door": g.door_part(half, deg),
              "plate": g.to_desk(half, deg) * g.plate_part(half)}
     m = r.mocks(half, deg)
     out = {}
@@ -278,11 +278,89 @@ def test_the_daughterboard_sits_under_the_ceiling():
 @pytest.mark.parametrize("deg", DEGS)
 @pytest.mark.parametrize("half", HALVES)
 def test_the_battery_lies_on_the_base_plate(half, deg):
-    """電池の箱は底板の上面に平らに載り、受けの中にあり、底板の外形の内。"""
+    """電池の箱は底板の台（BATT_PLAT_T）の上に平らに載り、受けの中にあり、底板の外形の内。"""
     b = g.battery(half, deg)
-    assert b is not None and b[2] == pytest.approx(S.BASE_T), (half, deg, b)
+    assert b is not None and b[2] == pytest.approx(S.BATT_PLAT_T), (half, deg, b)
     fp = np.array(g.footprint(half, deg))
     assert fp[:, 0].min() < b[0] and b[3] < fp[:, 0].max() and fp[:, 1].min() < b[1] and b[4] < fp[:, 1].max()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", DEGS)
+@pytest.mark.parametrize("half", HALVES)
+def test_the_battery_door_opens_without_removing_the_base(half, deg):
+    """電池のふた（open-gaps #42）: 箱の縁は窓の外で台に載り（窓は箱より小さい）、ふたは底板と当たらずに沈みに入って底面より
+    出ず、閉じた所から下へ 0.5 動かすと爪が溝の天井に当たり（留まる）、ねじの側へ slide だけ滑らせると爪が抜けて下へ外せ、
+    沈みと爪の溝のまわりに底板の肉が 1.0 以上あり、皿ねじはインサートを抜けきって下穴の底に当たらない。"""
+    base, door = g.base_part(half, deg), g.door_part(half, deg)
+    D, b = g.battery_door(half, deg), g.battery(half, deg)
+    w, d, hk = D["window"], D["door"], D["hook"]
+    assert b[0] < w[0] and w[2] < b[3] and b[1] < w[1] and w[3] < b[4], (half, deg, "窓が箱より大きい")
+    x = base & door
+    assert x is None or x.volume < TOUCH, (half, deg, "ふたが底板に当たる", x.volume)
+    assert door.bounding_box().min.Z >= -1e-6, (half, deg, "ふたが底面より出る")
+    down = base & (Pos(0, 0, -0.5) * door)
+    assert down is not None and down.volume > 0.05, (half, deg, "閉じたふたが爪で留まらない")
+    sl = D["slide"]
+    for dz in (0.0, -0.5, -3.0):
+        x = base & (Pos(sl[0], sl[1], dz) * door)
+        assert x is None or x.volume < TOUCH, (half, deg, "滑らせたふたが外せない", dz, x.volume)
+    d = D["rebate"]
+    dt = S.BATT_DOOR_T
+    ring = g.box(d[0] - 1.0, d[1] - 1.0, 0.2, d[2] + 1.0, d[3] + 1.0, dt - 0.2) - g.box(*d[:2], 0.0, *d[2:], dt) \
+        - g.box(hk[0] - 0.4, hk[1] - 0.4, 0.0, hk[2] + 0.4, hk[3] + 0.4, dt + 2)
+    tt = S.BATT_DOOR_TONGUE[1]
+    roof = g.box(hk[0] - 1.0, hk[1] - 1.0, dt + tt + 0.4, hk[2] + 1.0, hk[3] + 1.0, dt + tt + 1.0)   # 爪の溝の天井
+    for name, solid in (("沈みのまわり", ring), ("爪の溝の天井", roof)):
+        miss = solid - base
+        assert miss is None or miss.volume < 0.5, (half, deg, name + "の肉が欠ける", miss.volume)
+    sx, sy = D["screw"]
+    rod = g.cyl(sx, sy, dt + 0.05, S.BATT_DOOR_SCREW_L, 1.2)
+    hit = base & rod
+    assert hit is None or hit.volume < TOUCH, (half, deg, "ふたのねじの先が下穴の底に当たる")
+    assert S.BATT_DOOR_SCREW_L - dt >= S.TB_INSERT_L, (half, deg, "ふたのねじがインサートを抜けきらない")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name,value", [("BATT_WINDOW_IN", -1.0), ("BATT_DOOR_WALL", 0.3), ("BATT_DOOR_SCREW_L", 8.0)])
+def test_the_battery_door_check_notices_a_bad_door(monkeypatch, name, value):
+    monkeypatch.setattr(S, name, value)
+    with pytest.raises(AssertionError):
+        test_the_battery_door_opens_without_removing_the_base("right", 35.0)
+
+
+@pytest.mark.parametrize("half", HALVES)
+def test_the_plate_top_edge_is_chamfered_for_the_first_layer(half):
+    """プレートの上面（刷るときベッドに着く面）は外形より各辺 PLATE_TOP_CHAMFER − 0.05 以上内（象の足で体の口に当たらない・#56）。"""
+    w, h = g.plate_dims(half)
+    top = g.plate_part(half) & g.box(-w, -h, -0.02, w, h, 0.0)
+    bb = top.bounding_box()
+    assert bb.max.X - bb.min.X <= w - 2 * (S.PLATE_TOP_CHAMFER - 0.05), (half, bb)
+    assert bb.max.Y - bb.min.Y <= h - 2 * (S.PLATE_TOP_CHAMFER - 0.05), (half, bb)
+
+
+def test_the_chamfer_check_notices_a_sharp_edge(monkeypatch):
+    monkeypatch.setattr(S, "PLATE_TOP_CHAMFER", 0.0001)
+    w, h = g.plate_dims("left")
+    bb = (g.plate_part("left") & g.box(-w, -h, -0.02, w, h, 0.0)).bounding_box()
+    assert bb.max.X - bb.min.X > w - 2 * (0.4 - 0.05)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("what", ["沈みを延ばさない", "溝を窓まで延ばさない"])
+def test_the_door_check_notices_a_door_that_cannot_come_out(monkeypatch, what):
+    real = g.battery_door
+
+    def stuck(half, deg):
+        D = dict(real(half, deg))
+        if what == "沈みを延ばさない":
+            D["rebate"] = D["door"]
+        else:
+            D["slot"] = D["hook"]
+        return D
+    monkeypatch.setattr(g, "battery_door", stuck)
+    with pytest.raises(AssertionError, match="外せない"):
+        test_the_battery_door_opens_without_removing_the_base("right", 35.0)
 
 
 def test_the_battery_check_notices_a_box_that_does_not_fit(monkeypatch):

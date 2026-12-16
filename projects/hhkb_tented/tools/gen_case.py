@@ -30,7 +30,8 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from build123d import Box, Cone, Cylinder, Face, Location, Plane, Pos, Rot, Shell, Solid, Vector, Wire, export_stl
+from build123d import (Box, Cone, Cylinder, Face, Location, Plane, Pos, RectangleRounded, Rot, Shell, Solid, Vector, Wire,
+                       export_stl, extrude)
 from scipy.spatial import ConvexHull, HalfspaceIntersection
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -103,7 +104,10 @@ def plate_part(half):
         part = part + post - cyl(x, y, PCB_TOP - 1, PLATE_BOTTOM - 0.3, S.PCB_POST_PILOT_D)
     for x, y in case_screws(half):
         part = part - cyl(x, y, -5, 1, S.M2_CLEAR_D)
-    return part
+    c = S.PLATE_TOP_CHAMFER              # 上面の外の縁を 45° で落とす（象の足・open-gaps #56）
+    w, h = plate_dims(half)
+    keep = Pos(0, 0, -c) * extrude(RectangleRounded(w, h, S.CORNER_R), c, taper=45)
+    return part - (box(-w, -h, -c, w, h, 1.0) - keep)
 
 
 # ---------------------------------------------------------------------------
@@ -314,7 +318,8 @@ def _desk_frame(half, deg):
 
 
 def battery(half, deg):
-    """電池の箱（机の座標の箱 (x0, y0, z0, x1, y1, z1)）。底板の上に平らに置き（口を上）、受け（BATT_CRADLE）で囲う。
+    """電池の箱（机の座標の箱 (x0, y0, z0, x1, y1, z1)）。底板の台の上に平らに置き（口を下・窓とふた: battery_door）、
+    受け（BATT_CRADLE）で囲う。
     置き場は、殻の内面から 0.5・本体基板の裏のソケットとトレイの下面から FLOOR_CLEAR・アンテナから
     ANTENNA_TO_BATTERY_MIN 離れる所のうち、奥の内側の隅にいちばん近い所（内側は高いので余裕があり、重さが外側の縁から
     遠いほど倒れにくい。手前の内側の角には親指の部品がある）。箱の長い辺は机の x・y のどちらにも向けて試す。
@@ -333,7 +338,7 @@ def battery(half, deg):
     x_in = fp[:, 0].max() if s > 0 else fp[:, 0].min()
     y_back = fp[:, 1].max()
     L, W, H = S.BATT_BOX
-    z0, z1 = S.BASE_T, S.BASE_T + H
+    z0, z1 = S.BATT_PLAT_T, S.BATT_PLAT_T + H      # 底板の台（ふたの沈みの上）に口を下にして載る
     ant = antenna_rect(half)
     dbz = I["db"][5]
     ant_pts = np.array([desk_point(half, deg, (x, y, dbz)) for x in np.linspace(ant[0], ant[2], 5)
@@ -902,19 +907,89 @@ def interior_margin(half, deg):
 # 底板（机の座標・傾きごと）
 # ---------------------------------------------------------------------------
 
+def battery_door(half, deg):
+    """電池の窓とふたの置き方（机の xy）: window（窓）・door（閉じたふた）・rebate（ふたの沈み。ねじの側へ爪の長さ＋隙だけ
+    長く、ふたをそこへ置いてから爪の側へ滑らせて爪を溝へ差す）・hook（爪）・slide（ふたを外すときに滑らせる向きと長さ）・
+    screw（ふたのねじの中心）・plat（台の外形。殻の内面で切る前）。箱は奥の内側の隅に寄せてあるので、ねじは隅から遠い端
+    （長い辺が x なら外側の端、y なら手前の端）、爪はその反対の端。"""
+    b = battery(half, deg)
+    x0, y0, x1, y1 = b[0], b[1], b[3], b[4]
+    e, lip, (tl, _, ti) = S.BATT_WINDOW_IN, S.BATT_DOOR_LIP, S.BATT_DOOR_TONGUE
+    w = (x0 + e, y0 + e, x1 - e, y1 - e)
+    t = S.BATT_CRADLE[0] + S.BATT_CRADLE_GAP
+    r = S.CASE_BOSS_D / 2
+    if (x1 - x0) >= (y1 - y0):
+        if inner_sign(half) > 0:
+            sc = (x0 - t - r - 0.3, (y0 + y1) / 2)
+            d = (sc[0] - r - 0.5, w[1] - lip, w[2] + lip, w[3] + lip)
+            hook = (d[2], w[1] + ti, d[2] + tl, w[3] - ti)
+        else:
+            sc = (x1 + t + r + 0.3, (y0 + y1) / 2)
+            d = (w[0] - lip, w[1] - lip, sc[0] + r + 0.5, w[3] + lip)
+            hook = (d[0] - tl, w[1] + ti, d[0], w[3] - ti)
+    else:
+        sc = ((x0 + x1) / 2, y0 - t - r - 0.3)
+        d = (w[0] - lip, sc[1] - r - 0.5, w[2] + lip, w[3] + lip)
+        hook = (w[0] + ti, d[3], w[2] - ti, d[3] + tl)
+    k = tl + S.BATT_DOOR_GAP + 0.1     # 爪が溝から抜けきるまで滑らせる長さ
+    if (x1 - x0) >= (y1 - y0):
+        sl = (-k, 0.0) if inner_sign(half) > 0 else (k, 0.0)
+    else:
+        sl = (0.0, -k)
+    rb = (min(d[0], d[0] + sl[0]), min(d[1], d[1] + sl[1]), max(d[2], d[2] + sl[0]), max(d[3], d[3] + sl[1]))
+    m = S.BATT_DOOR_WALL
+    plat = (min(rb[0], hook[0]) - m, min(rb[1], hook[1]) - m, max(rb[2], hook[2]) + m, max(rb[3], hook[3]) + m)
+    if (x1 - x0) >= (y1 - y0):    # 爪の溝: 爪の所から窓の縁まで（滑らせるあいだ爪は溝の中を通り、窓の上で下へ抜ける）
+        slot = (w[2], hook[1], hook[2], hook[3]) if inner_sign(half) > 0 else (hook[0], hook[1], w[0], hook[3])
+    else:
+        slot = (hook[0], w[3], hook[2], hook[3])
+    return dict(window=w, door=d, rebate=rb, hook=hook, slot=slot, slide=sl, screw=sc, plat=plat)
+
+
 def base_part(half, deg):
-    """底板: 体の机の上の外形（footprint）を BASE_T。殻の底のボスへ M2 で（頭は下からざぐりに沈める）。電池の箱の受け
-    （BATT_CRADLE の低い壁）を上に立てる。底板を外すと電池の箱が一緒に出てくる（電池はそこで替える）。"""
+    """底板: 体の机の上の外形（footprint）を BASE_T。殻の底のボスへ M2 で（頭は下からざぐりに沈める）。電池の箱の下は
+    BATT_PLAT_T の台にして、窓とふたの沈み・爪の溝・ふたのねじのボスを付け、箱の受け（BATT_CRADLE の低い壁）を台の上に
+    立てる（battery_door）。電池は底板を外さずに、ふたを外して替える。"""
     base = _prism(footprint(half, deg), S.BASE_T)
     b = battery(half, deg)
+    D = battery_door(half, deg)
+    pt, dt, gp_d = S.BATT_PLAT_T, S.BATT_DOOR_T, S.BATT_DOOR_GAP
+    clip = None                     # 台は殻の内面から 0.3 内（底の高さと台の上面の高さの両方で）
+    for z in (S.BASE_T + 0.05, pt + 0.5):
+        c = _prism(pg.offset(inner_footprint(half, deg, z), -0.3), pt + 1)
+        clip = c if clip is None else clip & c
+    pl = D["plat"]
+    plat = box(pl[0], pl[1], S.BASE_T - EPS, pl[2], pl[3], pt) & clip
+    for x, y in base_screws(half, deg):      # 殻のボスは底板のねじの台（BASE_PAD[1]）の上に立つ: 台はそこで BASE_PAD[1] まで
+        plat = plat - cyl(x, y, S.BASE_PAD[1], pt + 1, S.CASE_BOSS_D + 0.6)
+    base = base + plat
     t, gp = S.BATT_CRADLE[0], S.BATT_CRADLE_GAP
-    ring = box(b[0] - gp - t, b[1] - gp - t, S.BASE_T - EPS, b[3] + gp + t, b[4] + gp + t, S.BASE_T + S.BATT_CRADLE[1]) \
-        - box(b[0] - gp, b[1] - gp, S.BASE_T - 1, b[3] + gp, b[4] + gp, S.BASE_T + S.BATT_CRADLE[1] + 1)
+    ring = box(b[0] - gp - t, b[1] - gp - t, pt - EPS, b[3] + gp + t, b[4] + gp + t, pt + S.BATT_CRADLE[1]) \
+        - box(b[0] - gp, b[1] - gp, pt - 1, b[3] + gp, b[4] + gp, pt + S.BATT_CRADLE[1] + 1)
     base = base + ring
     for x, y in base_screws(half, deg):
         base = base + cyl(x, y, S.BASE_T - EPS, S.BASE_PAD[1], S.BASE_PAD[0])
         base = base - cyl(x, y, -1, S.BASE_PAD[1] + 1, S.M2_CLEAR_D) - cyl(x, y, -1, S.BASE_HEAD_SINK, S.TB_CBORE_D)
+    ins = S.TB_INSERT_L + S.TB_INSERT_EXTRA
+    sx, sy = D["screw"]
+    base = base + cyl(sx, sy, pt - EPS, dt + ins + 1.0, S.CASE_BOSS_D) - cyl(sx, sy, dt - 0.1, dt + ins, S.M2_INSERT_D)
+    w, d, hk = D["window"], D["rebate"], D["slot"]
+    tt = S.BATT_DOOR_TONGUE[1]
+    base = base - box(w[0], w[1], -1, w[2], w[3], pt + 1) - box(d[0], d[1], -1, d[2], d[3], dt) \
+        - box(hk[0] - 0.3, hk[1] - 0.3, dt - gp_d - 0.1, hk[2] + 0.3, hk[3] + 0.3, dt + tt + 0.3)
     return base
+
+
+def door_part(half, deg):
+    """電池のふた（机の座標・底板の沈みに入れた位置）。板の上の片端に爪、もう片端に皿ねじの穴（頭は下面に沈む）。"""
+    D = battery_door(half, deg)
+    d, hk, (sx, sy) = D["door"], D["hook"], D["screw"]
+    g_, dt, tt = S.BATT_DOOR_GAP, S.BATT_DOOR_T, S.BATT_DOOR_TONGUE[1]
+    door = box(d[0] + g_, d[1] + g_, 0.0, d[2] - g_, d[3] - g_, dt - g_) \
+        + box(hk[0], hk[1], dt - g_ - EPS, hk[2], hk[3], dt - g_ + tt)
+    hd, hh = S.M2_FLAT_HEAD
+    return door - cyl(sx, sy, -1, dt + 1, S.M2_CLEAR_D) \
+        - Pos(sx, sy, hh / 2 - EPS) * Cone(hd / 2 + 0.1, S.M2_CLEAR_D / 2, hh + 2 * EPS)
 
 
 # ---------------------------------------------------------------------------
@@ -964,6 +1039,7 @@ def main(argv=None):
         for d in degs:
             parts[f"body{d:g}"] = (body_part(half, d), d)
             parts[f"base{d:g}"] = (base_part(half, d), d)
+            parts[f"door{d:g}"] = (door_part(half, d), d)
         for name, (part, d) in parts.items():
             part = print_pose(re.sub(r"\d+$", "", name), part, half, d)
             path = PRINT_DIR / f"case_{half}_{name}.stl"
