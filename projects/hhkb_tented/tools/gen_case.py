@@ -255,6 +255,32 @@ def db_holes(half):
     return [db_to_body(half, kx, ky) for kx, ky in db_board()["holes"]]
 
 
+def db_back_boxes(half):
+    """子基板の裏（トレイの側）に出る部品の箱（体の座標・x0, y0, z0, x1, y1, z1）。外形は発注する板の B.CrtYd を読み、
+    深さはどれも DB_UNDER_H（いちばん高い物で見込む）。抵抗・ダイオード・FFC の口・J_ACC・線をはんだ付けするパッド。"""
+    text = DB_FILE.read_text()
+    z1 = interior(half)["db"][2]
+    out = {}
+    for _name, blk in _blocks(text):
+        if '(layer "B.Cu")' not in blk[:200]:
+            continue
+        a = AT.search(blk)
+        x, y = float(a.group(1)), float(a.group(2))
+        m = re.search(r"\(at [-\d.]+ [-\d.]+ ?([-\d.]*)\)", blk)
+        t = math.radians(float(m.group(1) or 0))
+        pts = []
+        for f in re.finditer(r"\(fp_(?:line|rect|poly|circle)\b", blk):
+            b = _balanced(blk, f.start())
+            if '"B.CrtYd"' in b:
+                pts += [(float(u), float(v)) for u, v in re.findall(r"\((?:start|end|xy|center) ([-\d.]+) ([-\d.]+)\)", b)]
+        if not pts:
+            continue
+        g = [db_to_body(half, x + u * math.cos(t) - v * math.sin(t), y + u * math.sin(t) + v * math.cos(t)) for u, v in pts]
+        xs, ys = [q[0] for q in g], [q[1] for q in g]
+        out[REF.search(blk).group(1)] = (min(xs), min(ys), z1 - S.DB_UNDER_H, max(xs), max(ys), z1 - EPS)
+    return out
+
+
 def xiao_x(half):
     """XIAO の中心（USB の口）の x。"""
     return db_to_body(half, *db_board()["parts"]["U_MCU"])[0]

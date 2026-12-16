@@ -67,6 +67,10 @@ def mocks(half, deg=S.TENT_DEG):
     under = g.box(mx - 3.25, y0, d[2] - 1.0, mx + 3.25, my, d[2] - g.EPS)
     out["ffc"] = down + top + under
     out["plug"] = g.plug_part(half)       # J_ACC に挿したプラグと線の逃げ
+    du = None
+    for b in g.db_back_boxes(half).values():   # 子基板の裏の部品（深さ DB_UNDER_H で見込む）
+        du = g.box(*b) if du is None else du + g.box(*b)
+    out["db_under"] = du
     out["tray"] = g.tray_part(half)
     out["pwr_sw"] = g.pwr_switch_part(half)
     so = None
@@ -128,12 +132,12 @@ def pod_mocks():
 
 
 COLORS = {"body": "#3b3f46", "base": "#6d4c41", "plate": "#9aa3ad", "tray": "#8d6e63", "pcb": "#2e7d32", "sockets": "#7cb342",
-          "caps": "#e8e4da", "battery": "#d84315", "db": "#1565c0", "ball": "#b0bec5", "cup": "#7e57c2", "xiao": "#0d47a1",
+          "caps": "#e8e4da", "battery": "#d84315", "db": "#1565c0", "db_under": "#42a5f5", "ball": "#b0bec5", "cup": "#7e57c2", "xiao": "#0d47a1",
           "ffc": "#ff8f00", "plug": "#f06292", "sensor": "#2a9d8f", "cable": "#e53935", "pod_pcb": "#2e7d32",
           "pod_sockets": "#7cb342", "pod_switches": "#bdbdbd", "pod_caps": "#e8e4da", "encoder": "#455a64", "wheel": "#212121",
           "plunger": "#ef6c00", "mid_switch": "#fafafa", "pod_conn": "#fafafa", "pod_plug": "#fff176", "pod_screws": "#9e9e9e", "pwr_sw": "#c62828", "standoffs": "#616161"}
 NAMES = {"body": "ケース", "base": "底板", "plate": "プレート", "tray": "子基板を載せる板（トレイ）", "pcb": "キーの基板",
-         "sockets": "キーの基板の裏の部品", "caps": "キーキャップ", "battery": "電池の箱（単3×2）", "db": "子基板",
+         "sockets": "キーの基板の裏の部品", "caps": "キーキャップ", "battery": "電池の箱（単3×2）", "db": "子基板", "db_under": "子基板の裏の部品",
          "ball": "玉", "cup": "玉の受け", "xiao": "XIAO（マイコン）", "ffc": "平たいケーブル（FFC）",
          "plug": "ケーブルの差し込み口", "sensor": "玉のセンサー基板", "cable": "ケーブル（JST SH 7 本）",
          "pod_pcb": "親指用の基板", "pod_sockets": "親指用の基板のソケット", "pod_switches": "クリックのスイッチ",

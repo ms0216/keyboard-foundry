@@ -28,7 +28,8 @@ JDB = json.loads((ROOT / "tests" / "fixtures" / "hhkb_jdb.json").read_text())["b
 TOUCH = 0.05        # 体積 mm³ 以下を「当たっていない」とみなす（面の接しの数値の揺れ）
 
 # 仮部品どうしでも当たってはいけない組（基板と裏の部品・トレイと載る物のように接して当然の組は入れない）
-MOCK_PAIRS = ({"battery", "db"}, {"ball", "cup"}, {"ball", "battery"}, {"battery", "xiao"}, {"battery", "ffc"}, {"battery", "plug"},
+MOCK_PAIRS = (*({"db_under", k} for k in ("tray", "pwr_sw", "standoffs", "battery", "cable", "sockets", "pcb")),
+              {"battery", "db"}, {"ball", "cup"}, {"ball", "battery"}, {"battery", "xiao"}, {"battery", "ffc"}, {"battery", "plug"},
               {"ffc", "plug"}, {"tray", "plug"}, {"tray", "ffc"}, {"tray", "xiao"},
               {"battery", "sockets"}, {"xiao", "sockets"}, {"db", "sockets"}, {"tray", "sockets"}, {"plug", "sockets"},
               {"cup", "pcb"}, {"cup", "sockets"}, {"cup", "battery"}, {"cup", "tray"}, {"cup", "db"}, {"cup", "plug"},
@@ -90,6 +91,13 @@ def test_the_interference_check_notices_short_standoffs(monkeypatch):
     monkeypatch.setattr(S, "TRAY_STANDOFF_L", 11.0)      # トレイの上面が子基板の下のプラグ（2.95）の高さに入る
     bad = {frozenset(k) for k, v in overlaps("right", 35.0).items() if v > TOUCH}
     assert {frozenset(("tray", "ffc")), frozenset(("tray", "plug")), frozenset(("tray", "db"))} & bad, bad
+
+
+@pytest.mark.slow
+def test_the_interference_check_notices_deep_parts_under_the_daughterboard(monkeypatch):
+    monkeypatch.setattr(S, "DB_UNDER_H", 10.0)      # 子基板の裏の部品を電源スイッチの受け（子基板の下 7.5）より深く
+    bad = {frozenset(k) for k, v in overlaps("left", 28.0).items() if v > TOUCH}
+    assert {frozenset(("db_under", "tray")), frozenset(("db_under", "pwr_sw"))} & bad, bad
 
 
 def _ball_way_out(deg):
