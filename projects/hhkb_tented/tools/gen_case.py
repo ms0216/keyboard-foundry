@@ -16,7 +16,7 @@
 
 組み方（上から）: キーキャップ → スイッチ → プレート（1.5）→ 柱 → 本体基板（下からネジで柱へ。トレイを吊る所は
 ネジの代わりに雄雌のスペーサー）→ トレイ（電池の箱・子基板）。プレートは殻の棚に載り、前後の縁の M2 で殻のボスへ。
-玉のカップは殻の中から角の面の窓へ差し、耳 3 つで殻のインサートへ。底板は殻の底のボスへ M2 で（外すと電池を替えられる）。
+玉のカップは殻の中から角の面の窓へ差し、耳 3 つで殻のインサートへ。底板は殻の底のボスへ M2 で。電池は底板の電池のふたから替える（#42）。
 
 build123d の落とし穴（HHKB の gen_case.py の冒頭）: 形どうしをちょうど接する位置に置かない（非多様体）。
 ここでは代数の書き方（a + b・a − b）だけを使い、ビルダーの文脈に入らない。
@@ -759,7 +759,7 @@ def inner_footprint(half, deg, z):
 def base_screws(half, deg):
     """底板を殻へ留める M2 の位置（机の xy）。内面の床の高さの断面の、上から見た 4 つの角（外側の手前・奥、内側の手前・
     奥）から内面に沿って 0.5 mm ずつ両方向へたどり、最初に次を満たす所: ねじの中心が台を切る断面（pad_sections）から
-    直角に base_screw_inset()・ボス（頭の円錐まで）の上に本体基板の裏のソケットまで FLOOR_CLEAR・ボスがトレイの入る道
+    直角に base_screw_inset()・ボスの上（BASE_BOSS_H と頭）に本体基板の裏のソケットまで FLOOR_CLEAR・ボスがトレイの入る道
     （tray_shadow）の外。外側の縁を低くすると外側の隅にはボスの高さが無いので、内側へ寄る。以前は真ん中へ斜めに寄せて
     外側の 2 本が宙に浮き（#50）、次に手前・奥の壁に沿って y で測ってずらし、斜めの壁でバカ穴の肉が欠けた（#59）。"""
     poly = np.array(inner_footprint(half, deg, S.BASE_T + 0.5))
@@ -861,7 +861,7 @@ def base_screw_inset():
 
 def base_boss_spots(half, deg):
     """底板を留める殻のボスを壁へつなぐ: ねじごとに、ボスの円を最も近い内面の方へ 3 つ並べる中心（ねじの中心から、ボスが
-    壁に 1.0 食い込む所まで）。ボスはその 3 つの和（頭の 45° の円錐ごと）で、宙に浮かない（#50）。"""
+    壁に 1.0 食い込む所まで）。ボスはその 3 つの柱の和で、上は base_boss_cut（刷る向きで 45°）で切る。宙に浮かない（#50・#62）。"""
     poly = np.array(inner_footprint(half, deg, S.BASE_PAD[1] + 0.5))
     r = S.CASE_BOSS_D / 2
     out = []
@@ -871,6 +871,41 @@ def base_boss_spots(half, deg):
         s = max(0.0, dist - (r - 1.0))
         out.append([tuple(p + u * s * f) for f in (0.0, 0.5, 1.0)])
     return out
+
+
+def base_boss(half, deg, i, z_top):
+    """底板を留める殻のボス i 本目（base_screws の順・殻で切る前）。base_boss_spots の柱を z_top まで伸ばし、base_boss_cut で切る。
+    刷るときはキーの面が下なので、以前の机の向きの 45° の円錐は刷る向きで先が下を向き、24 本とも宙から刷り始めていた
+    （2026-12-17 の独立の見直し・#62）。"""
+    boss = None
+    for bx, by in base_boss_spots(half, deg)[i]:
+        c = cyl(bx, by, S.BASE_PAD[1], z_top, S.CASE_BOSS_D)
+        boss = c if boss is None else boss + c
+    return boss & base_boss_cut(half, deg, base_screws(half, deg)[i])
+
+
+def base_boss_cut(half, deg, screw):
+    """底板のボスを残す側（机の座標の大きな箱）。境の面は刷る向き（キーの面が下）で垂直から 45°: 面の外向きの法線 m は
+    キーの面の法線 n と、n に直角で壁から離れる向き t の和。t は、ねじに最も近い殻の内面（机の面を除く・3 次元で）の
+    内向きの法線を n に直角へ寄せた物。面は壁へ向かって（刷る向きで）上がるので、ボスは壁から 45° で張り出す形になり、
+    宙から刷り始めない。インサートの下穴と肉（半径 M2_INSERT_D/2 + TB_MIN_WALL・下穴の上に TB_MIN_WALL）は全部残る所に
+    面を置く。"""
+    n = np.array(desk_dir(half, deg, (0.0, 0.0, 1.0)))
+    eq = inner_planes(half, deg)
+    p = np.array((screw[0], screw[1], S.BASE_PAD[1] + S.TB_INSERT_L / 2))
+    walls = [e for e in eq[~_is_desk(eq)]]
+    w = min(walls, key=lambda e: -(e[:3] @ p + e[3]) / np.linalg.norm(e[:3]))
+    a = -w[:3] / np.linalg.norm(w[:3])
+    t = a - (a @ n) * n
+    t /= np.linalg.norm(t)
+    m = (n + t) / np.linalg.norm(n + t)
+    R = S.M2_INSERT_D / 2 + S.TB_MIN_WALL
+    top = S.BASE_PAD[1] + S.TB_INSERT_L + S.TB_INSERT_EXTRA + S.TB_MIN_WALL
+    need = [np.array((screw[0] + R * math.cos(q), screw[1] + R * math.sin(q), z))
+            for q in np.linspace(0, 2 * math.pi, 36, endpoint=False) for z in (S.BASE_PAD[1], top)]
+    c = max(p @ m for p in need)
+    q0 = m * c
+    return Location(Plane(origin=tuple(q0), z_dir=tuple(m))) * Pos(0, 0, -100) * Box(400, 400, 200)
 
 
 def socket_plane_z(half, deg, x, y):
@@ -907,14 +942,9 @@ def body_part(half, deg):
     body = body + ((L * ring) & shell_outer)
     for x, y in case_screws(half):
         body = body - L * cyl(x, y, PLATE_BOTTOM - ins, PLATE_BOTTOM + 1, S.M2_INSERT_D)
-    # 底板を留めるボス（底板のねじの台 BASE_PAD の上から BASE_BOSS_H・頭は 45° の円錐で、刷るときに支え無しで閉じる）
-    r = S.CASE_BOSS_D / 2
-    one = Pos(0, 0, S.BASE_PAD[1]) * (Pos(0, 0, S.BASE_BOSS_H / 2) * Cylinder(r, S.BASE_BOSS_H)
-                                         + Pos(0, 0, S.BASE_BOSS_H + r / 2 - EPS) * Cone(r, 0.0, r))
     # 底板のねじの台は殻の内面の 0.3 内で切ってあるので、体の側に台の逃げは要らない（外壁を削らない・#57）
-    for (x, y), spots in zip(base_screws(half, deg), base_boss_spots(half, deg)):
-        for bx, by in spots:
-            body = body + ((Pos(bx, by, 0) * one) & shell_outer)
+    for i, (x, y) in enumerate(base_screws(half, deg)):
+        body = body + (base_boss(half, deg, i, shell_outer.bounding_box().max.Z) & shell_outer)
         body = body - cyl(x, y, S.BASE_PAD[1] - 1, S.BASE_PAD[1] + ins, S.M2_INSERT_D)
     # 奥の壁: USB の口（XIAO の中心）と、その真下（トレイの上の受け）の電源スイッチのつまみの口
     d = interior(half)["db"]

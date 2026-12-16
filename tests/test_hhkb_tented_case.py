@@ -8,13 +8,14 @@
 """
 
 import json
+import math
 import re
 import sys
 
 import numpy as np
 import pytest
 import trimesh
-from build123d import Cylinder, Location, Plane, Pos, export_stl
+from build123d import Box, Cylinder, Location, Plane, Pos, Rot, export_stl
 
 from conftest import ROOT
 
@@ -746,6 +747,37 @@ def test_the_shell_lies_flat_on_the_bed(half, tmp_path):
     down = (m.face_normals[:, 2] < -0.999) & (m.triangles_center[:, 2] < 0.01)
     area = m.area_faces[down].sum()
     assert area > 500.0, (half, area)
+
+
+
+BOSS_SLOPE = 40.0   # 刷る向きで鉛直から 50° を越える下向きの面（法線の z < −cos 40°）はサポートが要る
+
+
+def boss_overhangs(half, deg):
+    """底板を留める殻のボスのうち、殻の空洞に出ている所の、刷る向きで 50° を越えて下を向く面の面積（ボスごと・mm²）。"""
+    cavity = g.solid_from_planes(g.inner_planes(half, deg), g.inside_point(half, deg))
+    P = Rot(180, 0, 0) * g.to_desk(half, deg).inverse()        # print_pose("body") と同じ回し方（上げる分は向きに効かない）
+    out = []
+    for i in range(len(g.base_screws(half, deg))):
+        b = P * (g.base_boss(half, deg, i, 300.0) & cavity)
+        out.append(sum(f.area for f in b.faces() if f.normal_at(f.center()).Z < -math.cos(math.radians(BOSS_SLOPE)) - 1e-6))
+    return out
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", DEGS)
+@pytest.mark.parametrize("half", HALVES)
+def test_the_base_bosses_print_without_support(half, deg):
+    """殻はキーの面を下に刷るので、底板を留めるボスは刷る向きで上から下へ伸びる柱になる。どの面も 50° を越えて下を向かない
+    （以前の机の向きの円錐の頭は、24 本とも宙から刷り始めていた・2026-12-17 の独立の見直し・open-gaps #62）。"""
+    assert max(boss_overhangs(half, deg)) < 0.01, (half, deg, boss_overhangs(half, deg))
+
+
+@pytest.mark.slow
+def test_the_boss_overhang_check_notices_a_flat_top(monkeypatch):
+    flat = lambda half, deg, screw: Pos(0, 0, S.BASE_PAD[1] + S.BASE_BOSS_H - 100) * Box(400, 400, 200)   # 机に平らな頭
+    monkeypatch.setattr(g, "base_boss_cut", flat)
+    assert max(boss_overhangs("left", 28.0)) > 10.0
 
 
 # ---------------------------------------------------------------------------
