@@ -55,7 +55,7 @@ def mocks(half, deg=S.TENT_DEG):
     # XIAO（USB の出まで・奥の壁の内面の手前 0.05 で止める）。面実装: 板の上 XIAO_H
     xx = g.xiao_x(half)
     out["xiao"] = g.box(xx - 8.9, d[4] - 21.0, d[5] + g.EPS, xx + 8.9, d[4] + S.DB_USB_OUT - 0.05, d[5] + S.XIAO_H)
-    # FFC（12 芯・0.5mm ピッチで幅 6.5）: S 字の道と Z に畳んだ余り（gen_case.ffc_path）
+    # FFC（12 芯・0.5mm ピッチで幅 6.5）: S 字の道と U 字に畳んだ余り（gen_case.ffc_path）
     ffc = None
     for b in g.ffc_path(half)["boxes"]:
         ffc = g.box(*b) if ffc is None else ffc + g.box(*b)

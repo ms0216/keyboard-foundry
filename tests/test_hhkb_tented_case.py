@@ -222,7 +222,7 @@ def test_the_ffc_connector_check_notices_a_turned_connector():
 
 @pytest.mark.parametrize("half", HALVES)
 def test_the_ffc_slack_is_folded_in_front_away_from_the_antenna(half):
-    """FFC の余りは子基板の手前の縁より前に Z に畳み、XIAO のアンテナの禁止域（奥）へは出さない。"""
+    """FFC の余りは子基板の手前の縁より前に U 字に畳み、XIAO のアンテナの禁止域（奥）へは出さない。"""
     p = g.ffc_path(half)
     d = g.interior(half)["db"]
     print(half, "道", round(p["length"], 1), "余り", round(S.FFC_L - p["length"], 1), "畳みの前の端", round(p["fold_y"], 1))
@@ -296,6 +296,8 @@ def test_the_battery_door_opens_without_removing_the_base(half, deg):
     D, b = g.battery_door(half, deg), g.battery(half, deg)
     w, d, hk = D["window"], D["door"], D["hook"]
     assert b[0] < w[0] and w[2] < b[3] and b[1] < w[1] and w[3] < b[4], (half, deg, "窓が箱より大きい")
+    short, long_ = sorted((w[2] - w[0], w[3] - w[1]))
+    assert short >= 2 * S.AA_MAX[0] + 1.0 and long_ >= S.AA_MAX[1] + 1.0, (half, deg, "電池が窓を通らない", short, long_)
     x = base & door
     assert x is None or x.volume < TOUCH, (half, deg, "ふたが底板に当たる", x.volume)
     assert door.bounding_box().min.Z >= -1e-6, (half, deg, "ふたが底面より出る")
@@ -309,8 +311,9 @@ def test_the_battery_door_opens_without_removing_the_base(half, deg):
     dt = S.BATT_DOOR_T
     ring = g.box(d[0] - 1.0, d[1] - 1.0, 0.2, d[2] + 1.0, d[3] + 1.0, dt - 0.2) - g.box(*d[:2], 0.0, *d[2:], dt) \
         - g.box(hk[0] - 0.4, hk[1] - 0.4, 0.0, hk[2] + 0.4, hk[3] + 0.4, dt + 2)
-    tt = S.BATT_DOOR_TONGUE[1]
-    roof = g.box(hk[0] - 1.0, hk[1] - 1.0, dt + tt + 0.4, hk[2] + 1.0, hk[3] + 1.0, dt + tt + 1.0)   # 爪の溝の天井
+    c = min(S.BATT_DOOR_LIP, S.BATT_PLAT_T - dt - 0.4)        # 窓の縁の 45° の絞りの分は天井から除く
+    roof = g.box(hk[0] - 1.0, hk[1] - 1.0, dt + 0.05, hk[2] + 1.0, hk[3] + 1.0, dt + 1.0) \
+        - g.box(w[0] - c - 0.1, w[1] - c - 0.1, 0, w[2] + c + 0.1, w[3] + c + 0.1, 10)         # 爪の溝の天井
     for name, solid in (("沈みのまわり", ring), ("爪の溝の天井", roof)):
         miss = solid - base
         assert miss is None or miss.volume < 0.5, (half, deg, name + "の肉が欠ける", miss.volume)
@@ -322,7 +325,8 @@ def test_the_battery_door_opens_without_removing_the_base(half, deg):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("name,value", [("BATT_WINDOW_IN", -1.0), ("BATT_DOOR_WALL", 0.3), ("BATT_DOOR_SCREW_L", 8.0)])
+@pytest.mark.parametrize("name,value", [("BATT_WINDOW_IN", -1.0), ("BATT_WINDOW_IN", 2.0), ("BATT_DOOR_WALL", 0.3),
+                                        ("BATT_DOOR_SCREW_L", 8.0)])
 def test_the_battery_door_check_notices_a_bad_door(monkeypatch, name, value):
     monkeypatch.setattr(S, name, value)
     with pytest.raises(AssertionError):
@@ -347,16 +351,13 @@ def test_the_chamfer_check_notices_a_sharp_edge(monkeypatch):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("what", ["沈みを延ばさない", "溝を窓まで延ばさない"])
-def test_the_door_check_notices_a_door_that_cannot_come_out(monkeypatch, what):
+def test_the_door_check_notices_a_door_that_cannot_come_out(monkeypatch):
+    """沈みをねじの側へ延ばさないと、ふたは滑らせられず外せない。"""
     real = g.battery_door
 
     def stuck(half, deg):
         D = dict(real(half, deg))
-        if what == "沈みを延ばさない":
-            D["rebate"] = D["door"]
-        else:
-            D["slot"] = D["hook"]
+        D["rebate"] = D["door"]
         return D
     monkeypatch.setattr(g, "battery_door", stuck)
     with pytest.raises(AssertionError, match="外せない"):
@@ -388,6 +389,35 @@ def test_every_printed_body_is_one_piece(half, deg, tmp_path):
     """体が 1 つにつながっている（宙に浮いた島は刷れず、何も留めない）。2026-12-17 まで底板の外側のボス 2 本が壁から
     約 6 mm 離れて浮いていた（独立の見直し）。"""
     assert pieces(g.body_part(half, deg), tmp_path) == 1
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("half", HALVES)
+@pytest.mark.parametrize("what", ["base", "door", "plate", "tray"])
+def test_every_other_printed_part_is_one_piece(half, what, tmp_path):
+    """底板・電池のふた・プレート・トレイも 1 つの塊。2026-12-17 まで電池のふたの爪が本体から 0.2 離れて浮いていた
+    （独立の見直し。体しか見ていなかった）。"""
+    part = {"base": lambda: g.base_part(half, 35.0), "door": lambda: g.door_part(half, 35.0),
+            "plate": lambda: g.plate_part(half), "tray": lambda: g.tray_part(half)}[what]()
+    assert pieces(part, tmp_path) == 1
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("half", HALVES)
+@pytest.mark.parametrize("deg", DEGS)
+def test_the_outer_wall_is_whole_at_the_base_screws(half, deg):
+    """底板のねじのまわりで、殻の外面と内面の間（外壁）が欠けていない。底板のねじの台の逃げを外壁まで削っていて、
+    外壁が 0.3 mm になっていた（2026-12-17 の独立の見直し）。"""
+    body = g.body_part(half, deg)
+    z0, z1 = S.BASE_T + 0.1, S.BASE_PAD[1] + 0.5
+    inner = None
+    for z in (z0, z1):
+        c = Pos(0, 0, -1) * g._prism(g.inner_footprint(half, deg, z), z1 + 2)
+        inner = c if inner is None else inner + c
+    for x, y in g.base_screws(half, deg):
+        wall = (g.outer(half, deg) & g.cyl(x, y, z0, z1, S.BASE_PAD[0] + 4)) - inner
+        miss = wall - body
+        assert miss is None or miss.volume < 0.5, (half, deg, (round(x, 1), round(y, 1)), miss.volume)
 
 
 def test_the_piece_check_notices_a_floating_boss(tmp_path):

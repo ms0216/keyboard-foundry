@@ -30,7 +30,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from build123d import (Box, Cone, Cylinder, Face, Location, Plane, Pos, RectangleRounded, Rot, Shell, Solid, Vector, Wire,
+from build123d import (Box, Cone, Cylinder, Face, Location, Plane, Pos, Rectangle, RectangleRounded, Rot, Shell, Solid, Vector, Wire,
                        export_stl, extrude)
 from scipy.spatial import ConvexHull, HalfspaceIntersection
 
@@ -386,8 +386,9 @@ def ffc_path(half):
     """FFC の道（体の座標）。J_DB の口は奥向き・J_MAIN の口は手前向き（どちらも FH12・HHKB の発注した板と子基板の足跡）
     なので S 字: J_DB の口から FFC_DIVE 奥で下へ折れ、子基板の上面の 1.0 上を手前へ、子基板の手前の縁を回って
     （半円）裏の J_MAIN へ。A タイプ（両端の接点が同じ面）は 180° を 2 回曲がると接点の面が元に戻るので合う。
-    長さ = 両端の差し込み＋道（角は直角で数える＝長い側）。余り（FFC_L − 長さ）は子基板の手前の縁から前へ Z に畳む
-    （3 枚重ね・前へ 余り/2。アンテナのある奥へは出さない）。返す: {"length", "fold_y", "boxes"}（boxes は仮の部品の箱）。"""
+    長さ = 両端の差し込み＋道（角は直角で数える＝長い側）。余り（FFC_L − 長さ）は子基板の手前の縁から前へ U 字に
+    畳む（上の段で前へ 余り/2 出て、折り返して下の段で子基板の手前の縁へ戻り、裏の J_MAIN へ下りる。2 枚重ね。3 枚の Z では
+    出口が前の端になり戻れない・2026-12-17 の独立の見直し。アンテナのある奥へは出さない）。返す: {"length", "fold_y", "boxes"}（boxes は仮の部品の箱）。"""
     jx, jy = jdb_xy(half)
     d = interior(half)["db"]
     mx, my = db_to_body(half, *db_board()["parts"]["J_MAIN"])
@@ -401,7 +402,7 @@ def ffc_path(half):
     x0, x1 = min(jx, mx) - w, max(jx, mx) + w
     boxes = [(jx - w, ya, za - 0.5, jx + w, yd + 0.5, za + 0.5),          # 口から出て
              (jx - w, yd - 0.5, zb - 0.5, jx + w, yd + 0.5, za),          # 下へ
-             (x0, fy, zb - 0.5, x1, yd + 0.5, zb + 1.3),                  # 手前へ（Z に畳んだ余りごと）
+             (x0, fy, zb - 0.5, x1, yd + 0.5, zb + 1.3),                  # 手前へ（U 字に畳んだ余りごと）
              (mx - w, yu - r2, zc - 0.5, mx + w, yu, zb + 0.5),           # 子基板の手前の縁を回って
              (mx - w, yu, zc - 0.5, mx + w, ym - 0.6, zc + 0.5)]          # 裏の J_MAIN の口へ（口の外形 0.5 の手前まで）
     return {"length": length, "fold_y": fy, "boxes": boxes}
@@ -819,12 +820,18 @@ def body_part(half, deg):
         body = body - L * cyl(x, y, PLATE_BOTTOM - ins, PLATE_BOTTOM + 1, S.M2_INSERT_D)
     # 底板を留めるボス（底板のねじの台 BASE_PAD の上から BASE_BOSS_H・頭は 45° の円錐で、刷るときに支え無しで閉じる）
     r = S.CASE_BOSS_D / 2
+    inner_clip = None
+    for z in (S.BASE_T + 0.05, S.BASE_PAD[1]):
+        c = Pos(0, 0, -1) * _prism(inner_footprint(half, deg, z), S.BASE_PAD[1] + 2)
+        inner_clip = c if inner_clip is None else inner_clip & c
     for x, y in base_screws(half, deg):
         boss = Pos(x, y, S.BASE_PAD[1] - EPS) * (Pos(0, 0, S.BASE_BOSS_H / 2) * Cylinder(r, S.BASE_BOSS_H)
                                              + Pos(0, 0, S.BASE_BOSS_H + r / 2 - EPS) * Cone(r, 0.0, r))
         body = body + (boss & shell_outer)
         body = body - cyl(x, y, S.BASE_PAD[1] - 1, S.BASE_PAD[1] + ins, S.M2_INSERT_D)
-        body = body - cyl(x, y, S.BASE_T - 1, S.BASE_PAD[1], S.BASE_PAD[0] + 0.4)     # 底板のねじの台が入る所
+        # 底板のねじの台が入る所。殻の内面より外は削らない（台も内面の 0.3 内で切ってある）。削っていた頃は外壁が 0.3 mm に
+        # なっていた（2026-12-17 の独立の見直し）
+        body = body - (cyl(x, y, S.BASE_T - 1, S.BASE_PAD[1], S.BASE_PAD[0] + 0.4) & inner_clip)
     # 奥の壁: USB の口（XIAO の中心）と、その真下（トレイの上の受け）の電源スイッチのつまみの口
     d = interior(half)["db"]
     ux = xiao_x(half)
@@ -914,7 +921,7 @@ def battery_door(half, deg):
     （長い辺が x なら外側の端、y なら手前の端）、爪はその反対の端。"""
     b = battery(half, deg)
     x0, y0, x1, y1 = b[0], b[1], b[3], b[4]
-    e, lip, (tl, _, ti) = S.BATT_WINDOW_IN, S.BATT_DOOR_LIP, S.BATT_DOOR_TONGUE
+    e, lip, (tl, _, ti), g = S.BATT_WINDOW_IN, S.BATT_DOOR_LIP, S.BATT_DOOR_TONGUE, S.BATT_DOOR_GAP
     w = (x0 + e, y0 + e, x1 - e, y1 - e)
     t = S.BATT_CRADLE[0] + S.BATT_CRADLE_GAP
     r = S.CASE_BOSS_D / 2
@@ -922,16 +929,16 @@ def battery_door(half, deg):
         if inner_sign(half) > 0:
             sc = (x0 - t - r - 0.3, (y0 + y1) / 2)
             d = (sc[0] - r - 0.5, w[1] - lip, w[2] + lip, w[3] + lip)
-            hook = (d[2], w[1] + ti, d[2] + tl, w[3] - ti)
+            hook = (d[2] - g - 0.5, w[1] + ti, d[2] + tl, w[3] - ti)
         else:
             sc = (x1 + t + r + 0.3, (y0 + y1) / 2)
             d = (w[0] - lip, w[1] - lip, sc[0] + r + 0.5, w[3] + lip)
-            hook = (d[0] - tl, w[1] + ti, d[0], w[3] - ti)
+            hook = (d[0] - tl, w[1] + ti, d[0] + g + 0.5, w[3] - ti)
     else:
         sc = ((x0 + x1) / 2, y0 - t - r - 0.3)
         d = (w[0] - lip, sc[1] - r - 0.5, w[2] + lip, w[3] + lip)
-        hook = (w[0] + ti, d[3], w[2] - ti, d[3] + tl)
-    k = tl + S.BATT_DOOR_GAP + 0.1     # 爪が溝から抜けきるまで滑らせる長さ
+        hook = (w[0] + ti, d[3] - g - 0.5, w[2] - ti, d[3] + tl)
+    k = tl + g + 0.1                   # 爪が溝から抜けきるまで滑らせる長さ
     if (x1 - x0) >= (y1 - y0):
         sl = (-k, 0.0) if inner_sign(half) > 0 else (k, 0.0)
     else:
@@ -939,11 +946,8 @@ def battery_door(half, deg):
     rb = (min(d[0], d[0] + sl[0]), min(d[1], d[1] + sl[1]), max(d[2], d[2] + sl[0]), max(d[3], d[3] + sl[1]))
     m = S.BATT_DOOR_WALL
     plat = (min(rb[0], hook[0]) - m, min(rb[1], hook[1]) - m, max(rb[2], hook[2]) + m, max(rb[3], hook[3]) + m)
-    if (x1 - x0) >= (y1 - y0):    # 爪の溝: 爪の所から窓の縁まで（滑らせるあいだ爪は溝の中を通り、窓の上で下へ抜ける）
-        slot = (w[2], hook[1], hook[2], hook[3]) if inner_sign(half) > 0 else (hook[0], hook[1], w[0], hook[3])
-    else:
-        slot = (hook[0], w[3], hook[2], hook[3])
-    return dict(window=w, door=d, rebate=rb, hook=hook, slot=slot, slide=sl, screw=sc, plat=plat)
+    # 爪の溝は爪の所だけ。爪はふたの内の面と同じ高さ（沈みの深さの中）なので、滑らせると沈みの中へ抜ける
+    return dict(window=w, door=d, rebate=rb, hook=hook, slot=hook, slide=sl, screw=sc, plat=plat)
 
 
 def base_part(half, deg):
@@ -967,29 +971,34 @@ def base_part(half, deg):
     ring = box(b[0] - gp - t, b[1] - gp - t, pt - EPS, b[3] + gp + t, b[4] + gp + t, pt + S.BATT_CRADLE[1]) \
         - box(b[0] - gp, b[1] - gp, pt - 1, b[3] + gp, b[4] + gp, pt + S.BATT_CRADLE[1] + 1)
     base = base + ring
-    for x, y in base_screws(half, deg):
-        base = base + cyl(x, y, S.BASE_T - EPS, S.BASE_PAD[1], S.BASE_PAD[0])
+    for x, y in base_screws(half, deg):      # 台は殻の内面から 0.3 内で切る（体の逃げと合わせて外壁を削らない）
+        base = base + (cyl(x, y, S.BASE_T - EPS, S.BASE_PAD[1], S.BASE_PAD[0]) & clip)
         base = base - cyl(x, y, -1, S.BASE_PAD[1] + 1, S.M2_CLEAR_D) - cyl(x, y, -1, S.BASE_HEAD_SINK, S.TB_CBORE_D)
     ins = S.TB_INSERT_L + S.TB_INSERT_EXTRA
     sx, sy = D["screw"]
     base = base + cyl(sx, sy, pt - EPS, dt + ins + 1.0, S.CASE_BOSS_D) - cyl(sx, sy, dt - 0.1, dt + ins, S.M2_INSERT_D)
     w, d, hk = D["window"], D["rebate"], D["slot"]
     tt = S.BATT_DOOR_TONGUE[1]
-    base = base - box(w[0], w[1], -1, w[2], w[3], pt + 1) - box(d[0], d[1], -1, d[2], d[3], dt) \
-        - box(hk[0] - 0.3, hk[1] - 0.3, dt - gp_d - 0.1, hk[2] + 0.3, hk[3] + 0.3, dt + tt + 0.3)
+    # 窓の縁は沈みの天井から 45° で窓へ絞る（刷るとき窓の縁が片持ちの張り出しにならない・独立の見直し）
+    c = min(S.BATT_DOOR_LIP, pt - dt - 0.4)
+    cw, ch = w[2] - w[0], w[3] - w[1]
+    funnel = Pos((w[0] + w[2]) / 2, (w[1] + w[3]) / 2, dt - EPS) * extrude(Rectangle(cw + 2 * c, ch + 2 * c), c + EPS, taper=45)
+    base = base - box(w[0], w[1], -1, w[2], w[3], pt + 1) - box(d[0], d[1], -1, d[2], d[3], dt) - funnel \
+        - box(hk[0] - 0.3, hk[1] - 0.3, dt - gp_d - tt - 0.1, hk[2] + 0.3, hk[3] + 0.3, dt)
     return base
 
 
 def door_part(half, deg):
-    """電池のふた（机の座標・底板の沈みに入れた位置）。板の上の片端に爪、もう片端に皿ねじの穴（頭は下面に沈む）。"""
+    """電池のふた（机の座標・底板の沈みに入れた位置）。片端に爪（内の面と同じ面で外へ出る）、もう片端に皿ねじの穴（頭は
+    下面に沈む）。刷るときは内の面を下にする（print_pose）。"""
     D = battery_door(half, deg)
     d, hk, (sx, sy) = D["door"], D["hook"], D["screw"]
     g_, dt, tt = S.BATT_DOOR_GAP, S.BATT_DOOR_T, S.BATT_DOOR_TONGUE[1]
-    door = box(d[0] + g_, d[1] + g_, 0.0, d[2] - g_, d[3] - g_, dt - g_) \
-        + box(hk[0], hk[1], dt - g_ - EPS, hk[2], hk[3], dt - g_ + tt)
-    hd, hh = S.M2_FLAT_HEAD
+    top = dt - g_                   # ふたの内の面（刷るときベッドに着く面）
+    door = box(d[0] + g_, d[1] + g_, 0.0, d[2] - g_, d[3] - g_, top) + box(hk[0], hk[1], top - tt, hk[2], hk[3], top)
+    R, r = S.M2_FLAT_HEAD[0] / 2 + 0.1, S.M2_CLEAR_D / 2
     return door - cyl(sx, sy, -1, dt + 1, S.M2_CLEAR_D) \
-        - Pos(sx, sy, hh / 2 - EPS) * Cone(hd / 2 + 0.1, S.M2_CLEAR_D / 2, hh + 2 * EPS)
+        - Pos(sx, sy, (R - r) / 2 - EPS) * Cone(R, r, R - r + 2 * EPS)     # 90° の頭に合う 45° の皿穴
 
 
 # ---------------------------------------------------------------------------
@@ -1016,6 +1025,8 @@ def print_pose(name, part, half="right", deg=None):
         part = Rot(180, 0, 0) * part
     elif name == "plate":
         part = Rot(180, 0, 0) * part        # 柱が下へ出るので、上面をベッドに
+    elif name == "door":
+        part = Rot(180, 0, 0) * part        # 内の面（爪と同じ面）をベッドに。皿穴は上へ開く
     elif name in ("wheel", "plunger"):
         part = Rot(0, -90, 0) * part        # 軸を縦に・局所の −x の面を下（ホイールは穴の面・押し棒は軸の反対の面）
     return Pos(0, 0, -part.bounding_box().min.Z) * part
