@@ -378,10 +378,11 @@ def test_the_fit_check_notices_a_board_through_the_back_wall(monkeypatch):
         test_the_inside_fits_in_the_shell("right", 28.0)
 
 def pieces(solid, tmp_path):
-    """刷る形を STL にして、つながった塊のうち体積 1 mm³ を超えるものの数（面積 0 の破片は数えない）。"""
+    """刷る形を STL にして、つながった塊のうち体積 1 mm³ を超えるものの数（面積 0 の破片は数えない）。repair=False:
+    穴埋めは networkx を使い、CI（Linux）の三角形分割で閉じていない塊が出ると落ちた（2026-12-17）。数えるのに埋めは要らない。"""
     f = tmp_path / "piece.stl"
     export_stl(solid, str(f))
-    return sum(1 for p in trimesh.load(str(f)).split(only_watertight=False) if abs(p.volume) > 1.0)
+    return sum(1 for p in trimesh.load(str(f)).split(only_watertight=False, repair=False) if abs(p.volume) > 1.0)
 
 
 @pytest.mark.slow
