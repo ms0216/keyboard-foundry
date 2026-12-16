@@ -8,6 +8,7 @@
 """
 
 import json
+import re
 import sys
 
 import numpy as np
@@ -31,6 +32,10 @@ TOUCH = 0.05        # 体積 mm³ 以下を「当たっていない」とみな�
 MOCK_PAIRS = (*({"db_under", k} for k in ("tray", "pwr_sw", "standoffs", "battery", "cable", "sockets", "pcb")),
               {"battery", "db"}, {"ball", "cup"}, {"ball", "battery"}, {"battery", "xiao"}, {"battery", "ffc"}, {"battery", "plug"},
               {"ffc", "plug"}, {"tray", "plug"}, {"tray", "ffc"}, {"tray", "xiao"},
+              # FFC と子基板・XIAO・子基板の裏の部品（口に入る所は口の外形の手前で止めてある）。本体基板の裏のソケットとは
+              # 組まない: 右の J_DB の口の 0.5 奥から SOCKET_ENVELOPE（大きい側の見込み）が始まるが、本物のソケットは
+              # 3.9 奥（HHKB の記録）で、FFC は口の FFC_DIVE 奥で下へ折れる
+              {"ffc", "db"}, {"ffc", "xiao"}, {"ffc", "db_under"},
               {"battery", "sockets"}, {"xiao", "sockets"}, {"db", "sockets"}, {"tray", "sockets"}, {"plug", "sockets"},
               {"cup", "pcb"}, {"cup", "sockets"}, {"cup", "battery"}, {"cup", "tray"}, {"cup", "db"}, {"cup", "plug"},
               {"ball", "pcb"}, {"ball", "sockets"}, {"ball", "caps"}, {"cup", "caps"},
@@ -188,6 +193,49 @@ def test_the_ffc_check_notices_a_short_cable(monkeypatch):
     assert any(g.ffc_length(h) > S.FFC_L for h in HALVES)
 
 
+def fh12(text, ref):
+    """板のファイルの FH12 の足跡: (層, 向き°, 口の縁の y（足跡の座標・B.Fab の最小）, パッドの y)。"""
+    for _, blk in g._blocks(text):
+        if g.REF.search(blk).group(1) == ref:
+            fab = [float(y) for m in re.finditer(r"\(fp_line\b", blk) for b in [g._balanced(blk, m.start())]
+                   if '"B.Fab"' in b for y in re.findall(r"\((?:start|end) [-\d.]+ ([-\d.]+)\)", b)]
+            pads = {float(y) for y in re.findall(r'\(pad "\d+" smd \w+\s*\(at [-\d.]+ ([-\d.]+)', blk)}
+            a = g.AT.search(blk)
+            return re.search(r'\(layer "([^"]+)"\)', blk).group(1), float(a.group(3) or 0), min(fab), pads
+
+
+def test_the_ffc_path_matches_the_connectors_on_both_boards():
+    """ffc_path の S 字の前提を、板のファイル（外の事実）と突き合わせる: 本体基板の J_DB は裏・向き 0（口は KiCad の −y＝体の
+    奥。HHKB の発注した板の写し）、子基板の J_MAIN は裏・向き 180（口は体の手前）、口の縁は足跡の B.Fab で FH12_MOUTH、
+    パッドは口の反対側。"""
+    for h in HALVES:
+        assert (JDB[h]["layer"], JDB[h]["rot"]) == ("B.Cu", 0.0), h
+    layer, rot, mouth, pads = fh12(g.DB_FILE.read_text(), "J_MAIN")
+    assert (layer, rot) == ("B.Cu", 180.0)
+    assert mouth == -S.FH12_MOUTH and min(pads) > 0, (mouth, pads)
+
+
+def test_the_ffc_connector_check_notices_a_turned_connector():
+    text = g.DB_FILE.read_text().replace("(at 150 111 180)", "(at 150 111 0)", 1)
+    assert fh12(text, "J_MAIN")[1] == 0.0
+
+
+@pytest.mark.parametrize("half", HALVES)
+def test_the_ffc_slack_is_folded_in_front_away_from_the_antenna(half):
+    """FFC の余りは子基板の手前の縁より前に Z に畳み、XIAO のアンテナの禁止域（奥）へは出さない。"""
+    p = g.ffc_path(half)
+    d = g.interior(half)["db"]
+    print(half, "道", round(p["length"], 1), "余り", round(S.FFC_L - p["length"], 1), "畳みの前の端", round(p["fold_y"], 1))
+    assert p["fold_y"] < d[1]
+    assert max(b[4] for b in p["boxes"]) < g.antenna_rect(half)[1], "FFC がアンテナの禁止域に入る"
+
+
+def test_the_ffc_antenna_check_notices_a_cable_going_back(monkeypatch):
+    monkeypatch.setattr(S, "FFC_DIVE", 15.0)
+    with pytest.raises(AssertionError):
+        test_the_ffc_slack_is_folded_in_front_away_from_the_antenna("left")
+
+
 @pytest.mark.parametrize("deg", DEGS)
 @pytest.mark.parametrize("half", HALVES)
 def test_the_antenna_is_kept_away_from_the_battery(half, deg):
@@ -314,6 +362,37 @@ def test_the_base_screws_go_through_the_base_into_the_bosses(half, deg):
     poly = g.footprint(half, deg)
     for x, y in g.base_screws(half, deg):
         assert _inside_by(poly, (x, y)) >= S.TB_CBORE_D / 2 + 0.5, (half, deg, (x, y))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", DEGS)
+@pytest.mark.parametrize("half", HALVES)
+def test_the_screws_we_buy_fit_the_printed_holes(half, deg):
+    """買うねじの長さが刷る形の穴に収まり、十分かかる（open-gaps #52）。底板のねじ BASE_SCREW_L は、ざぐりの座から先端まで
+    底板にも体にも当たらず、インサート（TB_INSERT_L）を抜けきる。スペーサーの雄ねじ TRAY_STANDOFF_THREAD は、本体基板を
+    抜けてプレートの柱の下穴の中で止まり、2.0 以上かかる。"""
+    body, base = g.body_part(half, deg), g.base_part(half, deg)
+    for x, y in g.base_screws(half, deg):
+        tip = S.BASE_HEAD_SINK + S.BASE_SCREW_L
+        rod = g.cyl(x, y, S.BASE_HEAD_SINK + 0.05, tip, 1.2)
+        for name, solid in (("体", body), ("底板", base)):
+            hit = solid & rod
+            assert hit is None or hit.volume < TOUCH, (half, deg, "底板のねじの先が" + name + "に当たる", (x, y))
+        assert tip - S.BASE_PAD[1] >= S.TB_INSERT_L, (half, deg, "底板のねじがインサートを抜けきらない")
+    plate = g.plate_part(half)
+    for x, y in S.MOUNTS[half]:
+        tip = g.PCB_BOTTOM + S.TRAY_STANDOFF_THREAD
+        hit = plate & g.cyl(x, y, g.PCB_TOP, tip, 1.2)
+        assert hit is None or hit.volume < TOUCH, (half, "スペーサーの雄ねじがプレートの柱の下穴の底に当たる", (x, y))
+        assert tip - g.PCB_TOP >= 2.0, (half, "スペーサーの雄ねじのかかりが 2.0 未満")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name,value", [("BASE_SCREW_L", 6.0), ("TRAY_STANDOFF_THREAD", 6.0), ("TRAY_STANDOFF_THREAD", 3.0)])
+def test_the_screw_length_check_notices_a_wrong_screw(monkeypatch, name, value):
+    monkeypatch.setattr(S, name, value)
+    with pytest.raises(AssertionError):
+        test_the_screws_we_buy_fit_the_printed_holes("left", 35.0)
 
 
 def _inside_by(poly, pt):

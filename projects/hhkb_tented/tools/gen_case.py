@@ -377,13 +377,34 @@ def battery(half, deg):
                     best = (cost, b)
     return None if best is None else tuple(float(v) for v in best[1])
 
-def ffc_length(half):
-    """本体基板の J_DB から子基板の J_MAIN までの FFC の道の長さ（mm）: 本体基板の下面から子基板の高さまで下り、
-    子基板の手前の縁を回って裏の J_MAIN へ（子基板の口は裏・本体基板の口は下面）。x のずれは撓みで吸う（FFC_SLACK）。"""
+def ffc_path(half):
+    """FFC の道（体の座標）。J_DB の口は奥向き・J_MAIN の口は手前向き（どちらも FH12・HHKB の発注した板と子基板の足跡）
+    なので S 字: J_DB の口から FFC_DIVE 奥で下へ折れ、子基板の上面の 1.0 上を手前へ、子基板の手前の縁を回って
+    （半円）裏の J_MAIN へ。A タイプ（両端の接点が同じ面）は 180° を 2 回曲がると接点の面が元に戻るので合う。
+    長さ = 両端の差し込み＋道（角は直角で数える＝長い側）。余り（FFC_L − 長さ）は子基板の手前の縁から前へ Z に畳む
+    （3 枚重ね・前へ 余り/2。アンテナのある奥へは出さない）。返す: {"length", "fold_y", "boxes"}（boxes は仮の部品の箱）。"""
     jx, jy = jdb_xy(half)
     d = interior(half)["db"]
-    _, my = db_to_body(half, *db_board()["parts"]["J_MAIN"])
-    return (PCB_BOTTOM - d[2]) + abs(jy - d[1]) + abs(my - d[1]) + math.pi * 1.0
+    mx, my = db_to_body(half, *db_board()["parts"]["J_MAIN"])
+    za, zb, zc = PCB_BOTTOM - S.FH12_H / 2, d[5] + 1.0, d[2] - S.FH12_H / 2
+    ya, ym = jy + S.FH12_MOUTH, my - S.FH12_MOUTH
+    yd, yu = ya + S.FFC_DIVE, d[1] - 0.5
+    r2 = (zb - zc) / 2
+    length = 2 * S.FFC_INSERT + S.FFC_DIVE + (za - zb) + (yd - yu) + math.pi * r2 + (ym - yu)
+    fy = yu - (S.FFC_L - length) / 2
+    w = 3.25                      # 12 芯 0.5 mm ピッチの幅 6.5 の半分
+    x0, x1 = min(jx, mx) - w, max(jx, mx) + w
+    boxes = [(jx - w, ya, za - 0.5, jx + w, yd + 0.5, za + 0.5),          # 口から出て
+             (jx - w, yd - 0.5, zb - 0.5, jx + w, yd + 0.5, za),          # 下へ
+             (x0, fy, zb - 0.5, x1, yd + 0.5, zb + 1.3),                  # 手前へ（Z に畳んだ余りごと）
+             (mx - w, yu - r2, zc - 0.5, mx + w, yu, zb + 0.5),           # 子基板の手前の縁を回って
+             (mx - w, yu, zc - 0.5, mx + w, ym - 0.6, zc + 0.5)]          # 裏の J_MAIN の口へ（口の外形 0.5 の手前まで）
+    return {"length": length, "fold_y": fy, "boxes": boxes}
+
+
+def ffc_length(half):
+    """FFC の道の長さ（mm・ffc_path）。"""
+    return ffc_path(half)["length"]
 
 
 # J_ACC（付属品の口・JST SH 7 ピン横向き・子基板の裏）に挿すプラグとその線が占める所。プラグの幅は口の箱の外形

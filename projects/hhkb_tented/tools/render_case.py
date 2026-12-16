@@ -55,17 +55,11 @@ def mocks(half, deg=S.TENT_DEG):
     # XIAO（USB の出まで・奥の壁の内面の手前 0.05 で止める）。面実装: 板の上 XIAO_H
     xx = g.xiao_x(half)
     out["xiao"] = g.box(xx - 8.9, d[4] - 21.0, d[5] + g.EPS, xx + 8.9, d[4] + S.DB_USB_OUT - 0.05, d[5] + S.XIAO_H)
-    # FFC（12 芯・0.5mm ピッチで幅 6.5・厚み 0.3 を 1.0 に見込む）: 本体基板の J_DB から下りて、子基板の手前の縁を回り、
-    # 裏の J_MAIN へ（gen_case.ffc_length と同じ道）
-    jx, jy = g.jdb_xy(half)
-    mx, my = g.db_to_body(half, *g.db_board()["parts"]["J_MAIN"])
-    y0 = d[1] - 1.5
-    # x のずれ（FFC_SLACK 以内）は本体基板の下の水平な所で撓んで吸う
-    down = g.box(mx - 3.25, y0, d[2] - 1.0, mx + 3.25, y0 + 1.0, g.PCB_BOTTOM - g.EPS)
-    top = g.box(min(jx, mx) - 3.25, min(jy, y0), g.PCB_BOTTOM - 1.0, max(jx, mx) + 3.25, max(jy, y0 + 1.0),
-                g.PCB_BOTTOM - g.EPS)
-    under = g.box(mx - 3.25, y0, d[2] - 1.0, mx + 3.25, my, d[2] - g.EPS)
-    out["ffc"] = down + top + under
+    # FFC（12 芯・0.5mm ピッチで幅 6.5）: S 字の道と Z に畳んだ余り（gen_case.ffc_path）
+    ffc = None
+    for b in g.ffc_path(half)["boxes"]:
+        ffc = g.box(*b) if ffc is None else ffc + g.box(*b)
+    out["ffc"] = ffc
     out["plug"] = g.plug_part(half)       # J_ACC に挿したプラグと線の逃げ
     du = None
     for b in g.db_back_boxes(half).values():   # 子基板の裏の部品（深さ DB_UNDER_H で見込む）
