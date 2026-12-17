@@ -85,41 +85,25 @@ def pcb_box(half):
     return (-w / 2 + S.PCB_INSET_X, -h / 2 + S.PCB_INSET_Y, bottom), (w / 2 - S.PCB_INSET_X, h / 2 - S.PCB_INSET_Y, top)
 
 
-def corner(half, deg, envelope=()):
-    """角の面（体の座標）: (面の真ん中 q, 外向きの単位法線 n, 玉の中心 c)。玉の中心は休めた親指から Omnis の値をキーの面の
-    座標で写し、法線は机の座標で Omnis と同じ向き（spec の OMNIS_*・決定記録 2026-12-15-monolith）。左は右と左右対称
-    （ホイールとクリックの面）。玉は法線の向きへ TB_BALL_PROTRUDE 出る（面の真ん中は中心から n へ 半径 − 出る量）。
-    本体基板は発注済みで削れないので、基板（裏のソケットまで）に当たる分だけ動かす:
-      1. 角の面が基板の角を切るなら（傾きが小さいと法線がキーの面に沿って寝る: 28° で右 10.3 mm）、玉と面を法線の
-         向きへ、基板が面の内 FACET_TO_PCB に入るまで出す
-      2. 角の部品（envelope: 部品を包む点・カップの座標 = cup_frame の x・y・z）が基板の真下で、ソケットの下端から
-         FLOOR_CLEAR より上へ来るなら（傾きが大きいと軸が下を向き、部品の底が上がる）、その分だけキーの面の奥へ沈める"""
+def corner(half, deg):
+    """台の上の親指の部品（体の座標）: (台の上の真ん中 q, 外向きの単位法線 n, 玉の中心 c)。決定記録 2026-12-17-thumb-deck。
+    台はスペースの段の手前に延ばした、プレートの面と同じ高さ（体の z 0）の平らな面で、法線は体の +z（キーの面と同じ）。
+    q は休めた親指の先（arc(half, 0)）から DECK_FROM_THUMB（内側へ・奥へ）。右の玉は台から TB_BALL_PROTRUDE 出る
+    （c は q から台の下へ 半径 − 出る量）。左の角の基板は q を面の真ん中に置く（gen_case.pod_location）。
+    台はキーの面に付くので傾き deg によらない（deg は呼ぶ側の揃えのため）。本体基板に当たらないことは体の検査が見る
+    （台がプレートの面より低いと凸の体の面がキーの面を切るので、台は必ず z 0）。"""
     s = inner(half)
     tx, ty = arc(half, 0.0)
-    du, dv, dw = S.OMNIS_BALL_FROM_THUMB
-    c = (tx + s * du, ty + dv, dw)
-    n = _normal(half, deg)
+    du, dv = S.DECK_FROM_THUMB[half]
+    n = _normal()
     d = S.TB_BALL_D / 2 - S.TB_BALL_PROTRUDE
-    q = tuple(ci + d * ni for ci, ni in zip(c, n))
-    lo, hi = pcb_box(half)
-    out = max(sum(ni * (pi - qi) for ni, pi, qi in zip(n, (x, y, z), q))
-              for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2]))
-    k = max(0.0, out + S.FACET_TO_PCB)
-    c = tuple(ci + k * ni for ci, ni in zip(c, n))
-    ex, ey, _ = _frame(half, deg, n)
-    g = S.FLOOR_CLEAR
-    rise = [c[2] + e[0] * ex[2] + e[1] * ey[2] + e[2] * n[2] - (lo[2] - g) for e in envelope
-            if lo[0] - g <= c[0] + e[0] * ex[0] + e[1] * ey[0] + e[2] * n[0] <= hi[0] + g
-            and lo[1] - g <= c[1] + e[0] * ex[1] + e[1] * ey[1] + e[2] * n[1] <= hi[1] + g]
-    sink = max([0.0] + rise)
-    c = (c[0], c[1], c[2] - sink)
-    return tuple(ci + d * ni for ci, ni in zip(c, n)), n, c
+    q = (tx + s * du, ty + dv, 0.0)
+    return q, n, tuple(qi - d * ni for qi, ni in zip(q, n))
 
 
-def _normal(half, deg):
-    s = inner(half)
-    yaw, elev = (math.radians(a) for a in S.OMNIS_FACET_YAW_ELEV)
-    return desk_to_body(half, deg, (s * math.cos(elev) * math.cos(yaw), -math.cos(elev) * math.sin(yaw), math.sin(elev)))
+def _normal():
+    """台の外向きの法線（体の +z）。"""
+    return (0.0, 0.0, 1.0)
 
 
 def _frame(half, deg, n):
@@ -132,6 +116,7 @@ def _frame(half, deg, n):
 
 
 def cup_frame(half, deg):
-    """カップの座標の x・y・z 軸（体の座標の単位ベクトル）。z は角の面の法線、x は机で水平（机の上向き × 法線）、
-    y は面の中で上向き（右手系）。机に対して決まるので、玉の重さはカップの座標でどの傾きでも同じ向き。"""
-    return _frame(half, deg, _normal(half, deg))
+    """カップの座標の x・y・z 軸（体の座標の単位ベクトル）。z は台の法線、x は机で水平（机の上向き × 法線）、
+    y は台の中で机に対して上向き（右手系）。玉の重さはカップの座標で真下から傾きの角 deg だけ −y へ傾く。deg 0 では x が決まらない。"""
+    assert deg > 0, deg
+    return _frame(half, deg, _normal())

@@ -116,8 +116,8 @@ def _ball_way_out(deg):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("deg", DEGS)
-def test_the_ball_lifts_out_of_the_facet(deg):
-    """玉は角の面の窓から軸に沿って外へ抜ける（掃除）。殻に当たらない。"""
+def test_the_ball_lifts_out_of_the_deck(deg):
+    """玉は台の窓から軸に沿って外へ抜ける（掃除）。殻に当たらない。"""
     x = g.body_part("right", deg) & _ball_way_out(deg)
     assert x is None or x.volume < TOUCH, (deg, x.volume)
 
@@ -128,7 +128,7 @@ def test_the_lift_check_notices_a_tight_ball_opening(monkeypatch):
     assert g.S is g.tb.S
     monkeypatch.setattr(S, "TB_BALL_OPENING_GAP", -0.5)
     with pytest.raises(AssertionError):
-        test_the_ball_lifts_out_of_the_facet(35.0)
+        test_the_ball_lifts_out_of_the_deck(35.0)
 
 
 # ---------------------------------------------------------------------------
@@ -462,7 +462,7 @@ def _plate_bosses(half, deg):
 @pytest.mark.parametrize("deg", DEGS)
 @pytest.mark.parametrize("half", HALVES)
 def test_every_plate_boss_and_base_boss_is_whole(half, deg):
-    """プレートを留めるボス（インサートの下穴のまわり）と底板を留めるボスが、角の面や壁で欠けずに全部ある。"""
+    """プレートを留めるボス（インサートの下穴のまわり）と底板を留めるボスが、カップの逃げや壁で欠けずに全部ある。"""
     body = g.body_part(half, deg)
     bad = [i for i, b in enumerate(_plate_bosses(half, deg)) if _missing(body, b) > 0.5]
     assert not bad, (half, deg, "プレートのボス", bad)
@@ -476,8 +476,8 @@ def test_every_plate_boss_and_base_boss_is_whole(half, deg):
 
 
 @pytest.mark.slow
-def test_the_boss_check_notices_a_boss_under_the_facet(monkeypatch):
-    # 右の手前のボスを角の面の外（内側の手前の角）へ
+def test_the_boss_check_notices_a_boss_in_the_cup_cutout(monkeypatch):
+    # 右の手前のボスを内側の手前の角（x −86）へ: 玉のカップを下から入れる逃げ（軸から 31.2）に削られる
     monkeypatch.setattr(S, "CASE_SCREW_X", {**S.CASE_SCREW_X, "right": (-86.0, 0.0, 70.0)})
     with pytest.raises(AssertionError, match="プレートのボス"):
         test_every_plate_boss_and_base_boss_is_whole("right", 28.0)
@@ -809,7 +809,7 @@ def body_stray_overhang(half, deg, tmp_path):
 @pytest.mark.parametrize("deg", DEGS)
 @pytest.mark.parametrize("half", HALVES)
 def test_the_body_needs_support_only_at_the_known_seats(half, deg, tmp_path):
-    """体（キーの面を下に刷る）で宙から始まる所は、プレートの棚（ベッドから 3 以内）と角の面の内側の座だけ。ほかは橋だけ。
+    """体（キーの面を下に刷る）で宙から始まる所は、プレートの棚（ベッドから 3 以内）と台の下の座（玉のカップの耳の座・角の基板の柱の端）だけ。ほかは橋だけ。
     ボスの頭が宙に浮いていたのを形の検査が見ていなかった（2026-12-17・#62）ので、体の全体で見る。"""
     a = body_stray_overhang(half, deg, tmp_path)
     assert a < BODY_STRAY_MAX, (half, deg, a)
@@ -877,3 +877,37 @@ def test_the_pod_screws_bite_and_stay_inside():
 def test_the_pod_screw_check_notices_a_long_screw(monkeypatch):
     monkeypatch.setattr(S, "POD_SCREW_L", 8.0)
     assert pod_screw_problems()
+
+
+# ---------------------------------------------------------------------------
+# 台の下の部品が殻の中に収まる（決定記録 2026-12-17-thumb-deck）
+# ---------------------------------------------------------------------------
+def cutout_windows(half, deg):
+    """台の下の親指の部品を通す逃げ（右はカップを下から入れる筒と耳の通り道・左は角の基板の窓）が殻の壁を抜ける所:
+    [(体積, 体の座標の z の上端)]。台は傾くので、外形の凸包が部品を包まないと前や横の壁に穴が開く（2026-12-17 に
+    最初の 3D の絵で見つけた。干渉の検査は穴を見ない）。"""
+    eq = g.planes(half, deg).copy()
+    eq[:, 3] += np.where(g._is_desk(eq), S.BASE_T, 0.0)
+    ip = g.inside_point(half, deg)
+    wall = g.solid_from_planes(eq, ip) - g.solid_from_planes(g.inner_planes(half, deg), ip)
+    L = g.to_desk(half, deg)
+    cut = L * (g.tb.body_cutout(g.tb.P(deg=deg)) if half == "right" else g.pod_location(deg) * g.pod_cuts())
+    x = wall & cut
+    return [] if x is None else [(s.volume, (L.inverse() * s).bounding_box().min.Z) for s in x.solids()]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("half", HALVES)
+@pytest.mark.parametrize("deg", DEGS)
+def test_the_thumb_parts_open_the_shell_only_at_the_deck(half, deg):
+    """逃げが殻の壁を抜けるのは台（キーの面の高さ・体の z 0 から壁 CASE_WALL の厚み）の窓だけ。"""
+    bad = [(round(v, 1), round(z, 1)) for v, z in cutout_windows(half, deg) if z < -S.CASE_WALL - 0.1]
+    assert bad == [], f"{half} {deg}°: 台より下で壁を抜ける所（体積・下端の z）{bad}"
+
+
+@pytest.mark.slow
+def test_the_window_check_notices_parts_outside_the_hull(monkeypatch):
+    # 故意に壊す: 凸包に台の下の部品を包む点を入れないと、右のカップの逃げが前の壁を抜ける（2026-12-17 の最初の形）
+    monkeypatch.setattr(g, "thumb_part_points", lambda half, deg: [])
+    monkeypatch.setattr(g, "_h_cache", {})       # 外の縁の高さの記憶を、壊した形で汚さない
+    assert any(z < -S.CASE_WALL - 0.1 for _, z in cutout_windows("right", 28.0))

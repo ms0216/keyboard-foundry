@@ -3,7 +3,7 @@
     "$KICAD_PYTHON" projects/hhkb_tented/tools/gen_pod.py
     .venv/bin/python3 -m foundry.drc projects/hhkb_tented/pcb/pod.kicad_pcb
 
-決定記録: docs/decisions/2026-12-15-monolith.md。部品の位置・向き・外形は pod_geom（左の角の面の座標。
+決定記録: docs/decisions/2026-12-17-thumb-deck.md。部品の位置・向き・外形は pod_geom（左の台の上の面の座標。
 3 つを面の中の下向きに一列）。ここは面の座標 → KiCad の座標の写しと、部品の結線だけを持つ。
 
 回路（行列もダイオードも無い。マイコンの端子に直結）:

@@ -1,5 +1,5 @@
 """hhkb_tented の左の角の基板（projects/hhkb_tented/pcb/pod.kicad_pcb）の検査。左クリック・ホイール・右クリックを
-左の角の面に一列に並べた板（面の座標: 原点は面の真ん中・x は面の中で下向き・z は面の外向きの法線）。
+左の台に一列に並べた板（面の座標: 原点は台の上の真ん中・z は台の外向きの法線・x と y は gen_case.pod_location が POD_YAW_DEG 回す）。
 
 突き合わせる外の事実（**生成器の定数とは比べない**）:
   - 子基板の口の並び（決まっている: 1 V3V3・2 ENC_A・3 GND・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R）
@@ -44,7 +44,7 @@ DRAWING_LUG_HOLE = (1.8, 2.1)
 DRAWING_MOUNT_H = 9.0         # 基板の上面から軸の中心
 
 
-def kicad_to_facet(x, y):
+def kicad_to_face(x, y):
     return x - 150.0, 100.0 - y
 
 
@@ -133,7 +133,7 @@ def test_every_part_has_a_kind_for_ordering(board):
 
 
 # ---------------------------------------------------------------------------
-# 位置: 3 つの部品は角の面に一列（ケースの柱と窓と同じ pod_geom）。局所の −y が親指の付け根を向く（手の型）
+# 位置: 3 つの部品は台に一列（ケースの柱と窓と同じ pod_geom）。局所の −y が親指の付け根を向く（手の型）
 # ---------------------------------------------------------------------------
 
 def cmc_angles():
@@ -151,7 +151,7 @@ def placement_problems(b):
     """3 つの中心がケースの見込み（pod_geom.place）と同じ・回していない・外形の中に全部の部品。"""
     bad = []
     for ref, name in (("SW_CLICK_L", "left_click"), ("ENC1", "wheel"), ("SW_CLICK_R", "right_click")):
-        x, y = kicad_to_facet(b[ref]["x"], b[ref]["y"])
+        x, y = kicad_to_face(b[ref]["x"], b[ref]["y"])
         px, py, pr = pg.place(name)
         if math.hypot(x - px, y - py) > 1e-3:
             bad.append(f"{ref} の位置 ({x:.3f}, {y:.3f}) / ケース ({px:.3f}, {py:.3f})")
@@ -159,7 +159,7 @@ def placement_problems(b):
             bad.append(f"{ref} の向き {b[ref]['rot']}")
     poly = pg.outline()
     for ref, p in b.items():
-        if not pg.inside(poly, *kicad_to_facet(p["x"], p["y"])):
+        if not pg.inside(poly, *kicad_to_face(p["x"], p["y"])):
             bad.append(f"{ref} が基板の外")
     return bad
 
@@ -183,8 +183,8 @@ def test_the_parts_face_the_thumb_base_at_every_tilt():
     assert max(cmc_angles().values()) < 10.0, cmc_angles()
 
 
-def test_the_thumb_base_check_notices_a_turned_facet(monkeypatch):
-    monkeypatch.setattr(S, "OMNIS_FACET_YAW_ELEV", (S.OMNIS_FACET_YAW_ELEV[0] + 40.0, S.OMNIS_FACET_YAW_ELEV[1]))
+def test_the_thumb_base_check_notices_a_turned_pod(monkeypatch):
+    monkeypatch.setattr(S, "POD_YAW_DEG", S.POD_YAW_DEG + 40.0)
     assert max(cmc_angles().values()) > 10.0
 
 
@@ -321,3 +321,79 @@ def test_the_port_trace_notices_a_swap(monkeypatch):
     monkeypatch.setattr(S, "ACC_PORT", port)
     with pytest.raises(AssertionError):
         test_the_daughterboard_port_reaches_the_firmware_pins()
+
+
+# ---------------------------------------------------------------------------
+# 親指から届く（3D・open-gaps #43・決定記録 2026-12-17-thumb-deck）
+# ---------------------------------------------------------------------------
+CMC_HS = (15.0, 25.0, 35.0)   # 付け根の高さ THUMB_CMC_H は外の事実が無い（[暫定]）ので、この幅の手で全部見る
+CAP_HALF = 9.5                # キーキャップの半分の幅（19.05 のキーの 18 mm のキャップ＋縁）。部品の頂がキーの島の外にあるかを見る
+
+
+def pod_tops(deg):
+    """3 つの部品（左クリック・ホイール・右クリック）の押す所: 面の座標の中心の、キーキャップの上面の高さ（体の座標）。"""
+    from build123d import Pos
+
+    return {n: tuple((gc.pod_location(deg) * Pos(*pg.place(n)[:2], S.KEYCAP_Z[1])).position) for n in S.POD_ORDER}
+
+
+def reach_problems(tops):
+    """付け根から THUMB_BAND の下限〜休めた親指の長さ・休めた親指と THUMB_CLEAR 離れる・キーの島の外・左クリックが最も近い。"""
+    import numpy as np
+
+    bad = []
+    cx, cy = hand.cmc("left")
+    tx, ty = hand.arc("left", 0.0)
+    cmc = np.array((cx, cy, S.KEYCAP_Z[1] + S.THUMB_CMC_H))
+    tip = np.array((tx, ty, S.KEYCAP_Z[1]))
+    a, b = cmc, tip + np.array((0.0, 0.0, S.THUMB_SKIN))
+    w, h = gc.plate_dims("left")
+    for n, p in tops.items():
+        p = np.array(p)
+        d = float(np.linalg.norm(p - cmc))
+        if d < S.THUMB_BAND[0]:
+            bad.append(f"{n}: 付け根に近すぎる {d:.1f}")
+        if d > hand.reach():
+            bad.append(f"{n}: 届かない {d:.1f} > {hand.reach():.1f}")
+        t = np.clip(np.dot(p - a, b - a) / np.dot(b - a, b - a), 0.0, 1.0)
+        gap = float(np.linalg.norm(p - (a + t * (b - a)))) - S.THUMB_SKIN
+        if gap < S.THUMB_CLEAR:
+            bad.append(f"{n}: 休めた親指との隙 {gap:.1f}")
+        if abs(p[0]) < w / 2 + CAP_HALF and abs(p[1]) < h / 2 + CAP_HALF:
+            bad.append(f"{n}: キーの島の上")
+    dist = {n: float(np.linalg.norm(np.array(p) - tip)) for n, p in tops.items()}
+    if min(dist, key=dist.get) != "left_click":
+        bad.append(f"いちばん近いのが {min(dist, key=dist.get)}（{dist}）")
+    return bad
+
+
+@pytest.mark.parametrize("cmc_h", CMC_HS)
+@pytest.mark.parametrize("deg", S.SHELL_DEGS)
+def test_the_thumb_reaches_the_clicks_and_the_wheel_from_home(deg, cmc_h, monkeypatch):
+    """ホームに指を置いたまま、3 つとも付け根から楽に押せる帯の中・休めた親指に触れない・キーの島の外で、よく使う左クリック
+    が休めた親指の先にいちばん近い（決定記録 2026-12-17-thumb-deck・open-gaps #43）。部品は spec の手で置いた所に固定し、
+    手だけを替える。"""
+    tops = pod_tops(deg)
+    monkeypatch.setattr(S, "THUMB_CMC_H", cmc_h)
+    assert reach_problems(tops) == []
+
+
+def _moved_tops(monkeypatch, du, dv):
+    monkeypatch.setattr(S, "DECK_FROM_THUMB", {**S.DECK_FROM_THUMB, "left": (du, dv)})
+    return pod_tops(28.0)
+
+
+def test_the_reach_check_notices_a_pod_too_close(monkeypatch):
+    # 故意に壊す: 休めた先から手前へ 78 mm（付け根に近すぎて親指を曲げ込む）
+    assert any("近すぎる" in b for b in reach_problems(_moved_tops(monkeypatch, 26.2, -77.9)))
+
+
+def test_the_reach_check_notices_a_pod_too_far(monkeypatch):
+    # 故意に壊す: 内側へ 60 mm（休めた親指の長さを越える）
+    assert any("届かない" in b for b in reach_problems(_moved_tops(monkeypatch, 60.0, -40.0)))
+
+
+def test_the_reach_check_notices_a_pod_under_the_thumb(monkeypatch):
+    # 故意に壊す: 右の玉と同じ差（休めた先のすぐ手前）では、親指の下・キーの島の上に来る
+    bad = reach_problems(_moved_tops(monkeypatch, 2.3, -39.9))
+    assert any("隙" in b for b in bad) and any("島" in b for b in bad), bad

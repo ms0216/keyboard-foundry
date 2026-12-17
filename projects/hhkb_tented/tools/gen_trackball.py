@@ -11,8 +11,8 @@ M2 熱圧入インサートへ**下から**留める。球は上へ抜ける（�
 座標は 2 つ:
   カップの座標 … 球の中心が原点・露出の向き（軸）が +z。**刷る向きもこれ**（底が下・縁が上）。
   体の座標     … x 右・y 奥・z はプレートの法線で上。原点はプレート上面のキー領域の中心。
-                  カップの座標の +z（軸）を角の面の外向きの法線へ向け、球の中心へ移す（どちらも hand.corner:
-                  Omnis の玉の所をキーの面の座標で写したもの）。
+                  カップの座標の +z（軸）を台の外向きの法線（体の +z）へ向け、球の中心へ移す（どちらも hand.corner:
+                  休めた親指から決めた台の下・決定記録 2026-12-17-thumb-deck）。
 
 親（体の生成器）が呼ぶもの:
   body_cutout()        … 体から引く立体（体の座標）。カップの外形＋隙・球の抜ける筒・インサートの下穴
@@ -181,12 +181,12 @@ class P:
         return self.z_pcb_back + self.shim
 
     @property
-    def axis(self):            # 球の軸（体の座標・単位ベクトル）= 角の面の外向きの法線（hand.corner）
+    def axis(self):            # 球の軸（体の座標・単位ベクトル）= 台の外向きの法線（hand.corner・体の +z）
         return hand.corner("right", self.deg)[1]
 
     @property
-    def center(self):          # 球の中心（体の座標）。組んだ物（envelope）が本体基板に当たらない所（hand.corner）
-        return hand.corner("right", self.deg, envelope(self))[2]
+    def center(self):          # 球の中心（体の座標）。休めた親指から決めた台の下（hand.corner）
+        return hand.corner("right", self.deg)[2]
 
     @property
     def r_base(self):          # カップの底の円柱の半径: 外の球を真下から 45° まで（刷るとき支え無し）
