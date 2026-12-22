@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -212,6 +213,28 @@ def side_problems(facts):
         if not dry and p["smd"] and not p.get("paste") and not p["npth"]:
             out.append(f"{p['ref']}.{p['num']}: JLC が実装する部品のパッドにはんだが無い")
     return out
+
+
+def order_doc_problems(texts, board):
+    """発注・買い物・組み立ての文書の数が、発注する板と同じか。texts = {文書名: 中身}。**板に部品を足したとき、文書だけ古く残った**（2026-12-23: 口を
+    足した後も 7 行・133 個・XIAO の 14 か所のままで、無印の XIAO を買えと書いていた）。"""
+    fps = {re.search(r'"Reference" "([^"]+)"', f)[1]: f.split("\n\t)\n")[0] for f in re.split(r"\n\t\(footprint ", board)[1:]}
+    qty = Counter(m[1] for f in fps.values() if (m := re.search(r'\(property "LCSC[^"]*" "(C\d+)"', f)))
+    paste = sum(".Paste" in p for f in fps.values() for p in re.findall(r"\n\t\t\(pad .*?\n\t\t\)", f, re.S))
+    holes = sum(bool(re.fullmatch(r"H\d+", r)) for r in fps)
+    mcu = len(set(re.findall(r'\(pad "(\w+)"', fps["U_MCU"])))
+    want = {"order-steps": [f"| {len(qty)} 行: ", f"**{sum(qty.values())} 行・全部 top**", f"ねじの穴 {holes} 個", f"パッド {paste} 個／枚"]
+            + [f"{c} ×{n}" for c, n in qty.items()],
+            "shopping-list": [f"| {sum(qty.values())} 個 |", "102010672", *qty], "assembly-guide": [f"XIAO の {mcu} か所", f"パッド {mcu} 個"]}
+    return [f"{d}: 「{w}」が無い" for d, ws in want.items() for w in ws if w not in texts[d]]
+
+
+def test_the_order_documents_match_the_board_and_the_check_notices_a_changed_board():
+    texts = {d: (PROJECT.root / "docs" / f"{d}.md").read_text() for d in ("order-steps", "shopping-list", "assembly-guide")}
+    board = BOARD.read_text()
+    assert order_doc_problems(texts, board) == []
+    assert len(order_doc_problems(texts, board.replace('"C138714"', '"C999999"'))) == 2            # 品番を替えた板: 2 つの文書とも古い
+    assert order_doc_problems({**texts, "assembly-guide": texts["assembly-guide"].replace("20", "14")}, board)
 
 
 def test_everything_is_on_top_and_only_the_jlc_parts_are_in_the_bom(facts):

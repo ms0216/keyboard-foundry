@@ -259,3 +259,10 @@ def test_the_rule_copy_check_notices_a_copied_value():
            "OK = TRACK_W / 2          # pcb_rules から導いた\n"
            "PLAIN = 0.5               # 足す余裕だけ\n")
     assert rule_copies(src) == [(1, "HALF_W"), (3, "EDGE_BAND"), (4, "TRACK_CLEAR")]
+
+
+def test_the_part_price_reads_an_open_ended_tier():
+    """JLC は「上限なし」を endNumber −1 で返すことがある（C20606805・2026-12-23）。読めないと単価なしになる。"""
+    from foundry.jlcpcb_lookup import price_at
+    tiers = {"componentPrices": [{"startNumber": 1, "endNumber": 9, "productPrice": 2.0}, {"startNumber": 10, "endNumber": -1, "productPrice": 1.0}]}
+    assert [price_at(tiers, n) for n in (0, 9, 10, 5000)] == [None, 2.0, 1.0, 1.0]

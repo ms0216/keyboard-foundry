@@ -63,7 +63,8 @@ def classify(c):
 
 def price_at(c, qty=100):
     for p in c.get("componentPrices") or []:
-        if p["startNumber"] <= qty <= (p.get("endNumber") or 10 ** 9):
+        end = p.get("endNumber") or -1              # 上限なしは None か -1 で来る（-1 は C20606805 で実際に来た）
+        if p["startNumber"] <= qty and (end < 0 or qty <= end):
             return p["productPrice"]
     return None
 

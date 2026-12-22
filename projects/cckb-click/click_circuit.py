@@ -45,6 +45,8 @@ XIAO_PINS = {
     # いちばん奥でないとほかの線をまたぐ。ほかの束の線はビアで表へ抜けるので、並びを選ばない）。
     # Zephyr の xiao_nrf52840_plus: D0 P0.02・D1 P0.03・D2 P0.28・D3 P0.29・D4 P0.04・D5 P0.05・D6 P1.11・D7 P1.12・D8 P1.13・
     # D9 P1.14・D10 P1.15・D11 P0.15・D12 P0.19・D13 P1.01・D17 P1.03・D18 P1.05・D19 P1.07
+    # ⚠️ D17 と D19 の名前は Seeed の資料どうしで逆（wiki と KiCad は D17 = P1.03・Arduino の variant.cpp は D17 = P1.07）。**位置と P 番号が正**:
+    # D7 と D8 の間の半穴 = P1.03（行 3）・D9 と D10 の間 = P1.07（行 4）。名前だけ見て入れ替えない
     "D0": "VBAT_SENSE", "D11": "INT_L", "D1": "ROW0", "D12": "ROW1", "D2": "ROW2",
     "D13": "INT_R", "D3": "KIT_RST", "D4": "I2C_SDA", "D5": "I2C_SCL", "D6": "INT_F",
     "D10": NC, "D19": "ROW4", "D9": "SPI_SCK", "D18": "CS", "D8": "SPI_MOSI", "D17": "ROW3", "D7": NC,
