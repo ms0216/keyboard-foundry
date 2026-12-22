@@ -11,8 +11,8 @@ M2 熱圧入インサートへ**下から**留める。球は上へ抜ける（�
 座標は 2 つ:
   カップの座標 … 球の中心が原点・露出の向き（軸）が +z。**刷る向きもこれ**（底が下・縁が上）。
   体の座標     … x 右・y 奥・z はプレートの法線で上。原点はプレート上面のキー領域の中心。
-                  カップの座標の +z（軸）を台の外向きの法線（体の +z）へ向け、球の中心へ移す（どちらも hand.corner:
-                  休めた親指から決めた台の下・決定記録 2026-12-17-thumb-deck）。
+                  カップの座標の +z（軸）を手前の斜面の外向きの法線へ向け、球の中心へ移す（どちらも hand.corner:
+                  スペースの段の手前の斜面・決定記録 2026-12-23-thumb-front）。
 
 親（体の生成器）が呼ぶもの:
   body_cutout()        … 体から引く立体（体の座標）。カップの外形＋隙・球の抜ける筒・インサートの下穴
@@ -181,11 +181,11 @@ class P:
         return self.z_pcb_back + self.shim
 
     @property
-    def axis(self):            # 球の軸（体の座標・単位ベクトル）= 台の外向きの法線（hand.corner・体の +z）
+    def axis(self):            # 球の軸（体の座標・単位ベクトル）= 手前の斜面の外向きの法線（hand.corner）
         return hand.corner("right", self.deg)[1]
 
     @property
-    def center(self):          # 球の中心（体の座標）。休めた親指から決めた台の下（hand.corner）
+    def center(self):          # 球の中心（体の座標）。手前の斜面の内側（hand.corner）
         return hand.corner("right", self.deg)[2]
 
     @property
@@ -461,19 +461,35 @@ def lowest_z(p=P(), board=None):
 
 def body_cutout(p=P(), down=None, board=None):
     """**体から引く立体（体の座標）。**
-      - カップの外形＋TB_BODY_GAP（耳・ざぐり・基板・下の逃げまで）: 耳の上面（縁）から下へ down
-        （既定はシム最大で組んだときのいちばん下＋1）。カップは**下から**入れて下から締めるので、
-        体の底がふさがっているなら down を体の底まで伸ばす（あるいは底を外せる蓋にする）
+      - カップの外形＋TB_BODY_GAP（球の外の面・底の筒・耳と控え・底の下のセンサー基板）: 縁から下へ down（既定はシム最大で組んだときの
+        いちばん下＋1）。カップは空の殻の中から入れるので、形どおりに逃げる（縁の太さのまま筒を伸ばすと、傾けた体の
+        内側の壁を切る・2026-12-23）。中から窓へ入る道は検査 test_the_cup_goes_in_from_inside が見る
       - 球が上へ抜ける筒（半径 r＋TB_BALL_OPENING_GAP、縁から球の頂上より 60 上まで）
       - 体の側のインサートの下穴（耳の穴の真上、深さ TB_INSERT_L＋TB_INSERT_EXTRA）
     """
     b = board or read_board()
     g = S.TB_BODY_GAP
     z_low = p.rim - (down if down is not None else p.rim - lowest_z(p, b) + 1.0)
-    env = _cyl(0, 0, z_low, p.rim + EPS, 2 * (p.r_out + g))
+    ro, rb = p.r_out + g, p.r_base + g
+    below = _box(-3 * ro, -3 * ro, 3 * ro, 3 * ro, z_low, p.rim + EPS)
+    env = Sphere(ro)
+    if z_low < -math.sqrt(ro * ro - rb * rb):
+        env += _cyl(0, 0, max(z_low, p.z_bottom - g), -math.sqrt(ro * ro - rb * rb), 2 * rb)
+    if z_low < p.z_bottom - g:      # カップの底より下はセンサー基板（と線の逃げ）だけ。底の筒を下まで伸ばすと 50° で内側の壁を抜けた
+        x0, y0, x1, y1 = b.outline
+        cs = [board_to_cup(p, b, q) for q in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+        mx, my = sum(c[0] for c in cs) / 4, sum(c[1] for c in cs) / 4
+        k = 1 + 2 * g / min(x1 - x0, y1 - y0)      # 各辺を g 以上外へ
+        cs = [(mx + (x - mx) * k, my + (y - my) * k) for x, y in cs]
+        env += Pos(0, 0, z_low) * extrude(Polygon(*cs, align=None), p.z_bottom - z_low, dir=(0, 0, 1))
+    env = env & below
+    r0, r1 = p.r_out - 3.0, p.r_ear + p.ear_w / 2
+    foot = p.rim - p.flange_t - (r1 - r0)        # 耳の控えの下の端（envelope と同じ）
     for az in p.flange_az:
-        env += Rot(0, 0, az) * _box(p.r_out - 1.0, -p.ear_w / 2 - g, p.r_ear + p.ear_w / 2 + g, p.ear_w / 2 + g,
-                                    z_low, p.rim + EPS)
+        # 耳と 45° の控えの形のまま（四角で切ると、50° で内側の壁を抜けた・2026-12-23）
+        side = Polygon((r0, p.rim + EPS), (r1 + g, p.rim + EPS), (r1 + g, p.rim - p.flange_t - 0.42 * g),
+                       (r0, foot - 1.42 * g), align=None)
+        env += (Rot(0, 0, az) * extrude(Plane.XZ * side, p.ear_w / 2 + g, both=True)) & below
     env += _cyl(0, 0, p.rim - EPS, p.r + 60, 2 * (p.r + S.TB_BALL_OPENING_GAP))
     for az in p.flange_az:
         a = math.radians(az)

@@ -116,8 +116,8 @@ def _ball_way_out(deg):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("deg", DEGS)
-def test_the_ball_lifts_out_of_the_deck(deg):
-    """玉は台の窓から軸に沿って外へ抜ける（掃除）。殻に当たらない。"""
+def test_the_ball_lifts_out_of_the_front(deg):
+    """玉は斜面の窓から軸に沿って外へ抜ける（掃除）。殻に当たらない。"""
     x = g.body_part("right", deg) & _ball_way_out(deg)
     assert x is None or x.volume < TOUCH, (deg, x.volume)
 
@@ -128,7 +128,7 @@ def test_the_lift_check_notices_a_tight_ball_opening(monkeypatch):
     assert g.S is g.tb.S
     monkeypatch.setattr(S, "TB_BALL_OPENING_GAP", -0.5)
     with pytest.raises(AssertionError):
-        test_the_ball_lifts_out_of_the_deck(35.0)
+        test_the_ball_lifts_out_of_the_front(35.0)
 
 
 # ---------------------------------------------------------------------------
@@ -144,7 +144,11 @@ def test_the_inside_fits_in_the_shell(half, deg):
 
 
 def test_the_fit_check_notices_a_shallow_shell(monkeypatch):
-    monkeypatch.setattr(S, "SHELL_DEPTH", 8.0)           # 壁がキーの面に直角な深さを、子基板の下面より浅く
+    # 内側の壁をキーの面に直角に保つ深さを、中の部品から決めずに浅くする。縁の高さは先に決める（壊した後に決めさせると、
+    # 縁が上がって浅い壁を埋め合わせ、その値が使い回しに残る）
+    g.h_low("right", 50.0)
+    reach = g.front_out(50.0)[1]
+    monkeypatch.setattr(g, "front_out", lambda deg: (8.0, reach))
     assert min(g.interior_margin("right", 50.0).values()) < 0.5
 
 
@@ -477,8 +481,9 @@ def test_every_plate_boss_and_base_boss_is_whole(half, deg):
 
 @pytest.mark.slow
 def test_the_boss_check_notices_a_boss_in_the_cup_cutout(monkeypatch):
-    # 右の手前のボスを内側の手前の角（x −86）へ: 玉のカップを下から入れる逃げ（軸から 31.2）に削られる
-    monkeypatch.setattr(S, "CASE_SCREW_X", {**S.CASE_SCREW_X, "right": (-86.0, 0.0, 70.0)})
+    # 右の玉を斜面に沿って 17 上げる: プレートの手前のボスが、玉のカップを入れる逃げに削られる
+    g.h_low("right", 28.0)     # 縁の高さは壊す前に決める（使い回しに壊した値を残さない）
+    monkeypatch.setattr(S, "FRONT_AT", {**S.FRONT_AT, "right": (-17.25, 20.0)})
     with pytest.raises(AssertionError, match="プレートのボス"):
         test_every_plate_boss_and_base_boss_is_whole("right", 28.0)
 
@@ -880,34 +885,72 @@ def test_the_pod_screw_check_notices_a_long_screw(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 台の下の部品が殻の中に収まる（決定記録 2026-12-17-thumb-deck）
+# 斜面の下の部品が殻の中に収まる（決定記録 2026-12-23-thumb-front）
 # ---------------------------------------------------------------------------
-def cutout_windows(half, deg):
-    """台の下の親指の部品を通す逃げ（右はカップを下から入れる筒と耳の通り道・左は角の基板の窓）が殻の壁を抜ける所:
-    [(体積, 体の座標の z の上端)]。台は傾くので、外形の凸包が部品を包まないと前や横の壁に穴が開く（2026-12-17 に
-    最初の 3D の絵で見つけた。干渉の検査は穴を見ない）。"""
-    eq = g.planes(half, deg).copy()
-    eq[:, 3] += np.where(g._is_desk(eq), S.BASE_T, 0.0)
-    ip = g.inside_point(half, deg)
-    wall = g.solid_from_planes(eq, ip) - g.solid_from_planes(g.inner_planes(half, deg), ip)
-    L = g.to_desk(half, deg)
-    cut = L * (g.tb.body_cutout(g.tb.P(deg=deg)) if half == "right" else g.pod_location(deg) * g.pod_cuts())
-    x = wall & cut
-    return [] if x is None else [(s.volume, (L.inverse() * s).bounding_box().min.Z) for s in x.solids()]
+
+def wall_left(half, deg):
+    """斜面の下の親指の部品を通す逃げ（右はカップの形・左は角の基板の窓）から、殻の外の面（斜面と机のほか）までの最短の距離
+    ＝残る肉の厚み（mm）。外形が部品を包まないと、横や前の壁に穴が開く（2026-12-17 に最初の 3D の絵で見つけた。干渉の検査は
+    穴を見ない）。以前は抜けた所の斜面からの深さで見ていて、50° の横の壁の 4×11 mm の穴に気づかなかった（2026-12-23）。"""
+    _, n, _ = g.hand.corner(half, deg)
+    slope = np.array(g.desk_dir(half, deg, n))
+    cut = g.to_desk(half, deg) * (g.tb.body_cutout(g.tb.P(deg=deg)) if half == "right" else g.pod_location(deg) * g.pod_cuts())
+    faces = [(f, np.array(tuple(f.normal_at()))) for f in g.outer(half, deg).faces()]
+    walls = [f for f, m in faces if m @ slope < 0.9999 and m[2] > -0.9999]
+    assert len(walls) <= len(faces) - 2, (half, deg, "斜面か机の面が見つからない")
+    return min(f.distance_to(cut) for f in walls)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("half", HALVES)
 @pytest.mark.parametrize("deg", DEGS)
-def test_the_thumb_parts_open_the_shell_only_at_the_deck(half, deg):
-    """逃げが殻の壁を抜けるのは台（キーの面の高さ・体の z 0 から壁 CASE_WALL の厚み）の窓だけ。"""
-    bad = [(round(v, 1), round(z, 1)) for v, z in cutout_windows(half, deg) if z < -S.CASE_WALL - 0.1]
-    assert bad == [], f"{half} {deg}°: 台より下で壁を抜ける所（体積・下端の z）{bad}"
+def test_the_thumb_parts_open_the_shell_only_at_the_front(half, deg):
+    """逃げが殻を抜けるのは手前の斜面の窓だけで、ほかの壁には厚み CASE_WALL が丸ごと残る。"""
+    t = wall_left(half, deg)
+    assert t >= S.CASE_WALL - 0.05, f"{half} {deg}°: 斜面のほかの壁に残る肉 {t:.2f} mm"
 
 
 @pytest.mark.slow
-def test_the_window_check_notices_parts_outside_the_hull(monkeypatch):
-    # 故意に壊す: 凸包に台の下の部品を包む点を入れないと、右のカップの逃げが前の壁を抜ける（2026-12-17 の最初の形）
-    monkeypatch.setattr(g, "thumb_part_points", lambda half, deg: [])
+def test_the_window_check_notices_parts_outside_the_shell(monkeypatch):
+    # 故意に壊す: 内側の壁の深さと手前の壁を部品から決めないと、右のカップの逃げが壁を抜ける
+    monkeypatch.setattr(g, "front_out", lambda deg: (34.0, 20.0))
     monkeypatch.setattr(g, "_h_cache", {})       # 外の縁の高さの記憶を、壊した形で汚さない
-    assert any(z < -S.CASE_WALL - 0.1 for _, z in cutout_windows("right", 28.0))
+    assert wall_left("right", 50.0) < S.TB_MIN_WALL
+
+
+@pytest.mark.slow
+def test_the_wall_check_notices_a_corner_cut_too_deep(monkeypatch):
+    g.h_low("right", 28.0)
+    monkeypatch.setattr(S, "FRONT_CORNER", S.FRONT_CORNER + 5.0)     # 角を落とす面が玉のカップへ食い込む
+    assert wall_left("right", 28.0) < S.CASE_WALL - 0.05
+
+
+CUP_DOWN = (0.3, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0, 50.0, 70.0)      # カップを体の底から出す途中の位置（机へ真下・mm）
+
+
+def cup_path_hits(deg):
+    """空の殻からカップ（センサー基板なし）を真下へ抜く途中の、殻との重なり（mm³）の最大。最後は殻の底を出た所まで。"""
+    p = g.tb.P(deg=deg)
+    cup = g.to_desk("right", deg) * g.tb.to_body(g.tb.cup(p), p)
+    body = g.body_part("right", deg)
+    out = 0.0
+    for t in (*CUP_DOWN, cup.bounding_box().max.Z):
+        x = body & (g.Pos(0, 0, -t) * cup)
+        out = max(out, 0.0 if x is None else sum(s.volume for s in x.solids()))
+    return out
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", DEGS)
+def test_the_cup_goes_in_from_inside(deg):
+    assert cup_path_hits(deg) < TOUCH
+
+
+@pytest.mark.slow
+def test_the_cup_path_check_notices_a_blocked_way(monkeypatch):
+    body = g.body_part("right", 28.0)
+    p = g.tb.P(deg=28.0)
+    cup = (g.to_desk("right", 28.0) * g.tb.to_body(g.tb.cup(p), p)).bounding_box()
+    stop = g.Pos(cup.center().X, cup.center().Y, cup.min.Z - 3.0) * Cylinder(10.0, 2.0)
+    monkeypatch.setattr(g, "body_part", lambda half, deg: body + stop)      # カップの下に張り出し
+    assert cup_path_hits(28.0) > TOUCH

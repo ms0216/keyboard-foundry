@@ -85,25 +85,30 @@ def pcb_box(half):
     return (-w / 2 + S.PCB_INSET_X, -h / 2 + S.PCB_INSET_Y, bottom), (w / 2 - S.PCB_INSET_X, h / 2 - S.PCB_INSET_Y, top)
 
 
+def front_edge(half):
+    """体の手前の上の縁（プレートの面 z 0）の y。"""
+    from foundry.layout import centered
+    _, (_, kh) = centered(P.pieces()[half])
+    return -(kh / 2 + S.PLATE_MARGIN_Y + S.CASE_GAP + S.CASE_WALL)
+
+
 def corner(half, deg):
-    """台の上の親指の部品（体の座標）: (台の上の真ん中 q, 外向きの単位法線 n, 玉の中心 c)。決定記録 2026-12-17-thumb-deck。
-    台はスペースの段の手前に延ばした、プレートの面と同じ高さ（体の z 0）の平らな面で、法線は体の +z（キーの面と同じ）。
-    q は休めた親指の先（arc(half, 0)）から DECK_FROM_THUMB（内側へ・奥へ）。右の玉は台から TB_BALL_PROTRUDE 出る
-    （c は q から台の下へ 半径 − 出る量）。左の角の基板は q を面の真ん中に置く（gen_case.pod_location）。
-    台はキーの面に付くので傾き deg によらない（deg は呼ぶ側の揃えのため）。本体基板に当たらないことは体の検査が見る
-    （台がプレートの面より低いと凸の体の面がキーの面を切るので、台は必ず z 0）。"""
-    s = inner(half)
-    tx, ty = arc(half, 0.0)
-    du, dv = S.DECK_FROM_THUMB[half]
+    """手前の斜面の親指の部品（体の座標）: (斜面の上の点 q, 外向きの単位法線 n, 玉の中心 c)。決定記録 2026-12-23-thumb-front。
+    斜面は手前の上の縁を通り、法線はキーの面から FRONT_EL_DEG 起きる。q は FRONT_AT（休めた親指の先から内側へ・縁から斜面に
+    沿って下へ）。右の玉は斜面から TB_BALL_PROTRUDE 出る（c は q から面の下へ 半径 − 出る量）。左の角の基板は q に原点を置く
+    （gen_case.pod_location）。体に付くので傾き deg によらない（deg は呼ぶ側の揃えのため）。"""
+    du, down = S.FRONT_AT[half]
     n = _normal()
+    e = math.radians(S.FRONT_EL_DEG)
+    q = (arc(half, 0.0)[0] + inner(half) * du, front_edge(half) - down * math.sin(e), -down * math.cos(e))
     d = S.TB_BALL_D / 2 - S.TB_BALL_PROTRUDE
-    q = (tx + s * du, ty + dv, 0.0)
     return q, n, tuple(qi - d * ni for qi, ni in zip(q, n))
 
 
 def _normal():
-    """台の外向きの法線（体の +z）。"""
-    return (0.0, 0.0, 1.0)
+    """手前の斜面の外向きの法線（体の座標）。"""
+    e = math.radians(S.FRONT_EL_DEG)
+    return (0.0, -math.cos(e), math.sin(e))
 
 
 def _frame(half, deg, n):
@@ -116,7 +121,6 @@ def _frame(half, deg, n):
 
 
 def cup_frame(half, deg):
-    """カップの座標の x・y・z 軸（体の座標の単位ベクトル）。z は台の法線、x は机で水平（机の上向き × 法線）、
-    y は台の中で机に対して上向き（右手系）。玉の重さはカップの座標で真下から傾きの角 deg だけ −y へ傾く。deg 0 では x が決まらない。"""
-    assert deg > 0, deg
+    """カップの座標の x・y・z 軸（体の座標の単位ベクトル）。z は斜面の法線、x は机で水平（机の上向き × 法線）、
+    y は斜面の中で机に対して上向き（右手系）。"""
     return _frame(half, deg, _normal())

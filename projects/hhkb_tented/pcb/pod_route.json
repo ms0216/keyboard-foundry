@@ -5,9 +5,14 @@
  "log_unrouted": 0,
  "one_sided_vias_dropped": [
   [
-   142.16,
-   96.82,
+   141.28,
+   98.03,
    "ENC_PUSH"
+  ],
+  [
+   148.0,
+   93.3,
+   "ENC_A"
   ]
  ],
  "one_sided_vias_left": [],
@@ -20,7 +25,7 @@
    "unconnected_after_route": 0
   }
  ],
- "gnd_vias": 86,
+ "gnd_vias": 67,
  "fab_fields": {
   "lcsc": 7,
   "layer": 2,

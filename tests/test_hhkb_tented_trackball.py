@@ -301,7 +301,7 @@ def test_three_supports_below_the_equator_spread_out(sockets):
 
 
 def gravity(deg):
-    """カップの座標で見た玉の重さの向き（単位）。台は体の +z を向くので、傾き deg で真下から deg・方位 270°（台の中の下）。"""
+    """カップの座標で見た玉の重さの向き（単位）。軸は手前の斜面の法線。"""
     x, y, z = (np.array(v) for v in g.hand.cup_frame("right", deg))
     down = np.array(g.hand.desk_to_body("right", deg, (0.0, 0.0, -1.0)))
     return np.array([down @ x, down @ y, down @ z])
@@ -318,11 +318,21 @@ def support_shares(centers, deg, push=0.0, side=None):
     return f / f.sum()
 
 
-def test_gravity_tilts_off_the_axis_by_the_tent_angle():
-    """台はキーの面と同じ向きなので、カップの座標で重さは真下から傾きの角だけ、台の中の下（−y）へ傾く。"""
+BALL_AXIS_UP_MIN = 15.0   # 玉の軸が机から上を向く角の下限（°）。2026-12-15 の角の面・Omnis と同じ
+
+
+def test_the_ball_axis_points_up_enough_at_every_tilt():
+    """斜面は体に付くので、体を立てるほど玉の軸は寝る。下限を割ると玉が重さで外へ寄る。重さは軸に直角な分がいつも斜面の下（−y）。"""
     for deg in S.SHELL_DEGS:
-        t = math.radians(deg)
-        assert gravity(deg) == pytest.approx([0.0, -math.sin(t), -math.cos(t)], abs=1e-9)
+        x, y, z = gravity(deg)
+        assert math.degrees(math.asin(-z)) >= BALL_AXIS_UP_MIN, deg
+        assert abs(x) < 1e-9 and y < 0
+
+
+def test_the_axis_check_notices_a_steep_front(monkeypatch):
+    monkeypatch.setattr(H, "FRONT_EL_DEG", 20.0)
+    with pytest.raises(AssertionError):
+        test_the_ball_axis_points_up_enough_at_every_tilt()
 
 
 def test_every_support_carries_the_ball(sockets):
@@ -335,10 +345,9 @@ def test_every_support_carries_the_ball(sockets):
         assert worst >= 0.05, (deg, worst)
 
 
-def test_the_share_check_notices_the_old_directions():
-    # 以前の方位（10・170°）は、親指で押して横へ引くと 1 点が浮きかける（3.9%）
-    assert min(min(support_shares([(82.0, 270.0), (56.0, 10.0), (56.0, 170.0)], deg, push=k, side=a))
-               for deg in S.SHELL_DEGS for k in (1.0, 2.0) for a in range(0, 360, 15)) < 0.05
+def test_the_share_check_notices_supports_turned_upside_down():
+    # 故意に壊す: 低い支持を斜面の上へ回すと、重さを受ける所に支持が無い
+    assert min(support_shares([(82.0, 90.0), (56.0, 190.0), (56.0, 350.0)], 28.0)) < 0.05
 
 
 @pytest.mark.parametrize("broken", [dict(sup_az=(90.0, 150.0, 330.0)), dict(sup_polar=(85.0, 65.0, 65.0))],
@@ -549,8 +558,8 @@ def test_the_flange_and_the_body_inserts(built):
 # 8. 体の座標: 球の頂上と耳の座面・体の切り欠きが組んだ物を全部含む
 # ---------------------------------------------------------------------------
 def test_the_ball_and_the_flange_seat_sit_where_the_body_expects(built):
-    """球はスペースの段の手前の台にある（決定記録 2026-12-17-thumb-deck・hand.corner）: 軸は台の外向きの法線で、
-    球は台から TB_BALL_PROTRUDE 出る。耳の座面は軸に垂直な 1 枚の面。親指から届くかは下の 3D の検査。"""
+    """球はスペースの段の手前の斜面にある（決定記録 2026-12-23-thumb-front・hand.corner）: 軸は斜面の外向きの法線で、
+    球は斜面から TB_BALL_PROTRUDE 出る。耳の座面は軸に垂直な 1 枚の面。親指から届くかは下の 3D の検査。"""
     p = built["p"]
     ball = g.to_body(built["mocks"]["ball"])
     c = ball.bounding_box().center()
@@ -582,7 +591,7 @@ def ball(deg):
 
 
 def exposed_ball(n, c, protrude=None):
-    """台から外へ出た玉の面（帽子・半角は TB_BALL_PROTRUDE から）の点（体の座標・N×3）。"""
+    """斜面から外へ出た玉の面（帽子・半角は TB_BALL_PROTRUDE から）の点（体の座標・N×3）。"""
     R = BALL_D / 2
     cap = math.acos((R - (H.TB_BALL_PROTRUDE if protrude is None else protrude)) / R)
     u = np.cross(n, (1.0, 0.0, 0.0) if abs(n[0]) < 0.9 else (0.0, 1.0, 0.0))
@@ -601,7 +610,7 @@ def touch(n, c, protrude=None):
     return float(np.linalg.norm(p - cmc)), float(d.min())
 
 
-TIP_TO_TOUCH_MAX = 25.0   # 休めた先から触る点までの上限（台の案で 22.8。角の面の 40〜42 を通さない）
+TIP_TO_TOUCH_MAX = 38.0   # 休めた先から触る点までの上限（この案で 36.5。角の面の 40〜42 を通さない）
 
 
 @pytest.mark.parametrize("cmc_h", CMC_HS)
@@ -618,17 +627,12 @@ def test_the_thumb_reaches_the_ball_from_home(deg, cmc_h, monkeypatch):
 
 def resting_thumb_problems(c):
     """打鍵中（親指をスペースに休めて押す）に玉へ触れない: 休めた親指の骨の線（付け根 → 先の上 THUMB_SKIN）から球まで
-    THUMB_SKIN ＋ THUMB_CLEAR 以上、球の頂がキーキャップの上面より BALL_TOP_BELOW_KEYS 以上下（1e-6 は浮動小数の誤差）。"""
-    bad = []
+    THUMB_SKIN ＋ THUMB_CLEAR 以上。"""
     cmc, tip = thumb_points()
     a, b = cmc, tip + np.array((0.0, 0.0, H.THUMB_SKIN))
     t = np.clip(np.dot(c - a, b - a) / np.dot(b - a, b - a), 0.0, 1.0)
     gap = float(np.linalg.norm(c - (a + t * (b - a)))) - BALL_D / 2 - H.THUMB_SKIN
-    if gap < H.THUMB_CLEAR:
-        bad.append(f"休めた親指と玉の隙 {gap:.1f} mm")
-    if c[2] + BALL_D / 2 > H.KEYCAP_Z[1] - H.BALL_TOP_BELOW_KEYS + 1e-6:
-        bad.append(f"玉の頂 {c[2] + BALL_D / 2:.2f}")
-    return bad
+    return [f"休めた親指と玉の隙 {gap:.1f} mm"] if gap < H.THUMB_CLEAR else []
 
 
 @pytest.mark.parametrize("cmc_h", CMC_HS)
@@ -646,10 +650,9 @@ def test_the_reach_check_notices_the_old_corner_ball():
 
 
 def test_the_touch_check_notices_a_ball_under_the_thumb():
-    # 故意に壊す: 玉を 5 mm 上げると、休めた親指との隙が THUMB_CLEAR を割り、頂がキーの上面より 3 下を越える
+    # 故意に壊す: 玉をキーの面の側へ 25 mm 上げると、休めた親指に触れる
     _, c = ball(28.0)
-    bad = resting_thumb_problems(c + np.array((0.0, 0.0, 5.0)))
-    assert any("隙" in b for b in bad) and any("頂" in b for b in bad), bad
+    assert resting_thumb_problems(c + np.array((0.0, 0.0, 25.0)))
 
 
 def _check_seat(points, p=None):

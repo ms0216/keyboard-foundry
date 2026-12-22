@@ -3,8 +3,8 @@
     "$KICAD_PYTHON" projects/hhkb_tented/tools/gen_pod.py
     .venv/bin/python3 -m foundry.drc projects/hhkb_tented/pcb/pod.kicad_pcb
 
-決定記録: docs/decisions/2026-12-17-thumb-deck.md。部品の位置・向き・外形は pod_geom（左の台の上の面の座標。
-3 つを面の中の下向きに一列）。ここは面の座標 → KiCad の座標の写しと、部品の結線だけを持つ。
+決定記録: docs/decisions/2026-12-23-thumb-front.md。部品の位置・向き・外形は pod_geom（手前の斜面の上の面の座標。
+3 つをキーの手前の縁に平行に一列）。ここは面の座標 → KiCad の座標の写しと、部品の結線だけを持つ。
 
 回路（行列もダイオードも無い。マイコンの端子に直結）:
   - クリック 2 個（MX・Kailh のホットスワップソケット）: 片側を CLICK_L / CLICK_R、もう片側を GND（内蔵のプルアップ）
@@ -12,7 +12,7 @@
   - A・B は 1MΩ で V3V3 へ（R_ENC_A・R_ENC_B）、1nF で GND へ（C_ENC_A・C_ENC_B）。止まった位置で両方の相が
     閉じていても 6.6µA（spec.ENCODER の注記）
   - 中クリック（XKB TS-1187A・表）: ENC_PUSH と GND（内蔵のプルアップ）
-  - 子基板への口 J_POD（JST SH 7 ピン横向き SM07B-SRSS-TB・裏・口を面の座標の +y（付け根と反対）へ）。並びは子基板の口と同じ
+  - 子基板への口 J_POD（JST SH 7 ピン横向き SM07B-SRSS-TB・裏・口を面の座標の +y（斜面の下）へ）。並びは子基板の口と同じ
     （1 V3V3・2 ENC_A・3 GND・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R）。1 番どうしをつなぐまっすぐな線 1 本
 """
 

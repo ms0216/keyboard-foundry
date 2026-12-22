@@ -87,15 +87,27 @@ def only_side_edges(lines):
     return all(max(x for x, _ in pts) - min(x for x, _ in pts) < 0.01 for pts in lines.values())
 
 
-def db_lines(panel, lines):
-    """子基板の切れ目だけ（角の基板は多角形で、桟が斜めの縁にも付く）。切れ目の真ん中に一番近い部品がどちらの板の物か。"""
-    db = set(footprints(SOURCES[0].read_text())) - {r for r in panel if re.fullmatch(r"H\d+(_\d+)?", r)}
-    pod = set(footprints(SOURCES[1].read_text())) - {r for r in panel if re.fullmatch(r"H\d+(_\d+)?", r)}
+def db_edges(panel):
+    """面付けの中の子基板の左右の縁の x と、上下の範囲 (x0, x1, y0, y1)。"""
+    text = SOURCES[0].read_text()
+    pts = [(float(x), float(y)) for item in re.findall(r"\n\t\(gr_\w+\n.*?\n\t\)", text, re.S) if '"Edge.Cuts"' in item
+           for x, y in re.findall(r"\((?:start|mid|end) ([-\d.]+) ([-\d.]+)\)", item)]
+    src = footprints(text)["U_MCU"]
+    dx, dy = panel["U_MCU"]["x"] - src["x"], panel["U_MCU"]["y"] - src["y"]
+    xs, ys = [x + dx for x, _ in pts], [y + dy for _, y in pts]
+    return min(xs), max(xs), min(ys), max(ys)
 
-    def near(pts, refs):
-        cx, cy = sum(x for x, _ in pts) / len(pts), sum(y for _, y in pts) / len(pts)
-        return min((panel[r]["x"] - cx) ** 2 + (panel[r]["y"] - cy) ** 2 for r in refs)
-    return {k: v for k, v in lines.items() if near(v, db) < near(v, pod)}
+
+def db_lines(panel, lines):
+    """子基板の切れ目だけ（角の基板は多角形で、桟が斜めの縁にも付く）: 真ん中が子基板の外形の縁から 0.6 以内。"""
+    x0, x1, y0, y1 = db_edges(panel)
+
+    def on_edge(pts):
+        x, y = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
+        if not (x0 - 0.6 <= x <= x1 + 0.6 and y0 - 0.6 <= y <= y1 + 0.6):
+            return False
+        return min(abs(x - x0), abs(x - x1), abs(y - y0), abs(y - y1)) <= 0.6
+    return {k: v for k, v in lines.items() if on_edge(v)}
 
 
 def nearest_bite(panel, lines, ref):
@@ -110,7 +122,7 @@ def test_tabs_are_off_every_mouth(panel):
     lines = bite_lines(panel)
     assert len(lines) >= 8, lines.keys()
     dbl = db_lines(panel, lines)
-    assert len(dbl) >= 4 and only_side_edges(dbl)
+    assert len(dbl) == 4 and only_side_edges(dbl)      # 左右 2 つずつ。多いのは、つながる相手のいない出っ張り（2026-12-23）
     for r in ("J_ACC", "J_MAIN", "U_MCU"):
         assert panel[r]["rot"] in (0.0, 90.0, 180.0, 270.0)
     # 口は上下を向く: FFC・JST は 0/180、XIAO（USB が板の縦の端）は 90
@@ -122,7 +134,8 @@ def test_tabs_are_off_every_mouth(panel):
 def test_the_edge_check_notices_a_tab_on_a_top_edge_or_by_the_pod_mouth(panel):
     lines = bite_lines(panel)
     x, y = panel["J_ACC"]["x"], panel["J_ACC"]["y"]
-    lines["999"] = [(x, y + 5.0), (x + 0.8, y + 5.0), (x + 1.6, y + 5.0)]
+    y = min(db_edges(panel)[2:], key=lambda e: abs(e - y))      # 口のある縁
+    lines["999"] = [(x, y), (x + 0.8, y), (x + 1.6, y)]
     assert not only_side_edges(db_lines(panel, lines))
     x, y = panel["J_POD"]["x"], panel["J_POD"]["y"]
     lines["998"] = [(x - 4.0, y)]

@@ -52,6 +52,20 @@ def edge_box(path):
     return b, b.GetBoardEdgesBoundingBox()
 
 
+def build_tabs(t, panel, framing):
+    """桟を付ける（ki.buildTabs の fixed と同じ）。ただし隣の板と向き合う縁では、隣の板の高さの範囲だけ: 背の高い板の
+    はみ出した所にも桟が作られ、どこにもつながらない出っ張りが残った（2026-12-23）。"""
+    panel.clearTabsAnnotations()
+    panel.buildTabAnnotationsFixed(t["hcount"], t["vcount"], t["hwidth"], t["vwidth"], t["mindistance"], framing)
+    subs = panel.substrates
+    for i, s in enumerate(subs):
+        for dx, n in ((-1, i + 1), (1, i - 1)):          # 桟の向きは板の中へ: 右の縁は (-1, 0)、左の縁は (1, 0)
+            if 0 <= n < len(subs):
+                _, y0, _, y1 = subs[n].bounds()
+                s.annotations = [a for a in s.annotations if a.direction[0] != dx or y0 <= a.origin[1] <= y1]
+    return panel.buildTabsFromAnnotations(t["fillet"])
+
+
 def main(out=OUT):
     p = preset()
     first, _ = edge_box(BOARDS[0])
@@ -81,7 +95,7 @@ def main(out=OUT):
     substrates = panel.substrates
     framing = ki.dummyFramingSubstrate(substrates, p)
     panel.buildPartitionLineFromBB(framing)
-    tab_cuts = ki.buildTabs(p, panel, substrates, framing)
+    tab_cuts = build_tabs(p["tabs"], panel, framing)
     pre = panel.boardSubstrate.substrates
     frame_cuts = ki.buildFraming(p, panel)
     ki.buildTabFillets(p, panel, pre)
