@@ -94,6 +94,14 @@ def case_screws(half):
             + [(x, S.CASE_SCREW_Y) for x in S.CASE_SCREW_X_BACK[half]])
 
 
+def plate_boss_box(x, y, wy):
+    """プレートを留めるボス（体の座標の箱）: 内端は基板の縁の手前（ねじから CASE_BOSS_D / 2）、反対は壁の中の y = wy まで。
+    幅は CASE_BOSS_W。円い柱だと内側の半分が肉 1.0 の薄い弧で単独に立つ（open-gaps #51）。"""
+    yi = y - math.copysign(S.CASE_BOSS_D / 2, y)
+    w = S.CASE_BOSS_W / 2
+    return x - w, min(yi, wy), SOCKET_BOTTOM, x + w, max(yi, wy), PLATE_BOTTOM
+
+
 def plate_part(half):
     keys = P.pieces()[half]
     part, (w, h), _ = build_plate(S, keys, half)
@@ -1026,14 +1034,12 @@ def body_part(half, deg):
     lw = S.LEDGE_W
     # 殻の天井（キーの面の下 CASE_WALL）のうち、プレートの下になる所を抜く（環とボスを足す前に）
     body = body - L * box(-wi, -hi, -S.CASE_WALL - 1.0, wi, hi, 1.0)
-    ring = box(-wi - 1, -hi - 1, SOCKET_BOTTOM, wi + 1, hi + 1, PLATE_BOTTOM) \
+    # 外は殻の外形まで埋める（下で shell_outer で切る）。壁は斜めに離れていくので、1 mm だけ外へ出すと棚と壁の間に細い溝が残った
+    ring = box(-2 * wi, -2 * hi, SOCKET_BOTTOM, 2 * wi, 2 * hi, PLATE_BOTTOM) \
         - box(-wi + lw, -hi + lw, SOCKET_BOTTOM - 1, wi - lw, hi - lw, PLATE_BOTTOM + 1)
     ins = S.TB_INSERT_L + S.TB_INSERT_EXTRA
-    rb = S.CASE_BOSS_D / 2
-    for x, y in case_screws(half):        # プレートを留めるボス（壁と一体の D 形）とインサートの下穴（上から）
-        wy = math.copysign(hi + 1.0, y)    # 中心から壁の中まで角で埋める（knowledge: 単独の柱は割れる → 壁と一体に）
-        ring = ring + cyl(x, y, SOCKET_BOTTOM, PLATE_BOTTOM, S.CASE_BOSS_D) \
-            + box(x - rb, min(y, wy), SOCKET_BOTTOM, x + rb, max(y, wy), PLATE_BOTTOM)
+    for x, y in case_screws(half):        # プレートを留めるボス（壁と一体の角の塊）とインサートの下穴（上から）
+        ring = ring + box(*plate_boss_box(x, y, math.copysign(hi + 1.0, y)))
     body = body + ((L * ring) & shell_outer)
     for x, y in case_screws(half):
         body = body - L * cyl(x, y, PLATE_BOTTOM - ins, PLATE_BOTTOM + 1, S.M2_INSERT_D)

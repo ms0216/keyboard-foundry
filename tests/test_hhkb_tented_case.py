@@ -457,7 +457,9 @@ def _missing(body, solid):
 def _plate_bosses(half, deg):
     L = g.to_desk(half, deg)
     ins = S.TB_INSERT_L + S.TB_INSERT_EXTRA
-    return [L * (g.cyl(x, y, g.SOCKET_BOTTOM + 0.2, g.PLATE_BOTTOM - 0.2, S.CASE_BOSS_D)
+    e = 0.05       # 面の接しの揺れを避けて 4 辺を少し内へ
+    w, d = S.CASE_BOSS_W / 2 - e, S.CASE_BOSS_D / 2 - e
+    return [L * (g.box(x - w, y - d, g.SOCKET_BOTTOM + 0.2, x + w, y + d, g.PLATE_BOTTOM - 0.2)
                  - g.cyl(x, y, g.PLATE_BOTTOM - ins - 0.5, g.PLATE_BOTTOM, S.M2_INSERT_D + 0.2))
             for x, y in g.case_screws(half)]
 
@@ -477,6 +479,38 @@ def test_every_plate_boss_and_base_boss_is_whole(half, deg):
         assert _missing(body, ring) < 0.5, (half, deg, "底板のボス", (x, y))
         hole = g.cyl(x, y, S.BASE_PAD[1] + 0.1, S.BASE_PAD[1] + ins - 0.1, S.M2_INSERT_D - 0.2)
         assert (body & hole) is None or (body & hole).volume < TOUCH, (half, deg, "下穴が塞がる", (x, y))
+
+
+def ledge_gaps(half, deg, body):
+    """プレートを受ける棚と殻の外形の間で、中身が抜けている体積（mm³）。外側の縁と、親指の部品・口の無い手前の縁の一部で見る。"""
+    wi, hi = (v / 2 + S.CASE_GAP for v in g.plate_dims(half))
+    s = -1.0 if half == "left" else 1.0          # 外側の向き
+    z0, z1 = g.SOCKET_BOTTOM + 0.2, g.PLATE_BOTTOM - 0.2
+    side = sorted((s * (wi - S.LEDGE_W + 0.2), s * (wi + 20.0)))
+    front = sorted((s * 30.0, s * 50.0))
+    # 殻は底板の上面（BASE_T）より下に無い（そこは底板。外側の縁は低いので棚の下端が届く）
+    L, shell = g.to_desk(half, deg), g.outer(half, deg) - g.box(-500, -500, -1, 500, 500, S.BASE_T)
+    return [_missing(body, (L * g.box(*b)) & shell) for b in (
+        (side[0], -30.0, z0, side[1], 30.0, z1),
+        (front[0], -hi - 20.0, z0, front[1], -hi + S.LEDGE_W - 0.2, z1))]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("deg", DEGS)
+@pytest.mark.parametrize("half", HALVES)
+def test_the_plate_ledge_is_solid_out_to_the_wall(half, deg):
+    """プレートを受ける棚が、斜めに離れていく外の壁まで詰まっている（溝があると、棚とねじのボスが根元の薄い所だけで持つ）。"""
+    gaps = ledge_gaps(half, deg, g.body_part(half, deg))
+    assert max(gaps) < 0.5, (half, deg, gaps)
+
+
+@pytest.mark.slow
+def test_the_ledge_check_notices_a_slit():
+    body = g.body_part("left", 28.0)
+    wi, hi = (v / 2 + S.CASE_GAP for v in g.plate_dims("left"))
+    L = g.to_desk("left", 28.0)
+    for i, b in enumerate(((-wi - 1.5, -30.0, -8.0, -wi - 1.0, 30.0, -4.0), (-50.0, -hi - 1.5, -8.0, -30.0, -hi - 1.0, -4.0))):
+        assert ledge_gaps("left", 28.0, body - L * g.box(*b))[i] > 5.0
 
 
 @pytest.mark.slow
@@ -825,6 +859,59 @@ def test_the_body_support_check_notices_floating_bosses(monkeypatch, tmp_path):
     flat = lambda half, deg, screw: Pos(0, 0, S.BASE_PAD[1] + S.BASE_BOSS_H - 100) * Box(400, 400, 200)
     monkeypatch.setattr(g, "base_boss_cut", flat)
     assert body_stray_overhang("left", 28.0, tmp_path) > BODY_STRAY_MAX
+
+
+# 工具の道: 玉の受けの耳と角の基板のねじを、体の下の口から先の丸い六角レンチで回せる（open-gaps #53）
+TOOL_TILT_MAX = 25.0      # 先の丸い六角レンチ（対辺 1.5）を傾けて回せる上限（°。Klein BLM15・Teng 3908015BL・Bondhus の製品ページ）
+TOOL_ROOM = 2.0           # レンチの軸の芯から殻の内面までの下限（対辺 1.5 の軸の半径 0.9 ＋ 余裕）
+
+
+def tool_tilts(half, deg):
+    """ねじごとの、頭から体の下の口まで殻の内面に TOOL_ROOM 以上離れて真っすぐ通せる、ねじの軸からの最小の傾き（°・無ければ inf）。
+    殻は凸なので、両端（頭と口）が離れていれば途中も離れている。"""
+    eq, desk = g.inner_planes(half, deg), g._is_desk(g.planes(half, deg))
+    assert desk.any()
+    walls = eq[~desk]
+    n = np.array(g.hand.corner(half, deg)[1])
+    if half == "right":
+        heads = [np.array(i["pos"]) - n * S.TB_FLANGE_T for i in g.tb.body_insert_points(g.tb.P(deg=deg))]
+    else:
+        heads = [np.array(tuple((g.pod_location(deg) * Pos(x, y, g.pg.PCB_TOP - S.PCB_T)).position)) for x, y in g.pg.holes()]
+    axis = -np.array(g.desk_dir(half, deg, tuple(n)))
+    u = np.cross(axis, (1.0, 0.0, 0.0))
+    u /= np.linalg.norm(u)
+    v = np.cross(axis, u)
+    out = []
+    for h in heads:
+        p, best = np.array(g.desk_point(half, deg, tuple(h))), math.inf
+        for t in range(0, 61):
+            for f in range(0, 360, 10):
+                a, b = math.radians(t), math.radians(f)
+                d = math.cos(a) * axis + math.sin(a) * (math.cos(b) * u + math.sin(b) * v)
+                if d[2] < -0.05 and -(walls[:, :3] @ (p + d * (p[2] - S.BASE_T) / -d[2]) + walls[:, 3]).max() >= TOOL_ROOM:
+                    best = min(best, t)
+            if best < math.inf:
+                break
+        out.append(best)
+    return out
+
+
+@pytest.mark.parametrize("half, deg", [(h, d) if (h, d) != ("right", 50.0) else pytest.param(
+    h, d, marks=pytest.mark.xfail(strict=True, reason="右 50° は 1 本が上限を越える（open-gaps #53）"))
+    for h in HALVES for d in DEGS])
+def test_a_ball_end_key_reaches_the_thumb_part_screws(half, deg):
+    tilts = tool_tilts(half, deg)
+    assert len(tilts) == 3 and max(tilts) <= TOOL_TILT_MAX, (half, deg, tilts)
+
+
+def test_the_tool_check_notices_a_part_against_the_wall(monkeypatch):
+    # 故意に壊す: 殻はそのまま、玉だけ内側の壁へ 32 mm 寄せる
+    g.h_low("right", 28.0)
+    pl, inn = g.planes("right", 28.0), g.inner_planes("right", 28.0)
+    monkeypatch.setattr(g, "planes", lambda *_: pl)
+    monkeypatch.setattr(g, "inner_planes", lambda *_: inn)
+    monkeypatch.setattr(S, "FRONT_AT", {**S.FRONT_AT, "right": (S.FRONT_AT["right"][0] + 32.0, S.FRONT_AT["right"][1])})
+    assert max(tool_tilts("right", 28.0)) > TOOL_TILT_MAX
 
 
 # ---------------------------------------------------------------------------

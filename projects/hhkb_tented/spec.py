@@ -152,12 +152,13 @@ CASE_SCREW_Y = 51.6          # プレートを体へ留める M2 の y（±）�
                              # ボス φ5.2 の内端が 49.0（基板の縁まで 0.3）
 CASE_SCREW_X = {"left": (-55.0, 0.0, 55.0), "right": (-45.0, 0.0, 70.0)}            # 手前の縁
 # 手前・奥とも、斜面の下の部品・玉のカップ・FFC・子基板の口のプラグを避ける（干渉の検査 test_nothing_interferes が見る）
-CASE_SCREW_X_BACK = {"left": (-55.0, 0.0, 40.0), "right": (-65.0, 0.0, 70.0)}
+CASE_SCREW_X_BACK = {"left": (-55.0, 0.0, 40.0), "right": (-62.5, 0.0, 70.0)}    # 右の内側は USB の口（x −67.25 まで）がボスを欠かない所
 PLATE_TOP_CHAMFER = 0.4      # プレートの上面の外の縁の面取り。プレートも体もキーの面を下に刷るので、最初の層の象の足（0.1〜0.3）で
                              # プレートは外へ・体の口は内へ太る。隙 CASE_GAP 0.2 では当たる。A1 mini の標準の設定は補正 0（open-gaps #56）
 M2_INSERT_D = 3.2            # 熱圧入インサートの下穴（HHKB で刷って決めた値）
 M2_CLEAR_D = 2.4             # M2 のバカ穴
-CASE_BOSS_D = 5.2            # プレートを受けるボス（上の CASE_SCREW_Y の注記）
+CASE_BOSS_D = 5.2            # 底板を留めるボスの径。プレートを受けるボスでは、内端がねじから この半分（上の CASE_SCREW_Y の注記）
+CASE_BOSS_W = 9.0            # プレートを受けるボスの幅（縁に沿って）。下穴 φ3.2 の左右の肉が 2.9（円い柱では全周 1.0・open-gaps #51）
 PCB_POST_D = 4.0             # プレート裏の柱（基板を下からネジで締める。HHKB の PCB_POST_D）
 PCB_POST_PILOT_D = 1.6       # 柱の下穴（M2 のタッピング。HHKB の PCB_POST_PILOT_D）
 # 子基板（左右共通・pcb/db.kicad_pcb）は USB を奥へ向けて置く。**子基板の外形・FFC の口・XIAO・穴・アンテナの
