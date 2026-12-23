@@ -655,7 +655,10 @@ PARTS = {
     # 拡張キット（kits-study §4.5・§8。在庫・区分は 2026-11-19 に foundry.jlcpcb_lookup で取った）
     "tca9546a": {"lcsc": "C201653", "desc": "TI TCA9546APWR TSSOP-16 I2C スイッチ 4ch（1.65〜5.5V）"},
     "tvs_4ch": {"lcsc": "C138714", "desc": "TI TPD4E05U06DQAR USON-10 静電気対策 4ch（VCC の端子が無い・漏れ最大 10nA）"},
-    "kit_port": {"lcsc": "C55342482", "desc": "柯睿 KZF04P03UFT1-R 横向きの 4 極の受け（ポゴピンの的・金 3u'）"},
+    "kit_port": {"lcsc": "C55342482", "desc": "柯睿 KZF04P03UFT1-R 横向きの 4 極の受け（ポゴピンの的・金 3u'）",
+                 # JLC の部品データ（2026-12-23 取得）は面が奥・原点がパッドの中心（奥の端から 1.15）。こちらの足跡は面が手前・原点が面。
+                 # 直さないと 180° 逆に載る（面が基板の内を向く）。3.5 − 2.3 / 2 = 2.35
+                 "jlc": (180, (0.0, 2.35))},
     "cap_100n_0402": {"lcsc": "C1525", "desc": "0.1uF 0402 16V X7R（Basic）"},
     "res_10k": {"lcsc": "C25744", "desc": "10kOhm 0402 1%（Basic）"},
     "res_100": {"lcsc": "C25076", "desc": "100Ohm 0402 1%（Basic）"},

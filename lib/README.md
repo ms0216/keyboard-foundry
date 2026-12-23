@@ -196,6 +196,7 @@ EasyEDA のデータからは座標の事実だけを tests/fixtures/easyeda/foo
 
 横向きの 4 ピンの受け。原点は面の真ん中・本体は −y（KiCad）。パッド 1〜4 は x ±1.25・±3.75・y −2.65・1.6 × 2.9、位置決めの突起の穴 φ0.7 は (±5.25, −1.75)。
 寸法は柯睿の図面（2025.4.23 D.0）から（projects/cckb-click/kits_study.py の D_BODY・D_PEG）。
+**JLC（EasyEDA）の部品データとは向きが 180° 逆・原点も違う**（あちらはパッドの中心）。CPL の直しは spec.PARTS の `jlc`（foundry.fab_fields が板に焼く）。
 
 ## ライセンス表記
 

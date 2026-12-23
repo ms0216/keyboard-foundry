@@ -254,12 +254,15 @@ def test_the_side_check_notices_a_side_land_in_the_bom_and_paste_on_the_bare_pad
 def ee_parts():
     old = json.loads((ROOT / "tests/fixtures/easyeda/footprints.json").read_text())["parts"]
     out = {c: dict(head=p["head"], pads=[[n] + v for n, v in p["pads"].items()]) for c, p in old.items()}
-    out.update({c: dict(head=p["head"], pads=p["pads"], marks=p.get("marks", {})) for c, p in EE_CLICK.items()})
+    out.update({c: dict(head=p["head"], pads=p["pads"], marks=p.get("marks", {}), holes=p["holes"]) for c, p in EE_CLICK.items()})
     return out
 
 
 # JLC の部品データのパッドの番号 → こちらの足跡の番号（違う物だけ）。スイッチは JLC が端子 1〜4・こちらは奥の 2 つが 1・手前の 2 つが 2
-EE_NUMBER = {"C202383": {"1": "1", "2": "1", "3": "2", "4": "2"}}
+# 口の受けは JLC の番号が逆から（同じ接点が 4 つ並ぶだけの部品。体の向きは位置決めの穴で見る）
+EE_NUMBER = {"C202383": {"1": "1", "2": "1", "3": "2", "4": "2"}, "C55342482": {"1": "4", "2": "3", "3": "2", "4": "1"}}
+# こちらがパッドを片側へ伸ばした部品: 部品データの座標（y 下向き・mm）で、パッドの中心が動いた量。口の受けは奥へ 0.6 伸ばした
+EE_PAD_SHIFT = {"C55342482": (0.0, 0.3)}
 
 
 def cpl_misplacements(rows, lcsc_of, facts, ee, tol=0.15):
@@ -269,7 +272,7 @@ def cpl_misplacements(rows, lcsc_of, facts, ee, tol=0.15):
     ox, oy = facts["origin"]
     missing = sorted({lcsc_of[r["Designator"]] for r in rows} - set(ee))
     assert not missing, (f"JLC の部品データ（外の事実・tests/fixtures/easyeda/footprints_click.json）が無い品番: {missing}。"
-                         "EasyEDA の API から取る（2026-11-19 はこの回線から 403 で取れなかった）")
+                         "EasyEDA の API から取る（取り方は同じファイルの source）")
     out = []
     for r in rows:
         ref = r["Designator"]
@@ -279,7 +282,8 @@ def cpl_misplacements(rows, lcsc_of, facts, ee, tol=0.15):
         a = math.radians(float(r["Rotation"]))
         want = []
         for n, x, y, _, _ in part["pads"]:
-            px, py = (x - hx) * EE_UNIT, -(y - hy) * EE_UNIT
+            sx, sy = EE_PAD_SHIFT.get(lcsc_of[ref], (0.0, 0.0))
+            px, py = (x - hx) * EE_UNIT + sx, -(y - hy) * EE_UNIT - sy
             n = EE_NUMBER.get(lcsc_of[ref], {}).get(n, n)
             want.append((n, (mid[0] + px * math.cos(a) - py * math.sin(a), mid[1] + px * math.sin(a) + py * math.cos(a))))
         have = [(p["num"], (p["pos"][0] + ox, p["pos"][1] - oy)) for p in facts["pads"]
@@ -287,7 +291,16 @@ def cpl_misplacements(rows, lcsc_of, facts, ee, tol=0.15):
         if len(have) != len(want) or r["Layer"] != "top" or {n for n, _ in have} != {n for n, _ in want}:
             out.append((ref, math.inf))
             continue
-        worst = max(min(math.dist(w, h) for m, h in have if m == n) for n, w in want)
+        worst = max((min(math.dist(w, h) for m, h in have if m == n) for n, w in want), default=0.0)
+        # 位置決めの穴（口の受けはパッドが一直線で、パッドだけでは体の前後が決まらない）: 板の同じ部品の穴に来るか
+        bare = [(p["pos"][0] + ox, p["pos"][1] - oy) for p in facts["pads"] if p["ref"] == ref and p["npth"]]
+        if len(bare) != len(part.get("holes", [])):
+            out.append((ref, math.inf))
+            continue
+        for x, y, _ in part.get("holes", []):
+            px, py = (x - hx) * EE_UNIT, -(y - hy) * EE_UNIT
+            got = (mid[0] + px * math.cos(a) - py * math.sin(a), mid[1] + px * math.sin(a) + py * math.cos(a))
+            worst = max(worst, min(math.dist(got, h) for h in bare))
         # 向きの印（パッドが対称で、180° 回っても同じ番号のパッドに載る部品）: JLC の部品データの印が、板の上のあるべき所に来るか
         for name, (x, y) in part.get("marks", {}).items():
             px, py = (x - hx) * EE_UNIT, -(y - hy) * EE_UNIT
@@ -368,7 +381,8 @@ def test_the_battery_clip_faces_its_mouth_to_the_front_in_the_cpl(production, fa
     assert cpl_misplacements(turned, lcsc_of, facts, no_marks) == []          # 印が無ければ見つけられない（この検査が要る理由）
 
 
-@pytest.mark.parametrize("ref, drot, dx", [("SW_PWR", 180, 0.0), ("BT1", 0, 0.5), ("D1", 90, 0.0), ("U1", 180, 0.0), ("SW30", 0, 0.3)])
+@pytest.mark.parametrize("ref, drot, dx", [("SW_PWR", 180, 0.0), ("BT1", 0, 0.5), ("D1", 90, 0.0), ("U1", 180, 0.0), ("SW30", 0, 0.3),
+                                           ("J_F", 180, 0.0), ("J_L", 180, 0.0), ("J_R", 0, 0.3), ("U_TCA", 180, 0.0), ("U_ESD_F", 180, 0.0)])
 def test_the_cpl_check_notices_a_turned_or_shifted_part(production, facts, ref, drot, dx):
     rows, bom, _ = production
     lcsc_of = {d.strip(): b["LCSC Part #"] for b in bom for d in b["Designator"].split(",")}
@@ -377,6 +391,23 @@ def test_the_cpl_check_notices_a_turned_or_shifted_part(production, facts, ref, 
     r["Rotation"] = str((float(r["Rotation"]) + drot) % 360)
     r["Mid X"] = str(float(r["Mid X"]) + dx)
     assert [m[0] for m in cpl_misplacements(rows, lcsc_of, facts, ee_parts())] == [ref]
+
+
+def test_the_kit_port_faces_outward_only_with_the_jlc_offset(production, facts):
+    """口の受けの体の向きを、番号に頼らず位置決めの穴だけで見る。直しの欄が無い CPL（足跡の原点・足跡の回転のまま）は落ちる。"""
+    rows, bom, _ = production
+    lcsc_of = {d.strip(): b["LCSC Part #"] for b in bom for d in b["Designator"].split(",")}
+    ports = [r for r in rows if r["Designator"].startswith("J_")]
+    assert len(ports) == 3
+    ox, oy = facts["origin"]
+    at = {f["ref"]: f for f in facts["footprints"]}
+    raw = [dict(r, **{"Mid X": str(at[r["Designator"]]["pos"][0] + ox), "Mid Y": str(at[r["Designator"]]["pos"][1] - oy),
+                      "Rotation": str(at[r["Designator"]]["rot"])}) for r in ports]
+    ee = ee_parts()
+    ee["C55342482"]["pads"] = []                       # 穴だけ
+    f = dict(facts, pads=[p for p in facts["pads"] if p["npth"]])
+    assert cpl_misplacements(ports, lcsc_of, f, ee) == []
+    assert {m[0] for m in cpl_misplacements(raw, lcsc_of, f, ee)} == {"J_L", "J_F", "J_R"}
 
 
 # ---------------------------------------------------------------------------
