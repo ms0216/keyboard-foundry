@@ -2,9 +2,9 @@
 
 面の座標: 左の手前の斜面（hand.corner("left", 傾き)）の上の 2 次元＋法線。原点は斜面の上の点（FRONT_AT）、z は斜面の
 外向きの法線（z 0 が斜面の外面＝キーのプレートの上面にあたる。高さの式は体の座標のプレートと同じ）。+x は体の外側（左）、
-+y は斜面の下（gen_case.pod_location）。部品は x の向きに POD_ORDER の順で POD_PITCH おきに、キーの手前の縁と平行に並べ、
-真ん中のホイールを x 0 に置く。上の縁（−y）が短いので斜面の上の端に寄せられ、口は下（+y）へ出る。
-決定記録 docs/decisions/2026-12-23-thumb-front.md。
++y は斜面の下（gen_case.pod_location）。部品は spec.POD_AT に置く: 上の段の内側に左クリック・外側にホイール（x 0）、
+左クリックの真下に右クリック。上の縁（−y）が短いので斜面の上の端に寄せられ、口は下（+y）へ出る。
+決定記録 docs/decisions/2026-12-24-left-thumb-layout.md。
 
 数字の関数（place・local・holes・conn・outline ほか）は**標準ライブラリだけ**で書く:
 基板の生成器（gen_pod.py・KiCad の Python 3.9）も同じ関数で部品を置く（同じ値を 2 か所に持たない）。
@@ -52,9 +52,8 @@ def share(project):
 # ---------------------------------------------------------------------------
 
 def place(name):
-    """(x, y, 回す角°)（面の座標）。x に POD_ORDER の順で POD_PITCH おき、真ん中が 0。回さない（局所の −y が斜面の上）。"""
-    i = S.POD_ORDER.index(name)
-    return (i - (len(S.POD_ORDER) - 1) / 2) * S.POD_PITCH, 0.0, 0.0
+    """(x, y, 回す角°)（面の座標・spec.POD_AT）。回す角 0 は局所の −y が斜面の上。"""
+    return S.POD_AT[name]
 
 
 def local(name, lx, ly):

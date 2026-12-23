@@ -54,7 +54,7 @@ def spots(half):
     q, n, _ = hand.corner("left", 0.0)
     y = (0.0, -n[2], n[1])      # 面の +y（斜面の下）: x 軸 (−1,0,0) と法線の外積
     out = {}
-    for name in S.POD_ORDER:
+    for name in S.POD_AT:
         px, py = pg.place(name)[:2]
         out[name] = tuple(a + S.KEYCAP_Z[1] * b + py * c for a, b, c in zip(q, n, y))
         out[name] = (out[name][0] - px, *out[name][1:])
@@ -86,14 +86,15 @@ def draw(path):
                 ax.text(x, y, k.label, ha="center", va="center", fontsize=15)
         m = marks(half)
         down = next(iter(m.values()))[2]
-        ax.text(0, edge - 46, f"箱（上の面が {HOME[half]} のキーの上面より {down:.0f} mm 低い）", ha="center", fontsize=13, color="#7a5f25")
-        for name, (a, b, _) in m.items():
+        ax.text(-98, edge - 47, f"箱（上の面が {HOME[half]} のキーの上面より {down:.0f} mm 低い）", ha="left", fontsize=13, color="#7a5f25")
+        for name, (a, b, z) in m.items():
             x, y = hx + hand.inner(half) * a, hy - b
             ax.plot(x, y, "o", ms=17, color="#d62828")
             side = "右" if x > hx else "左"
-            up = name == "wheel"          # 隣の字と重ならないよう、真ん中だけ上に書く
-            ax.text(x, y + (4.5 if up else -4.5), f"{NAMES[name]}\n{side}へ {abs(x - hx):.0f}", ha="center",
+            up = name in ("wheel", "left_click")     # 右クリックは左クリックのすぐ下なので、上の段は上に書く
+            ax.text(x, y + (4.5 if up else -4.5), f"{NAMES[name]}\n{side}へ {abs(x - hx):.0f}" + (f"\n（箱の面より {z - down:.0f} 低い）" if z - down > 1 else ""), ha="center",
                     va="bottom" if up else "top", fontsize=11.5)
+        b = next(iter(m.values()))[1]
         ax.plot([hx, hx], [hy - 9, hy - b], "--", color="#1d6fb8")
         ax.annotate("", (hx + (24 if half == "right" else -24), hy), (hx + (24 if half == "right" else -24), hy - b),
                     arrowprops={"arrowstyle": "<->", "color": "#1d6fb8", "lw": 2})

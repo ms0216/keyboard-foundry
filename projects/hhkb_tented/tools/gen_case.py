@@ -734,7 +734,7 @@ _front_cache = {}
 
 def front_out(deg):
     """(内側の壁を直角に保つ深さ, 手前の壁が内側の端で出る量)。左右同じ（一組に見えるように。多く要る方に合わせる）。"""
-    key = (float(deg), S.FRONT_EL_DEG, tuple(sorted(S.FRONT_AT.items())), S.TB_BALL_PROTRUDE, S.POD_ORDER, S.POD_HOLES,
+    key = (float(deg), S.FRONT_EL_DEG, tuple(sorted(S.FRONT_AT.items())), S.TB_BALL_PROTRUDE, tuple(sorted(S.POD_AT.items())), S.POD_HOLES, S.POD_CONN_AT,
            S.TB_FLANGE_AZ_DEG)
     if key not in _front_cache:      # h_low の探索が何度も呼ぶ（傾きと、上の値だけで決まる）
         d = max(_depth_need(h, deg) for h in ("left", "right"))

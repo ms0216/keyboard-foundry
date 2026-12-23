@@ -1,5 +1,5 @@
-"""hhkb_tented の左の角の基板（projects/hhkb_tented/pcb/pod.kicad_pcb）の検査。左クリック・ホイール・右クリックを
-左の手前の斜面に一列に並べた板（面の座標: z は斜面の外向きの法線・+x は体の外側・+y は斜面の下。gen_case.pod_location）。
+"""hhkb_tented の左の角の基板（projects/hhkb_tented/pcb/pod.kicad_pcb）の検査。左クリックとホイールを上の段・
+右クリックを左クリックの真下に置いた、左の手前の斜面の板（面の座標: z は斜面の外向きの法線・+x は体の外側・+y は斜面の下。gen_case.pod_location）。
 
 突き合わせる外の事実（**生成器の定数とは比べない**）:
   - 子基板の口の並び（決まっている: 1 V3V3・2 ENC_A・3 GND・4 ENC_B・5 ENC_PUSH・6 CLICK_L・7 CLICK_R）
@@ -133,11 +133,12 @@ def test_every_part_has_a_kind_for_ordering(board):
 
 
 # ---------------------------------------------------------------------------
-# 位置: 3 つの部品は手前の斜面に、キーの手前の縁と平行に一列（ケースの柱と窓と同じ pod_geom）
+# 位置: 上の段（左クリック・ホイール）はキーの手前の縁と平行、右クリックは左クリックの真下（ケースの柱と窓と同じ pod_geom）
 # ---------------------------------------------------------------------------
 
 def row_problems(deg):
-    """並びが体の x（キーの段）と平行・口が斜面の下（机に近い方）・左クリックが内側・面の外向きが上と手前。"""
+    """並びが体の x（キーの段）と平行・口が斜面の下（机に近い方）・左クリックがホイールより内側で同じ段・
+    右クリックが左クリックの真下・面の外向きが上と手前（利用者が 2026-12-24 に選んだ並び）。"""
     from build123d import Pos
 
     loc = gc.pod_location(deg)
@@ -153,8 +154,11 @@ def row_problems(deg):
         bad.append(f"口が斜面の下を向かない {d[1]}")
     if not (d[2][1] < 0 and d[2][2] > 0):
         bad.append(f"面が手前の上を向かない {d[2]}")
-    if not at(*pg.place("left_click")[:2], 0)[0] > at(*pg.place("right_click")[:2], 0)[0]:
-        bad.append("左クリックが内側でない")
+    left, wheel, right = (at(*pg.place(n)[:2], 0) for n in ("left_click", "wheel", "right_click"))
+    if not (left[0] > wheel[0] and abs(left[2] - wheel[2]) < 1e-9):
+        bad.append("左クリックがホイールの内側の同じ段でない")
+    if not (abs(left[0] - right[0]) < 1e-9 and right[2] < left[2]):
+        bad.append("右クリックが左クリックの真下でない")
     return bad
 
 
@@ -192,12 +196,18 @@ def test_the_row_runs_along_the_keys_at_every_tilt():
     assert {deg: row_problems(deg) for deg in S.SHELL_DEGS if row_problems(deg)} == {}
 
 
+def test_the_row_check_notices_a_swapped_wheel_and_click(monkeypatch):
+    at = S.POD_AT
+    monkeypatch.setattr(S, "POD_AT", {**at, "wheel": at["right_click"], "right_click": at["wheel"]})
+    assert len(row_problems(28.0)) == 2
+
+
 def test_the_row_check_notices_a_turned_pod(monkeypatch):
     from build123d import Rot
 
     loc = gc.pod_location
     monkeypatch.setattr(gc, "pod_location", lambda deg: loc(deg) * Rot(0, 0, 180))
-    assert len(row_problems(28.0)) == 2          # 口の向きと、左右の並び
+    assert len(row_problems(28.0)) == 3          # 口の向きと、2 つの並び
 
 
 def encoder_pin_problems(b):
@@ -339,16 +349,16 @@ def test_the_port_trace_notices_a_swap(monkeypatch):
 # 親指から届く（3D・open-gaps #43・決定記録 2026-12-23-thumb-front）
 # ---------------------------------------------------------------------------
 CMC_HS = (15.0, 25.0, 35.0)   # 付け根の高さ THUMB_CMC_H は外の事実が無い（[暫定]）ので、この幅の手で全部見る
-NEAR_MIN = 75.0               # 付け根から押す所までの下限。楽に押せる帯（THUMB_BAND・文献）は 87 からで、ホイールと右クリックは帯より
+NEAR_MIN = 75.0               # 付け根から押す所までの下限。楽に押せる帯（THUMB_BAND・文献）は 87 からで、ホイールは帯より
                               # 近い（親指を曲げて押す）。体を小さく・形を素直に保つための釣り合いで許した量（open-gaps #63）
-TIP_MAX = 56.0                # 休めた先から、いちばん遠い部品まで（この案で 54.7。角の面の右クリック 81・ホイール 66 を通さない）
+TIP_MAX = 62.0                # 休めた先から、いちばん遠い部品まで（右クリック 60.2。角の面の右クリック 81・ホイール 66 を通さない）
 
 
 def pod_tops(deg):
     """3 つの部品（左クリック・ホイール・右クリック）の押す所: 面の座標の中心の、キーキャップの上面の高さ（体の座標）。"""
     from build123d import Pos
 
-    return {n: tuple((gc.pod_location(deg) * Pos(*pg.place(n)[:2], S.KEYCAP_Z[1])).position) for n in S.POD_ORDER}
+    return {n: tuple((gc.pod_location(deg) * Pos(*pg.place(n)[:2], S.KEYCAP_Z[1])).position) for n in S.POD_AT}
 
 
 def reach_problems(tops):
