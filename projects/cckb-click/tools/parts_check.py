@@ -31,10 +31,13 @@ def quantities(board=BOARD):
 
 
 def pcba_type(code):
-    r = subprocess.run(["curl", "-s", "-m", "60", "-A", "Mozilla/5.0", f"https://jlcpcb.com/partdetail/{code}"],
-                       capture_output=True, text=True)
-    m = re.search(r"PCBA Type(?:<[^>]*>|\s)*([A-Za-z ]+?)\s*<", r.stdout)
-    return m.group(1).strip() if m else None
+    for _ in range(3):                         # 頁は時々、中身の無いまま返る（2026-12-24 に見た）。3 回とも読めなければ None = NG
+        r = subprocess.run(["curl", "-s", "-m", "60", "-A", "Mozilla/5.0", f"https://jlcpcb.com/partdetail/{code}"],
+                           capture_output=True, text=True)
+        m = re.search(r"PCBA Type(?:<[^>]*>|\s)*([A-Za-z ]+?)\s*<", r.stdout)
+        if m:
+            return m.group(1).strip()
+    return None
 
 
 def check(code, kind, n):
