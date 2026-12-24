@@ -310,6 +310,10 @@ NOT_ASSEMBLED = {"xiao_nrf52840_plus", "solder_jumper", "wire_pads", "encoder_ec
 PARTS = {
     **_parts.PARTS,
     **TB_SENSOR_PARTS,
+    # MX のソケット: JLC の部品データの原点はソケットの体の真ん中、こちらの足跡の原点はスイッチの軸の真ん中。
+    # 差は体の 2 つの穴の真ん中（(−3.81, 2.54) と (2.54, 5.08)・y 上向き）= 3.86 mm。HHKB は直さずに出して JLC の技術者が
+    # 合わせた。向きは合っている（test_hhkb_tented_jlc が発注の道具の出力で確かめる・2026-12-24）
+    "keyswitch": {**_parts.PARTS["keyswitch"], "jlc": (0, (-0.635, -3.81))},
     # 1kΩ 0805 1%。Basic（段取り費 $0）・在庫 3,400 万（2026-12-13 tools/kb の API）
     "res_1k": {"lcsc": "C17513", "desc": "1kOhm 0805 1% (0805W8F1001T5E)"},
     # 2.2kΩ 0805 1%（R_SDIO）。Basic・在庫 227 万（2026-12-17 tools/kb の API）

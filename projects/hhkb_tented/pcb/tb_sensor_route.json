@@ -213,7 +213,8 @@
  "fab_fields": {
   "lcsc": 12,
   "layer": 0,
-  "excluded": 4
+  "excluded": 4,
+  "offset": 0
  },
  "unconnected": 0
 }

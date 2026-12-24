@@ -110,6 +110,8 @@ spec.py + layout.json
   `pad.GetLayerName()` は裏のパッドでも F.Cu を返す → `IsOnLayer(B_Cu)`
 - CPL の回転は KiCad と JLC で一致しない。`-t` を付けないと TSSOP の補正が入らない。
   配置プレビューの「+」は Pin 1 ではなく**アノード**（SOD-123）
+- **MX のソケット（C49352235）は CPL の原点が 3.86mm ずれる**（足跡はスイッチの軸、JLC は体の真ん中）。HHKB は JLC の技術者が直した。
+  spec.PARTS の `jlc` に (0, (-0.635, -3.81)) を書く（hhkb_tented）。JLC の部品データとの突き合わせは tests/test_hhkb_tented_jlc.py。
 - 2 層の板に内層のガーバーを混ぜると 4 層で作られる
 - 子基板だけ先行発注すると $25〜35・2〜3 週。手戻りを小さな板に閉じ込めるなら界面を凍結して検査で守る
 

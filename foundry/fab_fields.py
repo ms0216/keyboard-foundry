@@ -8,7 +8,8 @@ HHKB で本番の板に**実際に通したら**、自前の出力で直した�
   2. CPL がホットスワップソケットを top と書く（プラグインは置いた面で決める。
      ソケットは F.Cu に置いてパッドが B.Cu）
   3. 利用者が挿す XIAO が BOM と CPL に載る
-プラグインが読むのはフットプリントのフィールド `LCSC` と `FT Layer Override`、
+プラグインが読むのはフットプリントのフィールド `LCSC`・`FT Layer Override`・
+`FT Rotation Offset`・`FT Position Offset`、
 属性 FP_EXCLUDE_FROM_BOM / POS_FILES。ここはそれを書くだけ（冪等）。
 
 参照名 → 種類は spec.FAB_KINDS（正規表現 → 種類）。種類 → LCSC は spec.PARTS
@@ -28,6 +29,9 @@ from foundry.project import load                               # noqa: E402
 
 LCSC_FIELD = "LCSC"
 LAYER_FIELD = "FT Layer Override"
+# JLC の部品データの向き・原点がこちらの足跡と違う部品だけ: PARTS[種類]["jlc"] = (回転の足し分 [°], (x, y) の足し分 [mm])。
+# (x, y) は足跡の回転 0 のとき・y は上向き（プラグインが足跡の回転に合わせて回す）
+ROT_FIELD, POS_FIELD = "FT Rotation Offset", "FT Position Offset"
 EXCLUDE = pcbnew.FP_EXCLUDE_FROM_BOM | pcbnew.FP_EXCLUDE_FROM_POS_FILES
 # キーまわり（pcb.py が置くもの）。**fullmatch で絞る**（接頭辞だと D_PWR を巻き込む）
 KEY_KINDS = {r"SW\d+": "keyswitch", r"D\d+": "diode"}
@@ -54,7 +58,7 @@ def stamp(board, spec):
     kinds = {**KEY_KINDS, **getattr(spec, "FAB_KINDS", {})}
     table = getattr(spec, "PARTS", parts.PARTS)
     not_assembled = getattr(spec, "NOT_ASSEMBLED", parts.NOT_ASSEMBLED)
-    n = dict(lcsc=0, layer=0, excluded=0)
+    n = dict(lcsc=0, layer=0, excluded=0, offset=0)
     unknown = []
     for fp in board.GetFootprints():
         ref = fp.GetReference()
@@ -77,6 +81,13 @@ def stamp(board, spec):
             raise ValueError(f"{ref}（{kind}）の LCSC 番号が空。PARTS に書く")
         _set_hidden(fp, LCSC_FIELD, table[kind]["lcsc"])
         n["lcsc"] += 1
+        deg, at = table[kind].get("jlc", (None, None))
+        for name, value in ((ROT_FIELD, deg and str(deg)), (POS_FIELD, at and "{},{}".format(*at))):
+            if value:
+                _set_hidden(fp, name, value)
+            elif fp.HasField(name):
+                fp.RemoveField(name)
+        n["offset"] += deg is not None
         side = solder_side(fp)
         if side != ("bottom" if fp.IsFlipped() else "top"):
             _set_hidden(fp, LAYER_FIELD, side)
@@ -95,7 +106,7 @@ def main(argv):
         n, unknown = stamp(board, p.spec)
         board.Save(str(path))
         print(f"{'NG' if unknown else 'OK'} {path.name}: LCSC {n['lcsc']} / 面の上書き "
-              f"{n['layer']} / BOM・CPL から除外 {n['excluded']}")
+              f"{n['layer']} / 向きと原点の直し {n['offset']} / BOM・CPL から除外 {n['excluded']}")
         if unknown:
             bad = 1
             print(f"   種類の決まっていない部品（spec.FAB_KINDS に書く）: {unknown}")

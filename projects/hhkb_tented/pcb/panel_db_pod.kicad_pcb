@@ -3211,6 +3211,17 @@
 				)
 			)
 		)
+		(property "FT Position Offset" "-0.635,-3.81"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "efb3ebe1-b664-4a35-8c00-01b77153d508")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(attr smd)
 		(duplicate_pad_numbers_are_jumpers no)
 		(fp_line
@@ -5845,6 +5856,17 @@
 				(font
 					(size 1.27 1.27)
 					(thickness 0.15)
+				)
+			)
+		)
+		(property "FT Position Offset" "-0.635,-3.81"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "b98ee109-b05f-4d05-b41e-b8c25647a5a1")
+			(effects
+				(font
+					(size 1.27 1.27)
 				)
 			)
 		)
